@@ -144,18 +144,18 @@ func TestUpgradeRecordPinnedWithoutEligibleReleaseIsUnchanged(t *testing.T) {
 	var out strings.Builder
 	cmd.SetOut(&out)
 
-	upgraded, err := newUpgrader(cfg, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), disabledCooldown(), false).upgradeRecord(cmd.OutOrStdout(), rec)
+	outcome, err := newUpgrader(cfg, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), disabledCooldown(), false).upgradePackage(cmd.OutOrStdout(), rec)
 	if err != nil {
-		t.Fatalf("upgradeRecord() error: %v", err)
+		t.Fatalf("upgradePackage() error: %v", err)
 	}
-	if upgraded {
-		t.Fatal("upgradeRecord() upgraded = true, want false")
+	if outcome.Outcome != outcomeUnchanged {
+		t.Fatalf("upgradePackage() outcome = %q, want unchanged", outcome.Outcome)
 	}
 	if !strings.Contains(out.String(), "Pin policy: minor (allows v1.2.x)") {
-		t.Fatalf("upgradeRecord() output = %q, want policy line", out.String())
+		t.Fatalf("upgradePackage() output = %q, want policy line", out.String())
 	}
 	if !strings.Contains(out.String(), "no newer eligible release found") {
-		t.Fatalf("upgradeRecord() output = %q, want unchanged message", out.String())
+		t.Fatalf("upgradePackage() output = %q, want unchanged message", out.String())
 	}
 }
 
@@ -228,18 +228,18 @@ func TestUpgradeRecordPinnedReleaseSelection(t *testing.T) {
 			var out strings.Builder
 			cmd.SetOut(&out)
 
-			upgraded, err := newUpgrader(cfg, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), disabledCooldown(), true).upgradeRecord(cmd.OutOrStdout(), rec)
+			outcome, err := newUpgrader(cfg, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), disabledCooldown(), true).upgradePackage(cmd.OutOrStdout(), rec)
 			if err != nil {
-				t.Fatalf("upgradeRecord() error: %v", err)
+				t.Fatalf("upgradePackage() error: %v", err)
 			}
-			if !upgraded {
-				t.Fatal("upgradeRecord() upgraded = false, want true")
+			if outcome.Outcome != outcomeWouldUpgrade {
+				t.Fatalf("upgradePackage() outcome = %q, want would-upgrade", outcome.Outcome)
 			}
 			if !strings.Contains(out.String(), tt.wantPolicyLine) {
-				t.Fatalf("upgradeRecord() output = %q, want policy line %q", out.String(), tt.wantPolicyLine)
+				t.Fatalf("upgradePackage() output = %q, want policy line %q", out.String(), tt.wantPolicyLine)
 			}
 			if !strings.Contains(out.String(), "to "+tt.wantTag) {
-				t.Fatalf("upgradeRecord() output = %q, want upgrade target %q", out.String(), tt.wantTag)
+				t.Fatalf("upgradePackage() output = %q, want upgrade target %q", out.String(), tt.wantTag)
 			}
 		})
 	}
@@ -266,14 +266,14 @@ func TestUpgradeRecordPatchPinIsUnchanged(t *testing.T) {
 	var out strings.Builder
 	cmd.SetOut(&out)
 
-	upgraded, err := newUpgrader(cfg, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), disabledCooldown(), false).upgradeRecord(cmd.OutOrStdout(), rec)
+	outcome, err := newUpgrader(cfg, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), disabledCooldown(), false).upgradePackage(cmd.OutOrStdout(), rec)
 	if err != nil {
-		t.Fatalf("upgradeRecord() error: %v", err)
+		t.Fatalf("upgradePackage() error: %v", err)
 	}
-	if upgraded {
-		t.Fatal("upgradeRecord() upgraded = true, want false")
+	if outcome.Outcome != outcomeUnchanged {
+		t.Fatalf("upgradePackage() outcome = %q, want unchanged", outcome.Outcome)
 	}
 	if !strings.Contains(out.String(), "Pin policy: patch (locked to exact release v1.2.3)") {
-		t.Fatalf("upgradeRecord() output = %q, want patch policy", out.String())
+		t.Fatalf("upgradePackage() output = %q, want patch policy", out.String())
 	}
 }

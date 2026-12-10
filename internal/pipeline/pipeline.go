@@ -74,7 +74,7 @@ type Pipeline struct {
 	// History must be loaded before Run is called, so a History that cannot
 	// be read stops the run before anything is downloaded.
 	History  History
-	Cooldown resolve.Settings
+	Cooldown resolve.Policy
 	// Now is the clock that names each work directory; nil means the system
 	// clock.
 	Now func() time.Time

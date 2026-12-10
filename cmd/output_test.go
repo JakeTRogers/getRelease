@@ -316,7 +316,7 @@ func TestFormatFlagsShareOneRegistration(t *testing.T) {
 	}
 	walk(rootCmd)
 
-	want := []string{"getRelease", "getRelease config show", "getRelease history list", "getRelease list", "getRelease relocate"}
+	want := []string{"getRelease", "getRelease config show", "getRelease history list", "getRelease list", "getRelease relocate", "getRelease upgrade"}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Fatalf("commands with --format = %q, want %q", got, want)
@@ -350,6 +350,7 @@ func TestCommandsRejectInvalidEnumValues(t *testing.T) {
 		{cmd: listCmd, flag: "format", wantErr: `invalid output format "bogus": use text or json`},
 		{cmd: historyListCmd, flag: "format", wantErr: `invalid output format "bogus": use text or json`},
 		{cmd: historyListCmd, flag: "sort", wantErr: `invalid sort value "bogus": use binary, owner, repo, installed or updated`},
+		{cmd: upgradeCmd, flag: "format", wantErr: `invalid output format "bogus": use text or json`},
 		{cmd: relocateCmd, flag: "format", wantErr: `invalid output format "bogus": use text or json`},
 		{cmd: configShowCmd, flag: "format", wantErr: `invalid output format "bogus": use yaml or json`},
 		{cmd: pinCmd, flag: "level", wantErr: `invalid pin level "bogus": use patch, minor or major`},

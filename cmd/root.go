@@ -338,8 +338,8 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	cds := cooldownSettings(cmd, cfg)
-	resolver := resolve.New(client, cds)
+	cooldown := cooldownPolicy(cmd, cfg)
+	resolver := resolve.New(client, cooldown)
 	var resolution resolve.Resolution
 	if tag != "" {
 		resolution, err = resolver.Tag(host, owner, repo, tag)
@@ -373,7 +373,7 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	if downloadOnly {
 		req.Until = pipeline.Downloaded
 	}
-	p := newPipeline(cfg, h, cds)
+	p := newPipeline(cfg, h, cooldown)
 	progress := &progressPrinter{w: out}
 	if textOutput {
 		p.Progress = progress.step
@@ -472,14 +472,21 @@ func newRootResult(owner, repo, tag string, resolution resolve.Resolution, r pip
 		report.Binaries = append(report.Binaries, bin.Name)
 		report.Installed = append(report.Installed, bin.InstallPath)
 	}
-	if skipped := resolution.Fallback; skipped != nil {
-		report.Cooldown = &cooldownReport{
-			Days:           skipped.CooldownDays,
-			SkippedTag:     skipped.Tag,
-			SkippedAgeDays: skipped.AgeDays,
-		}
-	}
+	report.Cooldown = newCooldownReport(resolution.Fallback)
 	return report
+}
+
+// newCooldownReport reports the Release a Fallback release replaced, or
+// returns nil when skipped is nil.
+func newCooldownReport(skipped *resolve.Skipped) *cooldownReport {
+	if skipped == nil {
+		return nil
+	}
+	return &cooldownReport{
+		Days:           skipped.CooldownDays,
+		SkippedTag:     skipped.Tag,
+		SkippedAgeDays: skipped.AgeDays,
+	}
 }
 
 // writeUntrackedNotes tells the user about binaries from the previous install

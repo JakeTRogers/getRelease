@@ -9,16 +9,16 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/resolve"
 )
 
-// cooldownSettings builds the Cooldown settings from the config, with the
+// cooldownPolicy builds the Cooldown policy from the config, with the
 // --cooldown flag taking precedence when it was set.
-func cooldownSettings(cmd *cobra.Command, cfg *config.AppConfig) resolve.Settings {
+func cooldownPolicy(cmd *cobra.Command, cfg *config.AppConfig) resolve.Policy {
 	var override *int
 	if flag := cmd.Flags().Lookup("cooldown"); flag != nil && flag.Changed {
 		if days, err := cmd.Flags().GetInt("cooldown"); err == nil {
 			override = &days
 		}
 	}
-	return resolve.NewSettings(cfg.Cooldown, cfg.TrustedOwners, override)
+	return resolve.NewPolicy(cfg.Cooldown, cfg.TrustedOwners, override)
 }
 
 // fallbackMessage tells the user a Fallback release replaced the too-young

@@ -47,8 +47,9 @@ type TrustedOwner struct {
 	Owner string
 }
 
-// Settings is the invocation-wide Cooldown configuration.
-type Settings struct {
+// Policy is the invocation-wide Cooldown: how many days a Release must age
+// and which Trusted owners skip it.
+type Policy struct {
 	// Days is the Cooldown in days; 0 disables it.
 	Days          int
 	TrustedOwners []TrustedOwner
@@ -77,18 +78,19 @@ type Resolution struct {
 
 // Resolver resolves Releases through a client under a Cooldown.
 type Resolver struct {
-	client   Client
-	settings Settings
+	client Client
+	policy Policy
 }
 
-// New returns a Resolver reading Releases from client under settings.
-func New(client Client, settings Settings) Resolver {
-	return Resolver{client: client, settings: settings}
+// New returns a Resolver reading Releases from client under the Cooldown
+// policy.
+func New(client Client, policy Policy) Resolver {
+	return Resolver{client: client, policy: policy}
 }
 
 // Latest resolves the latest Release of host/owner/repo.
 func (r Resolver) Latest(host, owner, repo string) (Resolution, error) {
-	p := r.settings.policyFor(host, owner)
+	p := r.policy.forOwner(host, owner)
 	rel, err := r.client.GetLatestRelease(owner, repo)
 	if err != nil {
 		return Resolution{}, err
@@ -110,7 +112,7 @@ func (r Resolver) Latest(host, owner, repo string) (Resolution, error) {
 // Tag resolves the Release tagged tag of host/owner/repo. A requested tag
 // never falls back: a Release inside the Cooldown is an error.
 func (r Resolver) Tag(host, owner, repo, tag string) (Resolution, error) {
-	p := r.settings.policyFor(host, owner)
+	p := r.policy.forOwner(host, owner)
 	rel, err := r.client.GetReleaseByTag(owner, repo, tag)
 	if err != nil {
 		return Resolution{}, err
@@ -125,8 +127,8 @@ func (r Resolver) Tag(host, owner, repo, tag string) (Resolution, error) {
 // on host, was modified after rel was published and that modification is
 // still inside the Cooldown. It guards against an Asset re-uploaded onto an
 // already eligible Release, which would otherwise bypass the Cooldown.
-func (s Settings) CheckAsset(host, owner string, rel *github.Release, asset github.Asset) error {
-	p := s.policyFor(host, owner)
+func (pol Policy) CheckAsset(host, owner string, rel *github.Release, asset github.Asset) error {
+	p := pol.forOwner(host, owner)
 	if !p.enabled() {
 		return nil
 	}
@@ -146,7 +148,7 @@ const SearchWindow = 100
 
 // findFallback returns the newest non-draft, non-prerelease Release in
 // releases (ordered most-recent-first) that passes the Cooldown.
-func findFallback(releases []github.Release, owner, repo string, p policy) (*github.Release, error) {
+func findFallback(releases []github.Release, owner, repo string, p ownerPolicy) (*github.Release, error) {
 	for i := range releases {
 		rel := &releases[i]
 		if rel.Draft || rel.Prerelease {

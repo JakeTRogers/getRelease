@@ -36,8 +36,9 @@ type Unchanged struct {
 	Latest string
 	// CooldownDays is the Cooldown that kept a newer Release out.
 	CooldownDays int
-	// BlockedByCooldown counts, for NoNewerAllowed, the Releases the Pin
-	// level search skipped because they are inside the Cooldown.
+	// BlockedByCooldown counts the Releases the Cooldown kept out: for
+	// NewestEligible, those published after the current one; for
+	// NoNewerAllowed, the newer ones the Pin level allows.
 	BlockedByCooldown int
 }
 
@@ -57,7 +58,7 @@ func (r Resolver) Upgrade(pkg history.Package) (Resolution, error) {
 }
 
 func (r Resolver) upgradeUnpinned(pkg history.Package) (Resolution, error) {
-	p := r.settings.policyFor(pkg.Host, pkg.Owner)
+	p := r.policy.forOwner(pkg.Host, pkg.Owner)
 	latest, err := r.client.GetLatestRelease(pkg.Owner, pkg.Repo)
 	if err != nil {
 		return Resolution{}, err
@@ -81,7 +82,7 @@ func (r Resolver) upgradeUnpinned(pkg history.Package) (Resolution, error) {
 		return Resolution{}, err
 	}
 	if !isNewer(releases, fallback, pkg.Tag) {
-		return unchanged(Unchanged{Reason: NewestEligible, Latest: latest.TagName, CooldownDays: p.days}), nil
+		return unchanged(Unchanged{Reason: NewestEligible, Latest: latest.TagName, CooldownDays: p.days, BlockedByCooldown: blockedBefore(releases, fallback, pkg.Tag)}), nil
 	}
 	return Resolution{Release: fallback, Fallback: p.skipped(latest)}, nil
 }
@@ -93,7 +94,7 @@ func (r Resolver) upgradeWithinPin(pkg history.Package) (Resolution, error) {
 	if err != nil {
 		return Resolution{}, fmt.Errorf("%w %q for %s/%s: %w", ErrInvalidPinnedTag, pkg.Tag, pkg.Owner, pkg.Repo, err)
 	}
-	p := r.settings.policyFor(pkg.Host, pkg.Owner)
+	p := r.policy.forOwner(pkg.Host, pkg.Owner)
 	releases, err := r.client.ListReleases(pkg.Owner, pkg.Repo, SearchWindow)
 	if err != nil {
 		return Resolution{}, err
@@ -107,17 +108,19 @@ func (r Resolver) upgradeWithinPin(pkg history.Package) (Resolution, error) {
 		if rel.TagName == pkg.Tag || rel.Draft || rel.Prerelease {
 			continue
 		}
-		if p.enabled() && !p.eligible(rel.PublishedAt) {
-			slog.Debug("skipping release inside cooldown", "owner", pkg.Owner, "repo", pkg.Repo, "tag", rel.TagName, "cooldownDays", p.days)
-			blocked++
-			continue
-		}
 		version, err := semver.Parse(rel.TagName)
 		if err != nil {
 			slog.Debug("skipping non-semver release tag", "owner", pkg.Owner, "repo", pkg.Repo, "tag", rel.TagName, "err", err)
 			continue
 		}
 		if version.Compare(current) <= 0 || !pinAllows(pkg.PinLevel, current, version) {
+			continue
+		}
+		// Only a Release the Pin level would take counts as kept out by
+		// the Cooldown.
+		if p.enabled() && !p.eligible(rel.PublishedAt) {
+			slog.Debug("skipping release inside cooldown", "owner", pkg.Owner, "repo", pkg.Repo, "tag", rel.TagName, "cooldownDays", p.days)
+			blocked++
 			continue
 		}
 		if best == nil || version.Compare(bestVersion) > 0 {
@@ -133,6 +136,23 @@ func (r Resolver) upgradeWithinPin(pkg history.Package) (Resolution, error) {
 		u.CooldownDays = p.days
 	}
 	return unchanged(u), nil
+}
+
+// blockedBefore counts the Releases in releases (ordered most-recent-first)
+// published after both fallback and currentTag. findFallback returns the
+// first Release that passes the Cooldown, so each of them is inside it.
+// Drafts and prereleases are never candidates, so they are not counted.
+func blockedBefore(releases []github.Release, fallback *github.Release, currentTag string) int {
+	blocked := 0
+	for _, rel := range releases {
+		if rel.TagName == fallback.TagName || rel.TagName == currentTag {
+			break
+		}
+		if !rel.Draft && !rel.Prerelease {
+			blocked++
+		}
+	}
+	return blocked
 }
 
 // pinAllows reports whether level lets a Package at current move to version.

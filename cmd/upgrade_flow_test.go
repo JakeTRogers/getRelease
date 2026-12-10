@@ -246,7 +246,7 @@ func TestRunUpgradeAllDryRunSummary(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
 
-	err := runUpgradeAll(cmd.OutOrStdout(), cmd.ErrOrStderr(), h, newUpgrader(cfg, h, disabledCooldown(), true))
+	err := runUpgradeAll(cmd.OutOrStdout(), cmd.ErrOrStderr(), formatText, h, newUpgrader(cfg, h, disabledCooldown(), true))
 	if err == nil || !strings.Contains(err.Error(), "completed with failures") {
 		t.Fatalf("runUpgradeAll() error = %v, want failure summary", err)
 	}
@@ -296,7 +296,7 @@ func TestRunUpgradeAllStopsWhenCancelled(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 
-	err := runUpgradeAll(cmd.OutOrStdout(), cmd.ErrOrStderr(), h, newUpgrader(cfg, h, disabledCooldown(), true))
+	err := runUpgradeAll(cmd.OutOrStdout(), cmd.ErrOrStderr(), formatText, h, newUpgrader(cfg, h, disabledCooldown(), true))
 	if !errors.Is(err, selector.ErrCancelled) {
 		t.Fatalf("runUpgradeAll() error = %v, want selector.ErrCancelled", err)
 	}
@@ -358,15 +358,15 @@ func TestUpgradeRecordInstallsBinaryAndUpdatesHistory(t *testing.T) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 
-	upgraded, err := newUpgrader(cfg, h, disabledCooldown(), false).upgradeRecord(cmd.OutOrStdout(), rec)
+	outcome, err := newUpgrader(cfg, h, disabledCooldown(), false).upgradePackage(cmd.OutOrStdout(), rec)
 	if err != nil {
-		t.Fatalf("upgradeRecord() error: %v", err)
+		t.Fatalf("upgradePackage() error: %v", err)
 	}
-	if !upgraded {
-		t.Fatal("upgradeRecord() upgraded = false, want true")
+	if outcome.Outcome != outcomeUpgraded {
+		t.Fatalf("upgradePackage() outcome = %q, want upgraded", outcome.Outcome)
 	}
 	if !strings.Contains(out.String(), "Upgraded cli/tool to v1.0.1\nReview the release notes: https://github.com/cli/tool/releases/tag/v1.0.1\n") {
-		t.Fatalf("upgradeRecord() output = %q, want upgrade completion", out.String())
+		t.Fatalf("upgradePackage() output = %q, want upgrade completion", out.String())
 	}
 
 	if _, err := os.Stat(targetPath); err != nil {

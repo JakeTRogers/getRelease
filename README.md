@@ -118,6 +118,45 @@ getRelease unpin timeBuddy
 
 When a pinned package has no eligible newer release inside its allowed range, `upgrade` and `upgrade --all` report it as unchanged instead of failed.
 
+For scripts, `upgrade --format json` prints a JSON array with one element per package considered, for both `upgrade <target>` and `upgrade --all`. With `--all`, packages missing from disk are skipped and not listed; when there is nothing to consider the output is `[]`. Each element has:
+
+- `host`, `owner`, `repo` and `label` (the name text output uses, prefixed with the host when it is not github.com)
+- `from` and `to`: the tag before and after; `to` equals `from` when unchanged, and is absent when the upgrade failed before a release was chosen
+- `outcome`: `upgraded`, `would-upgrade` (with `--dry-run`), `unchanged`, or `failed`
+- `reason`, when unchanged: `already-newest`, `pinned`, `blocked-by-cooldown`, or `would-downgrade` (the installed release is newer than the latest)
+- `blockedByCooldown`, when the reason is `blocked-by-cooldown`: how many newer releases the cooldown kept out
+- `error`, when failed
+- `cooldown`, when a fallback release was used: `days`, the `skippedTag` that was too young, and its age in `skippedAgeDays`
+- `binaries`, when upgraded: each binary's `name`, `installedAs` and `installPath`
+
+```json
+[
+  {
+    "host": "github.com",
+    "owner": "JakeTRogers",
+    "repo": "timeBuddy",
+    "label": "JakeTRogers/timeBuddy",
+    "from": "v1.0.0",
+    "to": "v1.5.0",
+    "outcome": "upgraded",
+    "cooldown": {
+      "days": 10,
+      "skippedTag": "v2.0.0",
+      "skippedAgeDays": 1
+    },
+    "binaries": [
+      {
+        "name": "timeBuddy",
+        "installedAs": "timeBuddy",
+        "installPath": "/home/me/.local/bin/timeBuddy"
+      }
+    ]
+  }
+]
+```
+
+A failed package still exits with status 1 after the array is printed, and a cancelled prompt exits with status 2 and prints nothing.
+
 Inspect tracked installs:
 
 ```bash

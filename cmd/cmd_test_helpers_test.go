@@ -103,8 +103,8 @@ func setTestConfig(downloadDir, installDir string) {
 
 // disabledCooldown returns cooldown settings with the cooldown off, for
 // tests exercising behavior unrelated to the cooldown feature.
-func disabledCooldown() resolve.Settings {
-	return resolve.Settings{Now: time.Now}
+func disabledCooldown() resolve.Policy {
+	return resolve.Policy{Now: time.Now}
 }
 
 func writeDownloadedBinary(t *testing.T, destPath string) int64 {

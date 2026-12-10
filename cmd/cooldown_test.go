@@ -17,7 +17,7 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/resolve"
 )
 
-func TestCooldownSettingsFlagPrecedence(t *testing.T) {
+func TestCooldownPolicyFlagPrecedence(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -46,12 +46,12 @@ func TestCooldownSettingsFlagPrecedence(t *testing.T) {
 				}
 			}
 
-			got := cooldownSettings(cmd, &config.AppConfig{Cooldown: 10, TrustedOwners: []string{"OwnerX"}})
+			got := cooldownPolicy(cmd, &config.AppConfig{Cooldown: 10, TrustedOwners: []string{"OwnerX"}})
 			if got.Days != tt.wantDays {
-				t.Fatalf("cooldownSettings() days = %d, want %d", got.Days, tt.wantDays)
+				t.Fatalf("cooldownPolicy() days = %d, want %d", got.Days, tt.wantDays)
 			}
 			if want := []resolve.TrustedOwner{{Host: "github.com", Owner: "OwnerX"}}; len(got.TrustedOwners) != 1 || got.TrustedOwners[0] != want[0] {
-				t.Fatalf("cooldownSettings() trusted owners = %+v, want %+v", got.TrustedOwners, want)
+				t.Fatalf("cooldownPolicy() trusted owners = %+v, want %+v", got.TrustedOwners, want)
 			}
 		})
 	}
@@ -203,7 +203,7 @@ func TestResolveUpgradeReleaseRendersDecision(t *testing.T) {
 			name:       "already latest",
 			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v1.3.2"},
 			client:     staticReleaseClient(old),
-			wantOutput: "Already at latest version (v1.3.2)\n",
+			wantOutput: "Already at the latest release (v1.3.2)\n",
 		},
 		{
 			name:       "installed newer than latest",
@@ -222,7 +222,7 @@ func TestResolveUpgradeReleaseRendersDecision(t *testing.T) {
 			name:       "already at newest eligible",
 			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v1.3.2"},
 			client:     staticReleaseClient(fresh, fresh, old),
-			wantOutput: "latest v1.4.0 is in the 10-day cooldown; already at newest eligible version (v1.3.2)\n",
+			wantOutput: "latest v1.4.0 is in the 10-day cooldown; already at the newest eligible release (v1.3.2)\n",
 		},
 		{
 			name:       "patch pin",
@@ -256,15 +256,16 @@ func TestResolveUpgradeReleaseRendersDecision(t *testing.T) {
 			t.Parallel()
 
 			var out bytes.Buffer
-			resolver := resolve.New(tt.client, resolve.Settings{Days: 10, Now: time.Now})
-			release, unchanged, err := resolveUpgradeRelease(&out, resolver, tt.rec)
+			resolver := resolve.New(tt.client, resolve.Policy{Days: 10, Now: time.Now})
+			resolution, err := resolveUpgradeRelease(&out, resolver, tt.rec)
 			if err != nil {
 				t.Fatalf("resolveUpgradeRelease() error: %v", err)
 			}
 			gotTag := ""
-			if release != nil {
-				gotTag = release.TagName
+			if resolution.Release != nil {
+				gotTag = resolution.Release.TagName
 			}
+			unchanged := resolution.Unchanged != nil
 			if gotTag != tt.wantTag || unchanged != (tt.wantTag == "") {
 				t.Fatalf("resolveUpgradeRelease() = (%q, unchanged %v), want %q", gotTag, unchanged, tt.wantTag)
 			}

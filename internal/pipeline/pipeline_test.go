@@ -150,7 +150,7 @@ func newFixture(t *testing.T, content map[string][]byte) *fixture {
 		Installer:   f.installer,
 		Chooser:     f.chooser,
 		History:     f.history,
-		Cooldown:    resolve.Settings{Now: func() time.Time { return testNow }},
+		Cooldown:    resolve.Policy{Now: func() time.Time { return testNow }},
 		Now:         func() time.Time { return testNow },
 		DownloadDir: filepath.Join(dir, "downloads"),
 		InstallDir:  filepath.Join(dir, "bin"),

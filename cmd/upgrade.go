@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/history"
 	"github.com/JakeTRogers/getRelease/internal/pipeline"
 	"github.com/JakeTRogers/getRelease/internal/resolve"
@@ -40,6 +39,7 @@ func addUpgradeFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("all", false, "upgrade all installed packages still present on disk")
 	cmd.Flags().Bool("dry-run", false, "show what would be upgraded")
 	addCooldownFlag(cmd)
+	addFormatFlag(cmd, outputFormats)
 }
 
 func validateUpgradeArgs(cmd *cobra.Command, args []string) error {
@@ -62,119 +62,212 @@ func validateUpgradeArgs(cmd *cobra.Command, args []string) error {
 func runUpgrade(cmd *cobra.Command, args []string) error {
 	upgradeAll, _ := cmd.Flags().GetBool("all")
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
+	format, _ := cmd.Flags().GetString("format")
 
 	cfg, err := config.Load(cfgViper)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-	cds := cooldownSettings(cmd, cfg)
+	cooldown := cooldownPolicy(cmd, cfg)
 
 	if upgradeAll {
 		h, err := openHistory()
 		if err != nil {
 			return err
 		}
-		return runUpgradeAll(cmd.OutOrStdout(), cmd.ErrOrStderr(), h, newUpgrader(cfg, h, cds, dryRun))
+		return runUpgradeAll(cmd.OutOrStdout(), cmd.ErrOrStderr(), format, h, newUpgrader(cfg, h, cooldown, dryRun))
 	}
 
 	h, pkg, err := openTargetPackage(cmd, args)
 	if err != nil {
 		return err
 	}
-	_, err = newUpgrader(cfg, h, cds, dryRun).upgradeRecord(cmd.OutOrStdout(), pkg)
+	u := newUpgrader(cfg, h, cooldown, dryRun)
+	outcome, err := u.upgradePackage(liveOutput(cmd.OutOrStdout(), format), pkg)
+	if errors.Is(err, selector.ErrCancelled) {
+		return err
+	}
+	noText := func(io.Writer) error { return nil }
+	if renderErr := render(cmd.OutOrStdout(), format, []upgradeOutcome{outcome}, noText); renderErr != nil {
+		return renderErr
+	}
 	return err
+}
+
+// liveOutput returns where text that is written as it happens goes: w for
+// text output, and nowhere for JSON, which is rendered once at the end.
+func liveOutput(w io.Writer, format string) io.Writer {
+	if format == formatText {
+		return w
+	}
+	return io.Discard
 }
 
 // upgrader upgrades Packages through the install pipeline.
 type upgrader struct {
 	pipeline pipeline.Pipeline
-	cooldown resolve.Settings
+	cooldown resolve.Policy
 	dryRun   bool
 }
 
 // newUpgrader returns an upgrader recording into h. A dry run stops once the
 // Asset is chosen.
-func newUpgrader(cfg *config.AppConfig, h *history.History, cds resolve.Settings, dryRun bool) upgrader {
-	return upgrader{pipeline: newPipeline(cfg, h, cds), cooldown: cds, dryRun: dryRun}
+func newUpgrader(cfg *config.AppConfig, h *history.History, cooldown resolve.Policy, dryRun bool) upgrader {
+	return upgrader{pipeline: newPipeline(cfg, h, cooldown), cooldown: cooldown, dryRun: dryRun}
 }
 
-func runUpgradeAll(out, errOut io.Writer, h *history.History, u upgrader) error {
+// What an upgrade did to a Package, as upgrade --format json reports it.
+const (
+	outcomeUpgraded     = "upgraded"
+	outcomeWouldUpgrade = "would-upgrade"
+	outcomeUnchanged    = "unchanged"
+	outcomeFailed       = "failed"
+)
+
+// Why an upgrade left a Package unchanged.
+const (
+	reasonAlreadyNewest  = "already-newest"
+	reasonPinned         = "pinned"
+	reasonCooldown       = "blocked-by-cooldown"
+	reasonWouldDowngrade = "would-downgrade"
+)
+
+// upgradeOutcome is what upgrade did to one Package: the JSON form of
+// upgrade's result.
+type upgradeOutcome struct {
+	Host  string `json:"host"`
+	Owner string `json:"owner"`
+	Repo  string `json:"repo"`
+	Label string `json:"label"`
+	From  string `json:"from"`
+	// To is the Release upgraded to, the current one when unchanged, and
+	// empty when the upgrade failed before a Release was resolved.
+	To      string `json:"to,omitempty"`
+	Outcome string `json:"outcome"`
+	// Reason says why an unchanged Package was not upgraded.
+	Reason string `json:"reason,omitempty"`
+	// BlockedByCooldown counts, when Reason is blocked-by-cooldown, the
+	// Releases the Cooldown kept out.
+	BlockedByCooldown int `json:"blockedByCooldown,omitempty"`
+	// Error is why the upgrade failed.
+	Error string `json:"error,omitempty"`
+	// Cooldown is set when a Fallback release replaced a Release inside
+	// the Cooldown.
+	Cooldown *cooldownReport `json:"cooldown,omitempty"`
+	// Binaries are the Binaries an upgraded Package installed.
+	Binaries []history.Binary `json:"binaries,omitempty"`
+}
+
+// upgradeAllReport is what upgrade --all did.
+type upgradeAllReport struct {
+	outcomes []upgradeOutcome
+	// missing counts the Packages skipped because none of their Binaries
+	// is on disk.
+	missing int
+	dryRun  bool
+}
+
+// runUpgradeAll upgrades every installed Package. Text is written to out and
+// errOut as each Package is upgraded; JSON is rendered once all are
+// considered. A cancelled prompt stops it, rendering nothing more.
+func runUpgradeAll(out, errOut io.Writer, format string, h *history.History, u upgrader) error {
+	report, err := upgradeAll(liveOutput(out, format), liveOutput(errOut, format), h, u)
+	if errors.Is(err, selector.ErrCancelled) {
+		return err
+	}
+	if renderErr := render(out, format, report.outcomes, report.writeSummary); renderErr != nil {
+		return renderErr
+	}
+	return err
+}
+
+func upgradeAll(out, errOut io.Writer, h *history.History, u upgrader) (upgradeAllReport, error) {
 	pkgs := h.Installed()
-	skippedMissing := len(h.Packages()) - len(pkgs)
-	if len(pkgs) == 0 {
-		if _, err := fmt.Fprintln(out, "No installed history records found."); err != nil {
+	report := upgradeAllReport{outcomes: []upgradeOutcome{}, missing: len(h.Packages()) - len(pkgs), dryRun: u.dryRun}
+
+	var failures []string
+	for _, pkg := range pkgs {
+		label := pkg.Label()
+		if _, err := fmt.Fprintf(out, "==> %s\n", label); err != nil {
+			return report, fmt.Errorf("writing upgrade header for %s: %w", label, err)
+		}
+
+		outcome, err := u.upgradePackage(out, pkg)
+		if errors.Is(err, selector.ErrCancelled) {
+			// The user cancelled a prompt: stop rather than move on to the
+			// remaining packages.
+			return report, err
+		}
+		report.outcomes = append(report.outcomes, outcome)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", label, err))
+			if _, writeErr := fmt.Fprintf(errOut, "Failed upgrading %s: %v\n", label, err); writeErr != nil {
+				return report, fmt.Errorf("writing upgrade failure for %s: %w", label, writeErr)
+			}
+		}
+		if _, err := fmt.Fprintln(out); err != nil {
+			return report, fmt.Errorf("writing upgrade separator: %w", err)
+		}
+	}
+
+	if len(failures) > 0 {
+		return report, fmt.Errorf("upgrade --all completed with failures:\n%s", strings.Join(failures, "\n"))
+	}
+	return report, nil
+}
+
+// writeSummary writes the counts of each outcome as text.
+func (r upgradeAllReport) writeSummary(w io.Writer) error {
+	if len(r.outcomes) == 0 {
+		if _, err := fmt.Fprintln(w, "No installed Packages in History."); err != nil {
 			return fmt.Errorf("writing empty upgrade history message: %w", err)
 		}
 		return nil
 	}
 
-	var changed int
-	var unchanged int
-	var failed int
-	var failures []string
-
-	for _, pkg := range pkgs {
-		label := pkg.Label()
-		if _, err := fmt.Fprintf(out, "==> %s\n", label); err != nil {
-			return fmt.Errorf("writing upgrade header for %s: %w", label, err)
-		}
-
-		upgraded, err := u.upgradeRecord(out, pkg)
-		if errors.Is(err, selector.ErrCancelled) {
-			// The user cancelled a prompt: stop rather than move on to the
-			// remaining packages.
-			return err
-		}
-		if err != nil {
-			failed++
-			failures = append(failures, fmt.Sprintf("%s: %v", label, err))
-			if _, writeErr := fmt.Fprintf(errOut, "Failed upgrading %s: %v\n", label, err); writeErr != nil {
-				return fmt.Errorf("writing upgrade failure for %s: %w", label, writeErr)
-			}
-			if _, writeErr := fmt.Fprintln(out); writeErr != nil {
-				return fmt.Errorf("writing upgrade separator: %w", writeErr)
-			}
-			continue
-		}
-
-		if upgraded {
-			changed++
-		} else {
-			unchanged++
-		}
-		if _, err := fmt.Fprintln(out); err != nil {
-			return fmt.Errorf("writing upgrade separator: %w", err)
-		}
+	counts := map[string]int{}
+	for _, o := range r.outcomes {
+		counts[o.Outcome]++
 	}
-
 	action := "upgraded"
-	if u.dryRun {
+	if r.dryRun {
 		action = "would upgrade"
 	}
-	if _, err := fmt.Fprintf(out, "Summary: %d checked, %d %s, %d unchanged, %d skipped (missing), %d failed\n", len(pkgs), changed, action, unchanged, skippedMissing, failed); err != nil {
+	changed := counts[outcomeUpgraded] + counts[outcomeWouldUpgrade]
+	if _, err := fmt.Fprintf(w, "Summary: %d checked, %d %s, %d unchanged, %d skipped (missing), %d failed\n", len(r.outcomes), changed, action, counts[outcomeUnchanged], r.missing, counts[outcomeFailed]); err != nil {
 		return fmt.Errorf("writing upgrade summary: %w", err)
 	}
-
-	if failed > 0 {
-		return fmt.Errorf("upgrade --all completed with failures:\n%s", strings.Join(failures, "\n"))
-	}
-
 	return nil
 }
 
-// upgradeRecord upgrades the Package pkg, reporting on w. It reports
-// whether pkg was (or, in a dry run, would be) upgraded.
-func (u upgrader) upgradeRecord(w io.Writer, pkg history.Package) (bool, error) {
+// upgradePackage upgrades the Package pkg, writing text on w as it goes, and
+// returns what it did. A failed upgrade's outcome is returned with its error.
+func (u upgrader) upgradePackage(w io.Writer, pkg history.Package) (upgradeOutcome, error) {
+	outcome := upgradeOutcome{Host: pkg.EffectiveHost(), Owner: pkg.Owner, Repo: pkg.Repo, Label: pkg.Label(), From: pkg.Tag}
+	fail := func(err error) (upgradeOutcome, error) {
+		outcome.Outcome, outcome.Error = outcomeFailed, err.Error()
+		return outcome, err
+	}
+
 	// Target the host the package was originally installed from (empty
 	// means github.com).
 	client, err := newGitHubClient(pkg.Host)
 	if err != nil {
-		return false, err
+		return fail(err)
 	}
-	release, unchanged, err := resolveUpgradeRelease(w, resolve.New(client, u.cooldown), pkg)
-	if err != nil || unchanged {
-		return false, err
+	resolution, err := resolveUpgradeRelease(w, resolve.New(client, u.cooldown), pkg)
+	if err != nil {
+		return fail(err)
 	}
+	if unchanged := resolution.Unchanged; unchanged != nil {
+		report := reportUnchanged(pkg.Tag, unchanged)
+		outcome.To, outcome.Outcome = pkg.Tag, outcomeUnchanged
+		outcome.Reason, outcome.BlockedByCooldown = report.reason, report.blocked
+		return outcome, nil
+	}
+	release := resolution.Release
+	outcome.To = release.TagName
+	outcome.Cooldown = newCooldownReport(resolution.Fallback)
 
 	req := pipeline.Request{
 		Client:  client,
@@ -194,37 +287,39 @@ func (u upgrader) upgradeRecord(w io.Writer, pkg history.Package) (bool, error) 
 	p.Progress = progress.step
 	result, err := p.Run(req)
 	if err != nil {
-		return false, err
+		return fail(err)
 	}
 	if progress.err != nil {
-		return false, progress.err
+		return fail(progress.err)
 	}
 
 	notes := githubReleasePageURL(pkg.Host, pkg.Owner, pkg.Repo, release)
 	var lines []string
 	if u.dryRun {
+		outcome.Outcome = outcomeWouldUpgrade
 		lines = []string{
 			fmt.Sprintf("Would upgrade %s from %s to %s", pkg.Label(), pkg.Tag, release.TagName),
 			"Download URL: " + result.Asset.DownloadURL,
 		}
 	} else {
+		outcome.Outcome, outcome.Binaries = outcomeUpgraded, result.Binaries
 		lines = []string{fmt.Sprintf("Upgraded %s to %s", pkg.Label(), release.TagName)}
 	}
 	lines = append(lines, "Review the release notes: "+notes)
 	for _, line := range lines {
 		if _, err := fmt.Fprintln(w, line); err != nil {
-			return false, fmt.Errorf("writing upgrade summary: %w", err)
+			return fail(fmt.Errorf("writing upgrade summary: %w", err))
 		}
 	}
-	return true, nil
+	return outcome, nil
 }
 
 // resolveUpgradeRelease resolves the Release to upgrade rec to and reports
-// the decision on w. It returns unchanged when rec stays at its Release.
-func resolveUpgradeRelease(w io.Writer, resolver resolve.Resolver, rec history.Package) (release *github.Release, unchanged bool, err error) {
+// the decision on w.
+func resolveUpgradeRelease(w io.Writer, resolver resolve.Resolver, rec history.Package) (resolve.Resolution, error) {
 	resolution, err := resolver.Upgrade(rec)
 	if err != nil {
-		return nil, false, err
+		return resolution, err
 	}
 
 	if rec.PinLevel != history.PinNone {
@@ -233,43 +328,55 @@ func resolveUpgradeRelease(w io.Writer, resolver resolve.Resolver, rec history.P
 		version, _ := semver.Parse(rec.Tag)
 		slog.Info("pin policy active", "owner", rec.Owner, "repo", rec.Repo, "level", rec.PinLevel, "tag", rec.Tag, "allowance", pinAllowanceDescription(rec.PinLevel, version))
 		if _, err := fmt.Fprintln(w, pinPolicySummary(rec.PinLevel, rec.Tag, version)); err != nil {
-			return nil, false, fmt.Errorf("writing pin policy message: %w", err)
+			return resolution, fmt.Errorf("writing pin policy message: %w", err)
 		}
 	}
 
 	if u := resolution.Unchanged; u != nil {
-		if msg := unchangedMessage(rec.Tag, u); msg != "" {
+		if msg := reportUnchanged(rec.Tag, u).message; msg != "" {
 			if _, err := fmt.Fprintln(w, msg); err != nil {
-				return nil, false, fmt.Errorf("writing unchanged upgrade message: %w", err)
+				return resolution, fmt.Errorf("writing unchanged upgrade message: %w", err)
 			}
 		}
-		return nil, true, nil
+		return resolution, nil
 	}
 
 	if skipped := resolution.Fallback; skipped != nil {
 		if _, err := fmt.Fprintln(w, fallbackMessage(skipped, resolution.Release.TagName)); err != nil {
-			return nil, false, fmt.Errorf("writing cooldown fallback message: %w", err)
+			return resolution, fmt.Errorf("writing cooldown fallback message: %w", err)
 		}
 	}
-	return resolution.Release, false, nil
+	return resolution, nil
 }
 
-// unchangedMessage explains why a Package at currentTag is not upgraded, or
-// returns "" when the pin policy summary already says it.
-func unchangedMessage(currentTag string, u *resolve.Unchanged) string {
+// unchangedReport is how upgrade reports a Package it leaves at its current
+// Release.
+type unchangedReport struct {
+	// reason is the JSON reason.
+	reason string
+	// blocked counts the Releases the Cooldown kept out, when reason is
+	// reasonCooldown.
+	blocked int
+	// message is the text line, or "" when the Pin level summary already
+	// says it.
+	message string
+}
+
+// reportUnchanged says why u leaves a Package at currentTag where it is.
+func reportUnchanged(currentTag string, u *resolve.Unchanged) unchangedReport {
 	switch u.Reason {
 	case resolve.AlreadyLatest:
-		return fmt.Sprintf("Already at latest version (%s)", currentTag)
+		return unchangedReport{reason: reasonAlreadyNewest, message: fmt.Sprintf("Already at the latest release (%s)", currentTag)}
 	case resolve.NewerThanLatest:
-		return fmt.Sprintf("Installed %s is newer than the latest release (%s); not downgrading", currentTag, u.Latest)
+		return unchangedReport{reason: reasonWouldDowngrade, message: fmt.Sprintf("Installed %s is newer than the latest release (%s); not downgrading", currentTag, u.Latest)}
 	case resolve.NewestEligible:
-		return fmt.Sprintf("latest %s is in the %d-day cooldown; already at newest eligible version (%s)", u.Latest, u.CooldownDays, currentTag)
+		return unchangedReport{reason: reasonCooldown, blocked: u.BlockedByCooldown, message: fmt.Sprintf("latest %s is in the %d-day cooldown; already at the newest eligible release (%s)", u.Latest, u.CooldownDays, currentTag)}
 	case resolve.NoNewerAllowed:
 		if u.BlockedByCooldown > 0 {
-			return fmt.Sprintf("no newer eligible release found (%d blocked by %d-day cooldown)", u.BlockedByCooldown, u.CooldownDays)
+			return unchangedReport{reason: reasonCooldown, blocked: u.BlockedByCooldown, message: fmt.Sprintf("no newer eligible release found (%d blocked by %d-day cooldown)", u.BlockedByCooldown, u.CooldownDays)}
 		}
-		return "no newer eligible release found"
+		return unchangedReport{reason: reasonPinned, message: "no newer eligible release found"}
 	default:
-		return ""
+		return unchangedReport{reason: reasonPinned}
 	}
 }

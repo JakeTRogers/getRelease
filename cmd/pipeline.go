@@ -13,13 +13,13 @@ import (
 )
 
 // newPipeline builds the install pipeline from the config, recording into h
-// under the Cooldown cds.
-func newPipeline(cfg *config.AppConfig, h *history.History, cds resolve.Settings) pipeline.Pipeline {
+// under the cooldown policy.
+func newPipeline(cfg *config.AppConfig, h *history.History, cooldown resolve.Policy) pipeline.Pipeline {
 	return pipeline.Pipeline{
 		Installer:       newBinaryInstaller(cfg.InstallCommand),
 		Chooser:         promptChooser{},
 		History:         h,
-		Cooldown:        cds,
+		Cooldown:        cooldown,
 		Now:             time.Now,
 		DownloadDir:     cfg.DownloadDir,
 		InstallDir:      cfg.InstallDir,
