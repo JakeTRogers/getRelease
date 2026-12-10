@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -276,48 +275,31 @@ func resolveRepo(cmd *cobra.Command, args []string) (owner, repo, host, tag stri
 }
 
 // historyHostFor returns the GitHub host recorded for owner/repo in install
-// history, defaulting to github.com when the repository has no record. This
-// is the only automatic host source: a package installed from a *.ghe.com
-// host keeps targeting that host without needing --host again. It fails when
-// the repository is recorded on more than one host, rather than picking one.
+// history, defaulting to github.com when the repository has no record or
+// History cannot be read. This is the only automatic host source: a package
+// installed from a *.ghe.com host keeps targeting that host without needing
+// --host again. It fails when the repository is recorded on more than one
+// host, rather than picking one.
 func historyHostFor(owner, repo string) (string, error) {
-	histPath, err := config.HistoryFilePath()
+	h, err := openHistory()
 	if err != nil {
-		return github.DefaultHost, nil
-	}
-	store := history.NewStore(histPath)
-	if err := store.Load(); err != nil {
 		slog.Debug("skipping history host lookup", "err", err)
 		return github.DefaultHost, nil
 	}
-	recs := store.FindAllByRepo(owner, repo)
-	if len(recs) == 0 {
+	pkg, err := h.Resolve(history.Target{Owner: owner, Repo: repo})
+	if errors.Is(err, history.ErrNotFound) {
 		return github.DefaultHost, nil
 	}
-	if len(recs) > 1 {
-		return "", ambiguousPackageError(recs, "pass host/owner/repo or --host to choose one")
-	}
-	rec := recs[0]
-	if rec.Host == "" {
-		return github.DefaultHost, nil
-	}
-	host, err := github.NormalizeHost(rec.Host)
 	if err != nil {
-		slog.Warn("ignoring invalid host in history record", "owner", owner, "repo", repo, "host", rec.Host, "err", err)
+		return "", err
+	}
+	host, err := github.NormalizeHost(pkg.Host)
+	if err != nil {
+		slog.Warn("ignoring invalid host recorded for Package", "owner", owner, "repo", repo, "host", pkg.Host, "err", err)
 		return github.DefaultHost, nil
 	}
 	slog.Debug("using GitHub host from install history", "owner", owner, "repo", repo, "host", host)
 	return host, nil
-}
-
-// ambiguousPackageError reports that owner/repo is recorded on several hosts,
-// listing them, followed by how to choose one. recs must be non-empty.
-func ambiguousPackageError(recs []history.Record, hint string) error {
-	hosts := make([]string, len(recs))
-	for i, rec := range recs {
-		hosts[i] = rec.EffectiveHost()
-	}
-	return fmt.Errorf("%s/%s is installed from several hosts (%s); %s", recs[0].Owner, recs[0].Repo, strings.Join(hosts, ", "), hint)
 }
 
 // canonicalRepoName returns GitHub's spelling of owner/repo, taken from the
@@ -623,17 +605,12 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	result.Installed = append([]string(nil), installedPaths...)
 
 	// Update history
-	histPath, err := config.HistoryFilePath()
+	h, err := openHistory()
 	if err != nil {
-		return fmt.Errorf("resolving history path: %w", err)
+		return err
 	}
-	store := history.NewStore(histPath)
-	if err := store.Load(); err != nil {
-		return fmt.Errorf("loading history: %w", err)
-	}
-	existing := store.FindByRepo(host, owner, repo)
-
-	rec := history.Record{
+	install := history.Install{
+		Host:  host,
 		Owner: owner,
 		Repo:  repo,
 		Tag:   rel.TagName,
@@ -641,24 +618,18 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		OS:    osName,
 		Arch:  arch,
 	}
-	if host != github.DefaultHost {
-		rec.Host = host
-	}
-	if existing != nil {
-		rec.PinLevel = existing.PinLevel
-	}
 	for i, bin := range toInstall {
-		rec.Binaries = append(rec.Binaries, history.Binary{
+		install.Binaries = append(install.Binaries, history.Binary{
 			Name:        bin,
 			InstalledAs: installedNames[i],
 			InstallPath: installedPaths[i],
 		})
 	}
-
-	if err := store.Add(rec); err != nil {
+	recorded, err := h.RecordInstall(install)
+	if err != nil {
 		return fmt.Errorf("adding history record: %w", err)
 	}
-	if err := store.Save(); err != nil {
+	if err := h.Save(); err != nil {
 		return fmt.Errorf("saving history: %w", err)
 	}
 
@@ -671,13 +642,11 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	result.HistoryPath = histPath
-	if existing != nil {
-		result.Untracked = untrackedBinaries(existing.Binaries, installedPaths)
-	}
+	result.HistoryPath = h.Path()
+	result.Untracked = recorded.Untracked
 
 	if textOutput {
-		if _, err := fmt.Fprintf(out, "\nHistory updated: %s/%s %s -> %s\n", owner, repo, rel.TagName, strings.Join(installedPaths, ", ")); err != nil {
+		if _, err := fmt.Fprintf(out, "\nHistory updated: %s %s -> %s\n", recorded.Package.Label(), rel.TagName, strings.Join(installedPaths, ", ")); err != nil {
 			return fmt.Errorf("writing history update message: %w", err)
 		}
 		if _, err := fmt.Fprintf(out, "Review the release notes: %s\n", githubReleasePageURL(host, owner, repo, rel)); err != nil {
@@ -686,34 +655,19 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	} else if err := outputRootResult(out, result); err != nil {
 		return err
 	}
-	return writeUntrackedNotes(cmd.ErrOrStderr(), result.Untracked, owner, repo, existing)
+	return writeUntrackedNotes(cmd.ErrOrStderr(), recorded)
 }
 
 // writeUntrackedNotes tells the user about binaries from the previous install
-// that are no longer tracked. History holds one record per repository, so a
+// that are no longer tracked. History holds one record per Package, so a
 // reinstall that installs different binaries stops tracking the old ones.
-func writeUntrackedNotes(w io.Writer, untracked []string, owner, repo string, previous *history.Record) error {
-	for _, path := range untracked {
-		if _, err := fmt.Fprintf(w, "Note: %s from the previous %s/%s install (%s) is no longer tracked; it was left in place\n", path, owner, repo, previous.Tag); err != nil {
+func writeUntrackedNotes(w io.Writer, recorded history.Recorded) error {
+	for _, path := range recorded.Untracked {
+		if _, err := fmt.Fprintf(w, "Note: %s from the previous %s install (%s) is no longer tracked; it was left in place\n", path, recorded.Package.Label(), recorded.Previous.Tag); err != nil {
 			return fmt.Errorf("writing untracked binary note: %w", err)
 		}
 	}
 	return nil
-}
-
-// untrackedBinaries returns the install paths of previous binaries that are
-// still on disk but not among the newly installed paths.
-func untrackedBinaries(previous []history.Binary, installedPaths []string) []string {
-	var untracked []string
-	for _, bin := range previous {
-		if bin.InstallPath == "" || slices.Contains(installedPaths, bin.InstallPath) {
-			continue
-		}
-		if _, err := os.Stat(bin.InstallPath); err == nil {
-			untracked = append(untracked, bin.InstallPath)
-		}
-	}
-	return untracked
 }
 
 func normalizeOutputFormat(format string) (string, error) {

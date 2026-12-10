@@ -23,11 +23,11 @@ import (
 )
 
 var upgradeCmd = &cobra.Command{
-	Use:   "upgrade [<target> | --owner <owner> --repo <repo> | --all]",
+	Use:   "upgrade [<target> | --owner <owner> --repo <repo> [--host <host>] | --all]",
 	Short: "Upgrade a previously installed binary",
-	Long: `Upgrade a previously installed binary using install history, or use --all to upgrade every installed package still present on disk.
+	Long: `Upgrade a previously installed Package using install history, or use --all to upgrade every installed Package still present on disk.
 
-The target is an installed binary name or owner/repo; --owner and --repo together select it instead. When the same owner/repo is installed from several hosts, use a host/owner/repo target.`,
+The target is an installed binary name, owner/repo, or host/owner/repo; --owner and --repo, with --host when needed, select it instead. When the same owner/repo is installed from several hosts, name its host.`,
 	Args: validateUpgradeArgs,
 	RunE: runUpgrade,
 }
@@ -40,8 +40,7 @@ type upgradeMapping struct {
 }
 
 func init() {
-	upgradeCmd.Flags().StringP("owner", "o", "", ownerTargetFlagUsage)
-	upgradeCmd.Flags().StringP("repo", "r", "", repoTargetFlagUsage)
+	addTargetFlags(upgradeCmd)
 	upgradeCmd.Flags().Bool("all", false, "upgrade all installed packages still present on disk")
 	upgradeCmd.Flags().Bool("dry-run", false, "show what would be upgraded")
 	upgradeCmd.Flags().Int("cooldown", 0, "minimum release age in days (overrides config; 0 disables)")
@@ -52,97 +51,51 @@ func init() {
 
 func validateUpgradeArgs(cmd *cobra.Command, args []string) error {
 	upgradeAll, _ := cmd.Flags().GetBool("all")
-	ownerFlag, _ := cmd.Flags().GetString("owner")
-	repoFlag, _ := cmd.Flags().GetString("repo")
-
-	if upgradeAll {
-		if len(args) != 0 {
-			return errors.New("--all does not take a target argument")
-		}
-		if ownerFlag != "" || repoFlag != "" {
-			return errors.New("--all cannot be combined with --owner or --repo")
-		}
-		return nil
+	if !upgradeAll {
+		return validateTargetArgs(cmd, args)
 	}
 
-	return validateTargetArgs(cmd, args)
-}
-
-const (
-	ownerTargetFlagUsage = "GitHub owner/org of the installed target (with --repo, instead of <target>)"
-	repoTargetFlagUsage  = "GitHub repository of the installed target (with --owner, instead of <target>)"
-)
-
-// validateTargetArgs requires an installed target selected by exactly one of:
-// a <target> argument (binary name or owner/repo), or --owner and --repo.
-func validateTargetArgs(cmd *cobra.Command, args []string) error {
-	ownerFlag, _ := cmd.Flags().GetString("owner")
-	repoFlag, _ := cmd.Flags().GetString("repo")
-
-	if ownerFlag == "" && repoFlag == "" {
-		if len(args) != 1 {
-			return fmt.Errorf("specify one installed target as a binary name or owner/repo, or with --owner and --repo (got %d arguments)", len(args))
-		}
-		return nil
-	}
-	if ownerFlag == "" || repoFlag == "" {
-		return errors.New("--owner and --repo must be used together")
-	}
 	if len(args) != 0 {
-		return errors.New("specify the target either as an argument or with --owner and --repo, not both")
+		return errors.New("--all does not take a target argument")
+	}
+	for _, flag := range []string{"owner", "repo", "host"} {
+		if value, _ := cmd.Flags().GetString(flag); value != "" {
+			return errors.New("--all cannot be combined with --owner, --repo or --host")
+		}
 	}
 	return nil
 }
 
-// targetArg returns the positional target, or "" when --owner and --repo
-// select it instead.
-func targetArg(args []string) string {
-	if len(args) == 0 {
-		return ""
-	}
-	return args[0]
-}
-
 func runUpgrade(cmd *cobra.Command, args []string) error {
 	upgradeAll, _ := cmd.Flags().GetBool("all")
-	ownerFlag, _ := cmd.Flags().GetString("owner")
-	repoFlag, _ := cmd.Flags().GetString("repo")
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 
 	cfg, err := config.Load(cfgViper)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-
-	// Resolve history store
-	histPath, err := config.HistoryFilePath()
-	if err != nil {
-		return fmt.Errorf("resolving history path: %w", err)
-	}
-	store := history.NewStore(histPath)
-	if err := store.Load(); err != nil {
-		return fmt.Errorf("loading history: %w", err)
-	}
-
 	cds := cooldownSettings(cmd, cfg)
 
 	if upgradeAll {
-		return runUpgradeAll(cmd, store, cfg, dryRun, cds)
+		h, err := openHistory()
+		if err != nil {
+			return err
+		}
+		return runUpgradeAll(cmd, h, cfg, dryRun, cds)
 	}
 
-	rec, err := resolveUpgradeRecord(store, targetArg(args), ownerFlag, repoFlag)
+	h, pkg, err := openTargetPackage(cmd, args)
 	if err != nil {
 		return err
 	}
-
-	_, err = upgradeRecord(cmd, store, cfg, rec, dryRun, cds)
+	_, err = upgradeRecord(cmd, h, cfg, pkg, dryRun, cds)
 	return err
 }
 
-func runUpgradeAll(cmd *cobra.Command, store *history.Store, cfg *config.AppConfig, dryRun bool, cds resolve.Settings) error {
-	records := presentHistoryRecords(store.Records())
-	skippedMissing := len(store.Records()) - len(records)
-	if len(records) == 0 {
+func runUpgradeAll(cmd *cobra.Command, h *history.History, cfg *config.AppConfig, dryRun bool, cds resolve.Settings) error {
+	pkgs := h.Installed()
+	skippedMissing := len(h.Packages()) - len(pkgs)
+	if len(pkgs) == 0 {
 		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No installed history records found."); err != nil {
 			return fmt.Errorf("writing empty upgrade history message: %w", err)
 		}
@@ -154,13 +107,13 @@ func runUpgradeAll(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 	var failed int
 	var failures []string
 
-	for i := range records {
-		rec := records[i]
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "==> %s\n", packageLabel(rec)); err != nil {
-			return fmt.Errorf("writing upgrade header for %s: %w", packageLabel(rec), err)
+	for _, pkg := range pkgs {
+		label := pkg.Label()
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "==> %s\n", label); err != nil {
+			return fmt.Errorf("writing upgrade header for %s: %w", label, err)
 		}
 
-		upgraded, err := upgradeRecord(cmd, store, cfg, &rec, dryRun, cds)
+		upgraded, err := upgradeRecord(cmd, h, cfg, pkg, dryRun, cds)
 		if errors.Is(err, selector.ErrCancelled) {
 			// The user cancelled a prompt: stop rather than move on to the
 			// remaining packages.
@@ -168,9 +121,9 @@ func runUpgradeAll(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 		}
 		if err != nil {
 			failed++
-			failures = append(failures, fmt.Sprintf("%s: %v", packageLabel(rec), err))
-			if _, writeErr := fmt.Fprintf(cmd.ErrOrStderr(), "Failed upgrading %s: %v\n", packageLabel(rec), err); writeErr != nil {
-				return fmt.Errorf("writing upgrade failure for %s: %w", packageLabel(rec), writeErr)
+			failures = append(failures, fmt.Sprintf("%s: %v", label, err))
+			if _, writeErr := fmt.Fprintf(cmd.ErrOrStderr(), "Failed upgrading %s: %v\n", label, err); writeErr != nil {
+				return fmt.Errorf("writing upgrade failure for %s: %w", label, writeErr)
 			}
 			if _, writeErr := fmt.Fprintln(cmd.OutOrStdout()); writeErr != nil {
 				return fmt.Errorf("writing upgrade separator: %w", writeErr)
@@ -192,7 +145,7 @@ func runUpgradeAll(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 	if dryRun {
 		action = "would upgrade"
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Summary: %d checked, %d %s, %d unchanged, %d skipped (missing), %d failed\n", len(records), changed, action, unchanged, skippedMissing, failed); err != nil {
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Summary: %d checked, %d %s, %d unchanged, %d skipped (missing), %d failed\n", len(pkgs), changed, action, unchanged, skippedMissing, failed); err != nil {
 		return fmt.Errorf("writing upgrade summary: %w", err)
 	}
 
@@ -203,95 +156,12 @@ func runUpgradeAll(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 	return nil
 }
 
-// ambiguousTargetHint tells the user how to pick between Packages that share
-// an owner/repo on different hosts.
-const ambiguousTargetHint = "use a host/owner/repo target to choose one"
-
-func resolveUpgradeRecord(store *history.Store, target, ownerFlag, repoFlag string) (*history.Record, error) {
-	if ownerFlag != "" && repoFlag != "" {
-		return findUniqueRecord(store, ownerFlag, repoFlag)
-	}
-
-	if strings.Contains(target, "/") {
-		parts := strings.Split(target, "/")
-		for _, part := range parts {
-			if part == "" {
-				return nil, fmt.Errorf("invalid target '%s'", target)
-			}
-		}
-		switch len(parts) {
-		case 2:
-			return findUniqueRecord(store, parts[0], parts[1])
-		case 3:
-			host, err := github.NormalizeHost(parts[0])
-			if err != nil {
-				return nil, fmt.Errorf("invalid target '%s': %w", target, err)
-			}
-			rec := store.FindByRepo(host, parts[1], parts[2])
-			if rec == nil {
-				return nil, errNoHistory(target)
-			}
-			return rec, nil
-		default:
-			return nil, fmt.Errorf("invalid target '%s'", target)
-		}
-	}
-
-	matches := store.FindByBinary(target)
-	if len(matches) == 0 {
-		return nil, fmt.Errorf("no history found for %q; use 'getRelease history list' to see installed binaries", target)
-	}
-	if len(matches) == 1 {
-		r := matches[0]
-		return &r, nil
-	}
-
-	items := make([]string, len(matches))
-	for i, m := range matches {
-		items[i] = fmt.Sprintf("%s %s (installed %s)", packageLabel(m), m.Tag, m.InstalledAt.Format("2006-01-02"))
-	}
-	idx, err := selectItems(items, "Multiple history records match; choose one:")
-	if err != nil {
-		return nil, err
-	}
-	r := matches[idx]
-	return &r, nil
-}
-
-// findUniqueRecord returns the record for owner/repo on any host, failing when
-// the repository is recorded on several.
-func findUniqueRecord(store *history.Store, owner, repo string) (*history.Record, error) {
-	recs := store.FindAllByRepo(owner, repo)
-	switch len(recs) {
-	case 0:
-		return nil, errNoHistory(owner + "/" + repo)
-	case 1:
-		return &recs[0], nil
-	default:
-		return nil, ambiguousPackageError(recs, ambiguousTargetHint)
-	}
-}
-
-func errNoHistory(target string) error {
-	return fmt.Errorf("no history found for %q; use 'getRelease history list' to see installed binaries", target)
-}
-
-// packageLabel names a Package as owner/repo, prefixed with its host when that
-// is not github.com.
-func packageLabel(rec history.Record) string {
-	if strings.EqualFold(rec.EffectiveHost(), github.DefaultHost) {
-		return rec.Owner + "/" + rec.Repo
-	}
-	return rec.Host + "/" + rec.Owner + "/" + rec.Repo
-}
-
-func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConfig, rec *history.Record, dryRun bool, cds resolve.Settings) (bool, error) {
-	if rec == nil {
-		return false, errors.New("internal: no history record resolved")
-	}
-
+// upgradeRecord upgrades the Package rec and records the upgrade in h. It
+// reports whether rec was (or, in a dry run, would be) upgraded.
+func upgradeRecord(cmd *cobra.Command, h *history.History, cfg *config.AppConfig, rec history.Package, dryRun bool, cds resolve.Settings) (bool, error) {
 	owner := rec.Owner
 	repo := rec.Repo
+	label := rec.Label()
 
 	// Target the host the package was originally installed from (empty
 	// means github.com).
@@ -325,7 +195,7 @@ func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 		candidates := platform.MatchAssets(release.Assets, rec.OS, rec.Arch, prefs.Formats, prefs.ExcludePatterns)
 		bestAsset, uniqueBest := platform.BestAsset(candidates, rec.OS, prefs.Formats)
 		if len(candidates) == 0 {
-			return false, fmt.Errorf("no matching assets found in release %s for %s/%s", release.TagName, owner, repo)
+			return false, fmt.Errorf("no matching assets found in release %s for %s", release.TagName, label)
 		}
 		if len(candidates) == 1 || uniqueBest {
 			chosen = bestAsset
@@ -348,7 +218,7 @@ func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 
 	// Dry-run: show what would happen
 	if dryRun {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Would upgrade %s/%s from %s to %s\n", owner, repo, rec.Tag, release.TagName); err != nil {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Would upgrade %s from %s to %s\n", label, rec.Tag, release.TagName); err != nil {
 			return false, fmt.Errorf("writing dry-run upgrade summary: %w", err)
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Asset: %s (%s)\n", chosen.Name, formatBytes(chosen.Size)); err != nil {
@@ -399,20 +269,20 @@ func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 		if err != nil {
 			return false, fmt.Errorf("scanning extracted files: %w", err)
 		}
-		maps, missing = buildArchiveUpgradeMappings(*rec, chosen.Name, release.TagName, extractedDir, found)
+		maps, missing = buildArchiveUpgradeMappings(rec, chosen.Name, release.TagName, extractedDir, found)
 	} else {
 		if err := checkRawAssetExecutable(destPath, chosen.Name); err != nil {
 			return false, err
 		}
-		maps, missing = buildSingleAssetUpgradeMappings(*rec, chosen, destPath)
+		maps, missing = buildSingleAssetUpgradeMappings(rec, chosen, destPath)
 	}
 
 	if len(missing) > 0 {
-		return false, fmt.Errorf("release %s for %s/%s is missing recorded binaries: %s", release.TagName, owner, repo, strings.Join(missing, ", "))
+		return false, fmt.Errorf("release %s for %s is missing recorded binaries: %s", release.TagName, label, strings.Join(missing, ", "))
 	}
 
 	if len(maps) == 0 {
-		return false, fmt.Errorf("no binaries found to install for %s/%s", owner, repo)
+		return false, fmt.Errorf("no binaries found to install for %s", label)
 	}
 
 	installer := newBinaryInstaller(cfg.InstallCommand)
@@ -428,19 +298,25 @@ func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 
 	// Update history record. Binary names are refreshed so the next upgrade
 	// matches against this release's payload rather than the original one.
-	updated := *rec
-	updated.Tag = release.TagName
-	updated.Asset = history.AssetInfo{Name: chosen.Name, URL: chosen.DownloadURL}
-	updated.Binaries = make([]history.Binary, 0, len(maps))
+	binaries := make([]history.Binary, 0, len(maps))
 	for _, m := range maps {
 		bin := m.bin
 		bin.Name = m.name
-		updated.Binaries = append(updated.Binaries, bin)
+		binaries = append(binaries, bin)
 	}
-	if err := store.Add(updated); err != nil {
+	if _, err := h.RecordInstall(history.Install{
+		Host:     rec.Host,
+		Owner:    owner,
+		Repo:     repo,
+		Tag:      release.TagName,
+		Asset:    history.AssetInfo{Name: chosen.Name, URL: chosen.DownloadURL},
+		Binaries: binaries,
+		OS:       rec.OS,
+		Arch:     rec.Arch,
+	}); err != nil {
 		return false, fmt.Errorf("updating history: %w", err)
 	}
-	if err := store.Save(); err != nil {
+	if err := h.Save(); err != nil {
 		return false, fmt.Errorf("saving history: %w", err)
 	}
 
@@ -450,7 +326,7 @@ func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 		}
 	}
 
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Upgraded %s/%s to %s\n", owner, repo, release.TagName); err != nil {
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Upgraded %s to %s\n", label, release.TagName); err != nil {
 		return false, fmt.Errorf("writing upgrade completion: %w", err)
 	}
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Review the release notes: %s\n", githubReleasePageURL(rec.Host, owner, repo, release)); err != nil {
@@ -461,8 +337,8 @@ func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 
 // resolveUpgradeRelease resolves the Release to upgrade rec to and reports
 // the decision on w. It returns unchanged when rec stays at its Release.
-func resolveUpgradeRelease(w io.Writer, resolver resolve.Resolver, rec *history.Record) (release *github.Release, unchanged bool, err error) {
-	resolution, err := resolver.Upgrade(*rec)
+func resolveUpgradeRelease(w io.Writer, resolver resolve.Resolver, rec history.Package) (release *github.Release, unchanged bool, err error) {
+	resolution, err := resolver.Upgrade(rec)
 	if err != nil {
 		return nil, false, err
 	}
@@ -518,7 +394,7 @@ func unchangedMessage(currentTag string, u *resolve.Unchanged) string {
 // release payload by exact recorded path, basename, then suggested install name.
 // Only if those fail is the installed alias tried as a basename, then as a
 // suggested install name. Suggested names strip platform and version suffixes.
-func buildArchiveUpgradeMappings(rec history.Record, assetName, tag, extractedDir string, found []string) ([]upgradeMapping, []string) {
+func buildArchiveUpgradeMappings(rec history.Package, assetName, tag, extractedDir string, found []string) ([]upgradeMapping, []string) {
 	byPath := make(map[string]string, len(found))
 	byBase := make(map[string]string, len(found))
 	byInstallName := make(map[string]string, len(found))
@@ -551,7 +427,7 @@ func buildArchiveUpgradeMappings(rec history.Record, assetName, tag, extractedDi
 			rel, ok = lookupUpgradeSource(byInstallName, bin.InstalledAs)
 		}
 		if !ok {
-			missing = append(missing, displayBinaryName(bin))
+			missing = append(missing, bin.DisplayName())
 			continue
 		}
 		maps = append(maps, upgradeMapping{src: filepath.Join(extractedDir, rel), dst: bin.InstallPath, name: rel, bin: bin})
@@ -564,7 +440,7 @@ func buildArchiveUpgradeMappings(rec history.Record, assetName, tag, extractedDi
 // the binary, onto the recorded binaries. A single recorded binary is replaced
 // whatever the asset is called, since asset names often embed the version
 // (e.g. shfmt_v3.10.0_linux_amd64); otherwise the names must match.
-func buildSingleAssetUpgradeMappings(rec history.Record, chosen github.Asset, destPath string) ([]upgradeMapping, []string) {
+func buildSingleAssetUpgradeMappings(rec history.Package, chosen github.Asset, destPath string) ([]upgradeMapping, []string) {
 	if len(rec.Binaries) == 1 {
 		bin := rec.Binaries[0]
 		return []upgradeMapping{{src: destPath, dst: bin.InstallPath, name: chosen.Name, bin: bin}}, nil
@@ -577,7 +453,7 @@ func buildSingleAssetUpgradeMappings(rec history.Record, chosen github.Asset, de
 			maps = append(maps, upgradeMapping{src: destPath, dst: bin.InstallPath, name: chosen.Name, bin: bin})
 			continue
 		}
-		missing = append(missing, displayBinaryName(bin))
+		missing = append(missing, bin.DisplayName())
 	}
 
 	return maps, missing
@@ -605,13 +481,6 @@ func lookupUpgradeSource(lookup map[string]string, names ...string) (string, boo
 	return "", false
 }
 
-func displayBinaryName(bin history.Binary) string {
-	if bin.InstalledAs != "" {
-		return bin.InstalledAs
-	}
-	return bin.Name
-}
-
 func preferredUpgradePath(candidate, existing string) string {
 	currentDepth := strings.Count(existing, string(os.PathSeparator))
 	candidateDepth := strings.Count(candidate, string(os.PathSeparator))
@@ -619,26 +488,4 @@ func preferredUpgradePath(candidate, existing string) string {
 		return candidate
 	}
 	return ""
-}
-
-func presentHistoryRecords(records []history.Record) []history.Record {
-	var present []history.Record
-	for _, rec := range records {
-		if recordInstalled(rec) {
-			present = append(present, rec)
-		}
-	}
-	return present
-}
-
-func recordInstalled(rec history.Record) bool {
-	for _, bin := range rec.Binaries {
-		if bin.InstallPath == "" {
-			continue
-		}
-		if _, err := os.Stat(bin.InstallPath); err == nil {
-			return true
-		}
-	}
-	return false
 }

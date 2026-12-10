@@ -68,7 +68,7 @@ func TestRelocateMovesRecordedBinaries(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
 	oldPath := filepath.Join(oldDir, "tool")
 	writeExecutableFile(t, oldPath)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 
 	out, err := runRelocate(t, newDir)
 	if err != nil {
@@ -95,7 +95,7 @@ func TestRelocateSkipsMissingBinaries(t *testing.T) {
 	presentPath := filepath.Join(oldDir, "present")
 	missingPath := filepath.Join(oldDir, "missing")
 	writeExecutableFile(t, presentPath)
-	writeHistoryRecords(t, []history.Record{
+	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("a1", "acme", "present", "v1.0.0", "present", "present", presentPath),
 		newHistoryRecord("b2", "acme", "missing", "v1.0.0", "missing", "missing", missingPath),
 	})
@@ -125,7 +125,7 @@ func TestRelocateTreatsUnreadableBinaryAsFailureNotMissing(t *testing.T) {
 	if err := os.MkdirAll(oldDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", unreadable)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", unreadable)})
 	setCommandFlag(t, relocateCmd, "format", "json")
 
 	out, err := runRelocate(t, newDir)
@@ -149,7 +149,7 @@ func TestRelocateRejectsInstallNameOutsideTheNewDirectory(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
 	oldPath := filepath.Join(oldDir, "tool")
 	writeExecutableFile(t, oldPath)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "../escaped", oldPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "../escaped", oldPath)})
 	setCommandFlag(t, relocateCmd, "format", "json")
 
 	out, err := runRelocate(t, newDir)
@@ -178,7 +178,7 @@ func TestRelocateReportsConflictWithoutOverwriting(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
 	oldPath := filepath.Join(oldDir, "tool")
 	writeExecutableFile(t, oldPath)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 	conflictPath := filepath.Join(newDir, "tool")
 	if err := os.MkdirAll(newDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -211,7 +211,7 @@ func TestRelocateLeavesBinariesAlreadyInPlace(t *testing.T) {
 	_, newDir := setupRelocate(t)
 	inPlace := filepath.Join(newDir, "tool")
 	writeExecutableFile(t, inPlace)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", inPlace)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", inPlace)})
 
 	out, err := runRelocate(t, newDir)
 	if err != nil {
@@ -237,7 +237,7 @@ func TestRelocateInstallFailureKeepsRecordAndContinues(t *testing.T) {
 	goodPath := filepath.Join(oldDir, "good")
 	writeExecutableFile(t, badPath)
 	writeExecutableFile(t, goodPath)
-	writeHistoryRecords(t, []history.Record{
+	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("a1", "acme", "bad", "v1.0.0", "bad", "bad", badPath),
 		newHistoryRecord("b2", "acme", "good", "v1.0.0", "good", "good", goodPath),
 	})
@@ -278,7 +278,7 @@ func TestRelocateRejectsLinkToTheOldCopy(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
 	oldPath := filepath.Join(oldDir, "tool")
 	writeExecutableFile(t, oldPath)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 	newBinaryInstaller = func(string) install.Installer { return installerFunc(os.Symlink) }
 
 	out, err := runRelocate(t, newDir)
@@ -310,7 +310,7 @@ func TestRelocateRelinksALinkedBinaryToWhatItPointsAt(t *testing.T) {
 	if err := os.Symlink(download, oldPath); err != nil {
 		t.Fatal(err)
 	}
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 	newBinaryInstaller = func(string) install.Installer { return installerFunc(os.Symlink) }
 
 	out, err := runRelocate(t, newDir)
@@ -336,7 +336,7 @@ func TestRelocateRemovalFailureKeepsOldCopyAndHintsSudo(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
 	oldPath := filepath.Join(oldDir, "tool")
 	writeExecutableFile(t, oldPath)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 	removeFile = func(string) error { return fs.ErrPermission }
 
 	out, err := runRelocate(t, newDir)
@@ -362,7 +362,7 @@ func TestRelocateDryRunChangesNothing(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
 	oldPath := filepath.Join(oldDir, "tool")
 	writeExecutableFile(t, oldPath)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 	setCommandFlag(t, relocateCmd, "dry-run", "true")
 
 	out, err := runRelocate(t, newDir)
@@ -387,7 +387,7 @@ func TestRelocateJSONOutput(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
 	oldPath := filepath.Join(oldDir, "tool")
 	writeExecutableFile(t, oldPath)
-	writeHistoryRecords(t, []history.Record{
+	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath),
 		newHistoryRecord("b2", "acme", "gone", "v1.0.0", "gone", "gone", filepath.Join(oldDir, "gone")),
 	})
@@ -420,7 +420,7 @@ func TestRelocateRerunFinishesAfterPartialFailure(t *testing.T) {
 	goodPath := filepath.Join(oldDir, "good")
 	writeExecutableFile(t, badPath)
 	writeExecutableFile(t, goodPath)
-	writeHistoryRecords(t, []history.Record{
+	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("a1", "acme", "bad", "v1.0.0", "bad", "bad", badPath),
 		newHistoryRecord("b2", "acme", "good", "v1.0.0", "good", "good", goodPath),
 	})
@@ -459,7 +459,7 @@ func TestRelocateRejectsFileAsDirectory(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
 	oldPath := filepath.Join(oldDir, "tool")
 	writeExecutableFile(t, oldPath)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 	writeExecutableFile(t, newDir)
 
 	if out, err := runRelocate(t, newDir); err == nil {
@@ -478,7 +478,7 @@ func TestRelocateDryRunReportsBinariesSharingATarget(t *testing.T) {
 	secondPath := filepath.Join(oldDir, "b", "tool")
 	writeExecutableFile(t, firstPath)
 	writeExecutableFile(t, secondPath)
-	writeHistoryRecords(t, []history.Record{
+	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("a1", "acme", "first", "v1.0.0", "tool", "tool", firstPath),
 		newHistoryRecord("b2", "acme", "second", "v1.0.0", "tool", "tool", secondPath),
 	})
@@ -501,11 +501,11 @@ func TestRelocateDryRunReportsBinariesSharingATarget(t *testing.T) {
 
 // sharedInstallRecords returns two Packages, the same repo on two hosts, that
 // installed the same name and so share one file.
-func sharedInstallRecords(path string) []history.Record {
+func sharedInstallRecords(path string) []history.Package {
 	public := newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", path)
 	enterprise := newHistoryRecord("b2", "acme", "tool", "v1.0.0", "tool", "tool", path)
 	enterprise.Host = "ghe.example.com"
-	return []history.Record{public, enterprise}
+	return []history.Package{public, enterprise}
 }
 
 func TestRelocateRepointsEveryRecordSharingAnInstallPath(t *testing.T) {
@@ -581,7 +581,7 @@ func TestRelocateWithEmptyHistorySetsInstallDir(t *testing.T) {
 
 func TestRelocateSkipsRecordsWithoutInstallPath(t *testing.T) {
 	_, newDir := setupRelocate(t)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", "")})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", "")})
 
 	out, err := runRelocate(t, newDir)
 	if err != nil {
@@ -601,7 +601,7 @@ func TestRelocateSavesHistoryBeforeRemovingOldCopy(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
 	oldPath := filepath.Join(oldDir, "tool")
 	writeExecutableFile(t, oldPath)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 	removeFile = func(path string) error {
 		if got := loadHistoryRecords(t)[0].Binaries[0].InstallPath; got != filepath.Join(newDir, "tool") {
 			t.Errorf("recorded path = %q when removing %s, want the new path already saved", got, path)
@@ -618,7 +618,7 @@ func TestRelocateQuotesRemovalHintAndExposesItInJSON(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
 	oldPath := filepath.Join(oldDir, "my tools", "tool")
 	writeExecutableFile(t, oldPath)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 	removeFile = func(string) error { return fs.ErrPermission }
 	setCommandFlag(t, relocateCmd, "format", "json")
 

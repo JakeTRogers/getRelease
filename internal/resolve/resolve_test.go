@@ -386,7 +386,7 @@ func runUpgradeCases(t *testing.T, tests []upgradeCase) {
 			t.Parallel()
 
 			client := newFakeClient(tt.latest, tt.list...)
-			pkg := history.Record{Host: tt.host, Owner: "cli", Repo: "tool", Tag: tt.current, PinLevel: tt.pin}
+			pkg := history.Package{Host: tt.host, Owner: "cli", Repo: "tool", Tag: tt.current, PinLevel: tt.pin}
 			got, err := New(client, tt.settings).Upgrade(pkg)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {

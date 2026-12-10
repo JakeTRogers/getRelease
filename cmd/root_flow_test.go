@@ -151,7 +151,7 @@ func TestResolveRepoUsesHistoryHost(t *testing.T) {
 	ghe := newHistoryRecord("id-1", "cli", "tool", "v1.0.0", "tool", "tool", "/usr/local/bin/tool")
 	ghe.Host = "acme.ghe.com"
 	public := newHistoryRecord("id-2", "cli", "other", "v1.0.0", "other", "other", "/usr/local/bin/other")
-	writeHistoryRecords(t, []history.Record{ghe, public})
+	writeHistoryRecords(t, []history.Package{ghe, public})
 
 	newCmd := func(owner, repo, host string) *cobra.Command {
 		cmd := &cobra.Command{}
@@ -198,7 +198,7 @@ func TestResolveRepoUsesHistoryHost(t *testing.T) {
 		bothGHE := both
 		bothGHE.ID = "id-4"
 		bothGHE.Host = "acme.ghe.com"
-		writeHistoryRecords(t, []history.Record{ghe, public, both, bothGHE})
+		writeHistoryRecords(t, []history.Package{ghe, public, both, bothGHE})
 
 		for name, cmd := range map[string]*cobra.Command{
 			"owner and repo flags": newCmd("cli", "dual", ""),
@@ -383,7 +383,7 @@ func TestRunRootKeepsSameRepoOnOtherHostInHistory(t *testing.T) {
 	ghe := newHistoryRecord("ghe-1", "cli", "tool", "v1.0.0", "tool", "tool", "/ghe/bin/tool")
 	ghe.Host = "acme.ghe.com"
 	ghe.PinLevel = history.PinMinor
-	writeHistoryRecords(t, []history.Record{ghe})
+	writeHistoryRecords(t, []history.Package{ghe})
 
 	cmd := &cobra.Command{}
 	addRootTestFlags(cmd)
@@ -585,7 +585,7 @@ func TestRunRootPreservesExistingPinLevel(t *testing.T) {
 	writeExecutableFile(t, existingPath)
 	existing := newHistoryRecord("rec1", "cli", "tool", "v1.2.3", "tool_linux_amd64", "tool", existingPath)
 	existing.PinLevel = history.PinMinor
-	writeHistoryRecords(t, []history.Record{existing})
+	writeHistoryRecords(t, []history.Package{existing})
 
 	cmd := &cobra.Command{}
 	addRootTestFlags(cmd)
@@ -819,7 +819,7 @@ func TestRunRootMixedCaseReinstallUpdatesExistingRecord(t *testing.T) {
 		t.Fatalf("create install dir: %v", err)
 	}
 	setTestConfig(filepath.Join(baseDir, "downloads"), installDir)
-	writeHistoryRecords(t, []history.Record{
+	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool_linux_amd64", "tool", filepath.Join(installDir, "tool")),
 	})
 
@@ -851,28 +851,6 @@ func TestRunRootMixedCaseReinstallUpdatesExistingRecord(t *testing.T) {
 	}
 }
 
-func TestUntrackedBinaries(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	kept := filepath.Join(dir, "tool")
-	orphaned := filepath.Join(dir, "tool-old")
-	writeExecutableFile(t, kept)
-	writeExecutableFile(t, orphaned)
-
-	previous := []history.Binary{
-		{Name: "tool", InstalledAs: "tool", InstallPath: kept},
-		{Name: "tool", InstalledAs: "tool-old", InstallPath: orphaned},
-		{Name: "helper", InstalledAs: "helper", InstallPath: filepath.Join(dir, "helper")}, // already removed
-		{Name: "legacy"},
-	}
-
-	got := untrackedBinaries(previous, []string{kept})
-	if want := []string{orphaned}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("untrackedBinaries() = %v, want %v", got, want)
-	}
-}
-
 func TestRunRootReportsBinariesNoLongerTracked(t *testing.T) {
 	baseDir := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
@@ -897,7 +875,7 @@ func TestRunRootReportsBinariesNoLongerTracked(t *testing.T) {
 	oldPath := filepath.Join(installDir, "tool")
 	writeExecutableFile(t, oldPath)
 	setTestConfig(filepath.Join(baseDir, "downloads"), installDir)
-	writeHistoryRecords(t, []history.Record{
+	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool_linux_amd64", "tool", oldPath),
 	})
 

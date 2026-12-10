@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"sort"
@@ -36,13 +37,9 @@ var historyListCmd = &cobra.Command{
 	Short:        "List all history records",
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		path, err := config.HistoryFilePath()
+		h, err := openHistory()
 		if err != nil {
-			return fmt.Errorf("resolve history path: %w", err)
-		}
-		store := history.NewStore(path)
-		if err := store.Load(); err != nil {
-			return fmt.Errorf("loading history: %w", err)
+			return err
 		}
 
 		format, _ := cmd.Flags().GetString("format")
@@ -56,7 +53,7 @@ var historyListCmd = &cobra.Command{
 			return err
 		}
 
-		records := store.Records()
+		records := h.Packages()
 		if len(records) == 0 && format == "text" {
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No history records found."); err != nil {
 				return fmt.Errorf("writing empty history message: %w", err)
@@ -72,20 +69,16 @@ var historyListCmd = &cobra.Command{
 		}
 
 		w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-		if _, err := fmt.Fprintln(w, "ID\tOWNER\tREPO\tTAG\tPIN\tBINARIES\tINSTALLED\tUPDATED"); err != nil {
+		if _, err := fmt.Fprintln(w, "ID\tREPO\tTAG\tPIN\tBINARIES\tINSTALLED\tUPDATED"); err != nil {
 			return fmt.Errorf("writing history header: %w", err)
 		}
 		for _, r := range records {
-			var bins []string
-			for _, b := range r.Binaries {
-				bins = append(bins, b.InstalledAs)
-			}
 			pin := "-"
 			if r.PinLevel != history.PinNone {
 				pin = string(r.PinLevel)
 			}
-			if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				r.ID, r.Owner, r.Repo, r.Tag, pin, strings.Join(bins, ","), historyDate(r.InstalledAt), historyDate(r.UpdatedAt)); err != nil {
+			if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				r.ID, r.Label(), r.Tag, pin, strings.Join(r.BinaryNames(), ","), historyDate(r.InstalledAt), historyDate(r.UpdatedAt)); err != nil {
 				return fmt.Errorf("writing history record %s: %w", r.ID, err)
 			}
 		}
@@ -103,8 +96,8 @@ func normalizeHistoryListSort(value string) (string, error) {
 	}
 }
 
-func sortHistoryRecords(records []history.Record, sortBy string) []history.Record {
-	sorted := make([]history.Record, len(records))
+func sortHistoryRecords(records []history.Package, sortBy string) []history.Package {
+	sorted := make([]history.Package, len(records))
 	copy(sorted, records)
 
 	compare := compareHistoryRecordsByBinary
@@ -126,7 +119,7 @@ func sortHistoryRecords(records []history.Record, sortBy string) []history.Recor
 	return sorted
 }
 
-func compareHistoryRecordsByOwner(left, right history.Record) int {
+func compareHistoryRecordsByOwner(left, right history.Package) int {
 	if result := compareHistoryRecordOwner(left, right); result != 0 {
 		return result
 	}
@@ -142,7 +135,7 @@ func compareHistoryRecordsByOwner(left, right history.Record) int {
 	return compareHistoryRecordID(left, right)
 }
 
-func compareHistoryRecordsByRepo(left, right history.Record) int {
+func compareHistoryRecordsByRepo(left, right history.Package) int {
 	if result := compareHistoryRecordRepo(left, right); result != 0 {
 		return result
 	}
@@ -158,7 +151,7 @@ func compareHistoryRecordsByRepo(left, right history.Record) int {
 	return compareHistoryRecordID(left, right)
 }
 
-func compareHistoryRecordsByBinary(left, right history.Record) int {
+func compareHistoryRecordsByBinary(left, right history.Package) int {
 	if result := compareHistoryRecordBinary(left, right); result != 0 {
 		return result
 	}
@@ -174,7 +167,7 @@ func compareHistoryRecordsByBinary(left, right history.Record) int {
 	return compareHistoryRecordID(left, right)
 }
 
-func compareHistoryRecordsByInstalledAt(left, right history.Record) int {
+func compareHistoryRecordsByInstalledAt(left, right history.Package) int {
 	if result := compareHistoryRecordInstalledAt(left, right); result != 0 {
 		return result
 	}
@@ -190,7 +183,7 @@ func compareHistoryRecordsByInstalledAt(left, right history.Record) int {
 	return compareHistoryRecordID(left, right)
 }
 
-func compareHistoryRecordsByUpdatedAt(left, right history.Record) int {
+func compareHistoryRecordsByUpdatedAt(left, right history.Package) int {
 	if result := left.UpdatedAt.Compare(right.UpdatedAt); result != 0 {
 		return result
 	}
@@ -205,19 +198,19 @@ func historyDate(t time.Time) string {
 	return t.Format("2006-01-02")
 }
 
-func compareHistoryRecordOwner(left, right history.Record) int {
+func compareHistoryRecordOwner(left, right history.Package) int {
 	return compareHistoryText(left.Owner, right.Owner)
 }
 
-func compareHistoryRecordRepo(left, right history.Record) int {
+func compareHistoryRecordRepo(left, right history.Package) int {
 	return compareHistoryText(left.Repo, right.Repo)
 }
 
-func compareHistoryRecordBinary(left, right history.Record) int {
+func compareHistoryRecordBinary(left, right history.Package) int {
 	return compareHistoryText(historyRecordBinarySortKey(left), historyRecordBinarySortKey(right))
 }
 
-func compareHistoryRecordInstalledAt(left, right history.Record) int {
+func compareHistoryRecordInstalledAt(left, right history.Package) int {
 	switch {
 	case left.InstalledAt.Before(right.InstalledAt):
 		return -1
@@ -228,7 +221,7 @@ func compareHistoryRecordInstalledAt(left, right history.Record) int {
 	}
 }
 
-func compareHistoryRecordID(left, right history.Record) int {
+func compareHistoryRecordID(left, right history.Package) int {
 	return compareHistoryText(left.ID, right.ID)
 }
 
@@ -240,100 +233,39 @@ func compareHistoryText(left, right string) int {
 	return strings.Compare(left, right)
 }
 
-func historyRecordBinarySortKey(rec history.Record) string {
-	return strings.Join(historyRecordBinaryNames(rec), "\x00")
-}
-
-func historyRecordBinaryNames(rec history.Record) []string {
-	var names []string
-	seen := make(map[string]struct{})
-
-	for _, bin := range rec.Binaries {
-		name := bin.InstalledAs
-		if name == "" {
-			name = bin.Name
-		}
-		if name == "" {
-			continue
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		names = append(names, name)
-	}
-
-	sort.SliceStable(names, func(i, j int) bool {
-		return compareHistoryText(names[i], names[j]) < 0
-	})
-
-	return names
+func historyRecordBinarySortKey(rec history.Package) string {
+	return strings.Join(rec.BinaryNames(), "\x00")
 }
 
 var historyRemoveCmd = &cobra.Command{
-	Use:          "remove <id|name>",
-	Short:        "Remove record(s) by ID or binary name",
+	Use:          "remove <id|target>",
+	Short:        "Remove a Package from history by record ID or target",
+	Long:         "Remove a Package from install history. Name it by its history record ID (see 'getRelease history list') or as a target: an installed binary name, owner/repo, or host/owner/repo.",
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		key := args[0]
-		path, err := config.HistoryFilePath()
+		h, err := openHistory()
 		if err != nil {
-			return fmt.Errorf("resolve history path: %w", err)
-		}
-		store := history.NewStore(path)
-		if err := store.Load(); err != nil {
-			return fmt.Errorf("loading history: %w", err)
+			return err
 		}
 
-		// Try remove by ID first (but capture the record for output)
-		var found *history.Record
-		for _, r := range store.Records() {
-			if r.ID == key {
-				rr := r
-				found = &rr
-				break
+		pkg, ok := h.ByID(args[0])
+		if !ok {
+			target, err := history.ParseTarget(args[0])
+			if err != nil {
+				return err
+			}
+			if pkg, err = resolveTarget(h, target); err != nil {
+				return err
 			}
 		}
-		if found != nil {
-			if !store.Remove(found.ID) {
-				return fmt.Errorf("failed to remove record %s", found.ID)
-			}
-			if err := store.Save(); err != nil {
-				return fmt.Errorf("saving history: %w", err)
-			}
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed history record %s (%s/%s)\n", found.ID, found.Owner, found.Repo); err != nil {
-				return fmt.Errorf("writing remove confirmation: %w", err)
-			}
-			return nil
+		if err := h.Remove(pkg); err != nil {
+			return err
 		}
-
-		// Try matching by binary name
-		matches := store.FindByBinary(key)
-		if len(matches) == 0 {
-			return fmt.Errorf("no history record matching '%s'", key)
-		}
-		if len(matches) > 1 {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Multiple history records match '%s':\n", key); err != nil {
-				return fmt.Errorf("writing duplicate match header: %w", err)
-			}
-			for _, r := range matches {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s/%s\n", r.ID, r.Owner, r.Repo); err != nil {
-					return fmt.Errorf("writing duplicate match row %s: %w", r.ID, err)
-				}
-			}
-			return fmt.Errorf("multiple matches, use ID to disambiguate")
-		}
-
-		// Single match
-		rec := matches[0]
-		if !store.Remove(rec.ID) {
-			return fmt.Errorf("failed to remove record %s", rec.ID)
-		}
-		if err := store.Save(); err != nil {
+		if err := h.Save(); err != nil {
 			return fmt.Errorf("saving history: %w", err)
 		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed history record %s (%s/%s)\n", rec.ID, rec.Owner, rec.Repo); err != nil {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed history record %s (%s)\n", pkg.ID, pkg.Label()); err != nil {
 			return fmt.Errorf("writing remove confirmation: %w", err)
 		}
 		return nil
@@ -346,15 +278,11 @@ var historyClearCmd = &cobra.Command{
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		force, _ := cmd.Flags().GetBool("force")
-		path, err := config.HistoryFilePath()
+		h, err := openHistory()
 		if err != nil {
-			return fmt.Errorf("resolve history path: %w", err)
+			return err
 		}
-		store := history.NewStore(path)
-		if err := store.Load(); err != nil {
-			return fmt.Errorf("loading history: %w", err)
-		}
-		n := len(store.Records())
+		n := len(h.Packages())
 		if n == 0 {
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No history records found."); err != nil {
 				return fmt.Errorf("writing empty history message: %w", err)
@@ -373,9 +301,8 @@ var historyClearCmd = &cobra.Command{
 			return nil
 		}
 
-		// Create an empty store and save it (truncates history)
-		newStore := history.NewStore(path)
-		if err := newStore.Save(); err != nil {
+		h.Clear()
+		if err := h.Save(); err != nil {
 			return fmt.Errorf("clearing history: %w", err)
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Cleared %d history records.\n", n); err != nil {
@@ -391,75 +318,59 @@ var historyPruneCmd = &cobra.Command{
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		dryRun, _ := cmd.Flags().GetBool("dry-run")
-		path, err := config.HistoryFilePath()
+		h, err := openHistory()
 		if err != nil {
-			return fmt.Errorf("resolve history path: %w", err)
-		}
-		store := history.NewStore(path)
-		if err := store.Load(); err != nil {
-			return fmt.Errorf("loading history: %w", err)
+			return err
 		}
 
+		pruned := h.Prune(dryRun)
 		if dryRun {
-			var wouldRemove []history.Record
-			for _, rec := range store.Records() {
-				keep := false
-				for _, b := range rec.Binaries {
-					if b.InstallPath == "" {
-						continue
-					}
-					if _, err := os.Stat(b.InstallPath); err == nil {
-						keep = true
-						break
-					}
-				}
-				if !keep {
-					wouldRemove = append(wouldRemove, rec)
-				}
-			}
-			if len(wouldRemove) == 0 {
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No history records would be pruned."); err != nil {
-					return fmt.Errorf("writing prune dry-run empty message: %w", err)
-				}
-				return nil
-			}
-			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "The following records would be removed:"); err != nil {
-				return fmt.Errorf("writing prune dry-run header: %w", err)
-			}
-			for _, r := range wouldRemove {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s/%s\n", r.ID, r.Owner, r.Repo); err != nil {
-					return fmt.Errorf("writing prune dry-run row %s: %w", r.ID, err)
-				}
-			}
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\n%d record(s) would be removed.\n", len(wouldRemove)); err != nil {
-				return fmt.Errorf("writing prune dry-run summary: %w", err)
-			}
-			return nil
+			return writePruneDryRun(cmd.OutOrStdout(), pruned)
 		}
-
-		removed, err := store.Prune()
-		if err != nil {
-			return fmt.Errorf("pruning history: %w", err)
-		}
-		if len(removed) == 0 {
+		if len(pruned) == 0 {
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No history records to prune."); err != nil {
 				return fmt.Errorf("writing prune empty message: %w", err)
 			}
 			return nil
 		}
-		if err := store.Save(); err != nil {
+		if err := h.Save(); err != nil {
 			return fmt.Errorf("saving history: %w", err)
 		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed %d history record(s).\n", len(removed)); err != nil {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed %d history record(s).\n", len(pruned)); err != nil {
 			return fmt.Errorf("writing prune summary: %w", err)
 		}
-		for _, r := range removed {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s/%s\n", r.ID, r.Owner, r.Repo); err != nil {
-				return fmt.Errorf("writing prune row %s: %w", r.ID, err)
-			}
+		return writePruneRows(cmd.OutOrStdout(), pruned)
+	},
+}
+
+// writePruneDryRun reports the Packages history prune would remove.
+func writePruneDryRun(w io.Writer, pruned []history.Package) error {
+	if len(pruned) == 0 {
+		if _, err := fmt.Fprintln(w, "No history records would be pruned."); err != nil {
+			return fmt.Errorf("writing prune dry-run empty message: %w", err)
 		}
 		return nil
-	},
+	}
+	if _, err := fmt.Fprintln(w, "The following records would be removed:"); err != nil {
+		return fmt.Errorf("writing prune dry-run header: %w", err)
+	}
+	if err := writePruneRows(w, pruned); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "\n%d record(s) would be removed.\n", len(pruned)); err != nil {
+		return fmt.Errorf("writing prune dry-run summary: %w", err)
+	}
+	return nil
+}
+
+// writePruneRows lists pruned Packages, one per line.
+func writePruneRows(w io.Writer, pruned []history.Package) error {
+	for _, p := range pruned {
+		if _, err := fmt.Fprintf(w, "%s\t%s\n", p.ID, p.Label()); err != nil {
+			return fmt.Errorf("writing prune row %s: %w", p.ID, err)
+		}
+	}
+	return nil
 }
 
 var historyEditCmd = &cobra.Command{
@@ -474,7 +385,11 @@ var historyEditCmd = &cobra.Command{
 		// Create a valid empty history rather than an empty file, which
 		// would fail to load if the editor exits without saving.
 		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			if err := history.NewStore(path).Save(); err != nil {
+			h, err := history.Open(path)
+			if err != nil {
+				return fmt.Errorf("create history file: %w", err)
+			}
+			if err := h.Save(); err != nil {
 				return fmt.Errorf("create history file: %w", err)
 			}
 		}

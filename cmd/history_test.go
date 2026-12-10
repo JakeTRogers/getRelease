@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -74,7 +75,7 @@ func TestHistoryListJSON(t *testing.T) {
 	writeExecutableFile(t, installPath)
 	record := newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", installPath)
 	record.PinLevel = history.PinMinor
-	writeHistoryRecords(t, []history.Record{record})
+	writeHistoryRecords(t, []history.Package{record})
 
 	if err := historyListCmd.Flags().Set("format", "json"); err != nil {
 		t.Fatalf("set format: %v", err)
@@ -87,7 +88,7 @@ func TestHistoryListJSON(t *testing.T) {
 		t.Fatalf("history list error: %v", err)
 	}
 
-	var got []history.Record
+	var got []history.Package
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatalf("json.Unmarshal() error: %v", err)
 	}
@@ -108,7 +109,8 @@ func TestHistoryListTextShowsPinColumn(t *testing.T) {
 	pinned := newHistoryRecord("rec1", "cli", "tool", "v1.2.3", "tool", "tool", firstPath)
 	pinned.PinLevel = history.PinMajor
 	unpinned := newHistoryRecord("rec2", "ops", "helper", "v2.0.0", "helper", "helper", secondPath)
-	writeHistoryRecords(t, []history.Record{pinned, unpinned})
+	unpinned.Host = "acme.ghe.com"
+	writeHistoryRecords(t, []history.Package{pinned, unpinned})
 
 	var out bytes.Buffer
 	historyListCmd.SetOut(&out)
@@ -123,7 +125,7 @@ func TestHistoryListTextShowsPinColumn(t *testing.T) {
 	}
 
 	headerFields := strings.Fields(lines[0])
-	wantHeader := []string{"ID", "OWNER", "REPO", "TAG", "PIN", "BINARIES", "INSTALLED", "UPDATED"}
+	wantHeader := []string{"ID", "REPO", "TAG", "PIN", "BINARIES", "INSTALLED", "UPDATED"}
 	if !reflect.DeepEqual(headerFields, wantHeader) {
 		t.Fatalf("history list header = %v, want %v", headerFields, wantHeader)
 	}
@@ -137,11 +139,12 @@ func TestHistoryListTextShowsPinColumn(t *testing.T) {
 		rows[fields[0]] = fields
 	}
 
-	if got := rows["rec1"]; len(got) < 5 || got[4] != "major" {
-		t.Fatalf("history list pinned row = %v, want pin level major", got)
+	if got := rows["rec1"]; len(got) < 4 || got[1] != "cli/tool" || got[3] != "major" {
+		t.Fatalf("history list pinned row = %v, want cli/tool with pin level major", got)
 	}
-	if got := rows["rec2"]; len(got) < 5 || got[4] != "-" {
-		t.Fatalf("history list unpinned row = %v, want pin level -", got)
+	// A Package off github.com is named with its Host.
+	if got := rows["rec2"]; len(got) < 4 || got[1] != "acme.ghe.com/ops/helper" || got[3] != "-" {
+		t.Fatalf("history list unpinned row = %v, want acme.ghe.com/ops/helper with pin level -", got)
 	}
 }
 
@@ -149,7 +152,7 @@ func TestHistoryListShowsAndSortsByUpdated(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	resetHistoryListFlags(t)
 
-	// Written directly, since Store.Add stamps UpdatedAt with the current time.
+	// Written with fixed UpdatedAt values, which recording an install would stamp with the current time.
 	records := historyListSortRecordsFixture(t)
 	records[0].UpdatedAt = time.Date(2026, time.September, 1, 0, 0, 0, 0, time.UTC) // rec1, installed Mar 3
 	records[1].UpdatedAt = time.Date(2026, time.October, 1, 0, 0, 0, 0, time.UTC)   // rec2, installed Mar 1
@@ -251,7 +254,7 @@ func TestHistoryListSortJSON(t *testing.T) {
 		t.Fatalf("history list error: %v", err)
 	}
 
-	var got []history.Record
+	var got []history.Package
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatalf("json.Unmarshal() error: %v", err)
 	}
@@ -289,7 +292,7 @@ func TestHistoryRemoveByID(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	installPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, installPath)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", installPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", installPath)})
 
 	var out bytes.Buffer
 	historyRemoveCmd.SetOut(&out)
@@ -305,26 +308,124 @@ func TestHistoryRemoveByID(t *testing.T) {
 	}
 }
 
-func TestHistoryRemoveAmbiguousBinary(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-	firstPath := filepath.Join(t.TempDir(), "bin", "tool-a")
-	secondPath := filepath.Join(t.TempDir(), "bin", "tool-b")
-	writeExecutableFile(t, firstPath)
-	writeExecutableFile(t, secondPath)
-	writeHistoryRecords(t, []history.Record{
-		newHistoryRecord("rec1", "cli", "tool-a", "v1.0.0", "tool", "tool", firstPath),
-		newHistoryRecord("rec2", "ops", "tool-b", "v1.0.0", "tool", "tool", secondPath),
-	})
-
-	var out bytes.Buffer
-	historyRemoveCmd.SetOut(&out)
-
-	err := historyRemoveCmd.RunE(historyRemoveCmd, []string{"tool"})
-	if err == nil || !strings.Contains(err.Error(), "multiple matches") {
-		t.Fatalf("history remove error = %v, want multiple matches", err)
+func TestHistoryRemoveByTarget(t *testing.T) {
+	bin := t.TempDir()
+	records := []history.Package{
+		newHistoryRecord("pub", "cli", "tool", "v1.0.0", "tool", "tool", filepath.Join(bin, "tool")),
+		newHistoryRecord("ghe", "cli", "tool", "v1.0.0", "tool", "tool-ghe", filepath.Join(bin, "tool-ghe")),
+		newHistoryRecord("other", "ops", "helper", "v1.0.0", "helper", "helper", filepath.Join(bin, "helper")),
 	}
-	if !strings.Contains(out.String(), "Multiple history records match 'tool':") {
-		t.Fatalf("history remove output = %q, want ambiguity listing", out.String())
+	records[1].Host = "acme.ghe.com"
+
+	tests := []struct {
+		name        string
+		arg         string
+		wantRemoved string
+		wantOutput  string
+	}{
+		{name: "record ID", arg: "other", wantRemoved: "other", wantOutput: "Removed history record other (ops/helper)"},
+		{name: "owner/repo", arg: "ops/helper", wantRemoved: "other", wantOutput: "Removed history record other (ops/helper)"},
+		{name: "host/owner/repo", arg: "acme.ghe.com/cli/tool", wantRemoved: "ghe", wantOutput: "Removed history record ghe (acme.ghe.com/cli/tool)"},
+		{name: "binary name", arg: "tool-ghe", wantRemoved: "ghe", wantOutput: "Removed history record ghe (acme.ghe.com/cli/tool)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+			writeHistoryRecords(t, records)
+
+			var out bytes.Buffer
+			historyRemoveCmd.SetOut(&out)
+			if err := historyRemoveCmd.RunE(historyRemoveCmd, []string{tt.arg}); err != nil {
+				t.Fatalf("history remove %s error: %v", tt.arg, err)
+			}
+			if !strings.Contains(out.String(), tt.wantOutput) {
+				t.Errorf("history remove output = %q, want %q", out.String(), tt.wantOutput)
+			}
+			for _, rec := range loadHistoryRecords(t) {
+				if rec.ID == tt.wantRemoved {
+					t.Fatalf("history still holds %s after history remove %s", rec.ID, tt.arg)
+				}
+			}
+			if got := len(loadHistoryRecords(t)); got != len(records)-1 {
+				t.Fatalf("history records after remove = %d, want %d", got, len(records)-1)
+			}
+		})
+	}
+}
+
+func TestHistoryRemoveOwnerRepoOnSeveralHostsIsRejected(t *testing.T) {
+	useTestCommandDeps(t, nil)
+	selectItems = func([]string, string) (int, error) {
+		t.Fatal("selectItems called; an ambiguous owner/repo must fail, not prompt")
+		return 0, nil
+	}
+	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	public := newHistoryRecord("pub", "cli", "tool", "v1.0.0", "tool", "tool", "/bin/tool")
+	ghe := newHistoryRecord("ghe", "cli", "tool", "v1.0.0", "tool", "tool", "/ghe/tool")
+	ghe.Host = "acme.ghe.com"
+	writeHistoryRecords(t, []history.Package{public, ghe})
+
+	historyRemoveCmd.SetOut(&bytes.Buffer{})
+	err := historyRemoveCmd.RunE(historyRemoveCmd, []string{"cli/tool"})
+	if _, ok := errors.AsType[*history.AmbiguousError](err); !ok {
+		t.Fatalf("history remove error = %v, want *history.AmbiguousError", err)
+	}
+	if got := len(loadHistoryRecords(t)); got != 2 {
+		t.Fatalf("history records after rejected remove = %d, want 2", got)
+	}
+}
+
+func TestHistoryRemoveAmbiguousBinary(t *testing.T) {
+	tests := []struct {
+		name        string
+		choose      func([]string, string) (int, error)
+		wantRemoved string
+		wantErr     bool
+	}{
+		{name: "prompts when interactive", choose: func([]string, string) (int, error) { return 1, nil }, wantRemoved: "rec2"},
+		{name: "errors when not interactive", choose: func([]string, string) (int, error) { return -1, selector.ErrNotInteractive }, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useTestCommandDeps(t, nil)
+			var prompted []string
+			selectItems = func(items []string, prompt string) (int, error) {
+				prompted = items
+				return tt.choose(items, prompt)
+			}
+			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+			writeHistoryRecords(t, []history.Package{
+				newHistoryRecord("rec1", "cli", "tool-a", "v1.0.0", "tool", "tool", "/bin/tool-a"),
+				newHistoryRecord("rec2", "ops", "tool-b", "v1.0.0", "tool", "tool", "/bin/tool-b"),
+			})
+
+			historyRemoveCmd.SetOut(&bytes.Buffer{})
+			err := historyRemoveCmd.RunE(historyRemoveCmd, []string{"tool"})
+
+			if len(prompted) != 2 || !strings.HasPrefix(prompted[0], "cli/tool-a ") || !strings.HasPrefix(prompted[1], "ops/tool-b ") {
+				t.Errorf("prompt items = %q, want both Packages by Target", prompted)
+			}
+			remaining := loadHistoryRecords(t)
+			if tt.wantErr {
+				ambiguous, ok := errors.AsType[*history.AmbiguousError](err)
+				if !ok {
+					t.Fatalf("history remove error = %v, want *history.AmbiguousError", err)
+				}
+				if want := []string{"cli/tool-a", "ops/tool-b"}; !reflect.DeepEqual(ambiguous.Targets, want) {
+					t.Errorf("error Targets = %v, want %v", ambiguous.Targets, want)
+				}
+				if len(remaining) != 2 {
+					t.Fatalf("history records after failed remove = %d, want 2", len(remaining))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("history remove error: %v", err)
+			}
+			if len(remaining) != 1 || remaining[0].ID == tt.wantRemoved {
+				t.Fatalf("history records after remove = %+v, want %s removed", remaining, tt.wantRemoved)
+			}
+		})
 	}
 }
 
@@ -332,7 +433,7 @@ func TestHistoryClearForce(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	installPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, installPath)
-	writeHistoryRecords(t, []history.Record{newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", installPath)})
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", installPath)})
 
 	if err := historyClearCmd.Flags().Set("force", "true"); err != nil {
 		t.Fatalf("set force: %v", err)
@@ -387,7 +488,7 @@ func TestHistoryClearConfirmation(t *testing.T) {
 			setCommandFlag(t, historyClearCmd, "force", "false")
 			installPath := filepath.Join(t.TempDir(), "bin", "tool")
 			writeExecutableFile(t, installPath)
-			writeHistoryRecords(t, []history.Record{newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", installPath)})
+			writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", installPath)})
 
 			var gotDefault *bool
 			confirmAction = func(prompt string, defaultYes bool) (bool, error) {
@@ -423,7 +524,7 @@ func TestHistoryPruneDryRunAndApply(t *testing.T) {
 	presentPath := filepath.Join(t.TempDir(), "bin", "present")
 	writeExecutableFile(t, presentPath)
 	missingPath := filepath.Join(t.TempDir(), "bin", "missing")
-	writeHistoryRecords(t, []history.Record{
+	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("rec1", "cli", "present", "v1.0.0", "present", "present", presentPath),
 		newHistoryRecord("rec2", "cli", "missing", "v1.0.0", "missing", "missing", missingPath),
 	})
@@ -474,7 +575,7 @@ func TestHistoryEditAndPath(t *testing.T) {
 		t.Fatalf("history file missing after edit: %v", err)
 	}
 	// The editor exited without saving; the created history must still load.
-	if err := history.NewStore(path).Load(); err != nil {
+	if _, err := history.Open(path); err != nil {
 		t.Fatalf("history created by edit does not load: %v", err)
 	}
 
@@ -504,7 +605,7 @@ func resetHistoryListFlags(t *testing.T) {
 	}
 }
 
-func historyListSortRecordsFixture(t *testing.T) []history.Record {
+func historyListSortRecordsFixture(t *testing.T) []history.Package {
 	t.Helper()
 
 	firstPath := filepath.Join(t.TempDir(), "bin", "gamma")
@@ -524,7 +625,7 @@ func historyListSortRecordsFixture(t *testing.T) []history.Record {
 	rec3 := newHistoryRecord("rec3", "bravo", "xray", "v1.0.0", "alpha", "alpha", thirdPath)
 	rec3.InstalledAt = time.Date(2026, time.March, 2, 0, 0, 0, 0, time.UTC)
 
-	return []history.Record{rec1, rec2, rec3}
+	return []history.Package{rec1, rec2, rec3}
 }
 
 func historyListOutputIDs(t *testing.T, output string) []string {

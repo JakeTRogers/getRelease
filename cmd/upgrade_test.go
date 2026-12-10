@@ -2,13 +2,11 @@ package cmd
 
 import (
 	"bytes"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -96,7 +94,7 @@ func TestRunUpgradeUnpinnedUsesLatestRelease(t *testing.T) {
 	useTestCommandDeps(t, client)
 
 	setTestConfig(filepath.Join(t.TempDir(), "downloads"), filepath.Join(t.TempDir(), "bin"))
-	writeHistoryRecords(t, []history.Record{
+	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool_linux_amd64", "tool", filepath.Join(t.TempDir(), "bin", "tool")),
 	})
 
@@ -114,49 +112,6 @@ func TestRunUpgradeUnpinnedUsesLatestRelease(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Would upgrade cli/tool from v1.0.0 to v1.0.1") {
 		t.Fatalf("runUpgrade() output = %q, want dry-run summary", out.String())
-	}
-}
-
-func TestPresentHistoryRecords(t *testing.T) {
-	t.Parallel()
-
-	tmp := t.TempDir()
-	presentPath := filepath.Join(tmp, "installed-bin")
-	if err := os.WriteFile(presentPath, []byte("x"), 0o755); err != nil {
-		t.Fatalf("write present binary: %v", err)
-	}
-
-	records := []history.Record{
-		{
-			Owner: "one",
-			Repo:  "present",
-			Binaries: []history.Binary{
-				{InstallPath: presentPath},
-			},
-			InstalledAt: time.Now(),
-		},
-		{
-			Owner: "two",
-			Repo:  "missing",
-			Binaries: []history.Binary{
-				{InstallPath: filepath.Join(tmp, "missing-bin")},
-			},
-			InstalledAt: time.Now(),
-		},
-		{
-			Owner:       "three",
-			Repo:        "empty",
-			Binaries:    nil,
-			InstalledAt: time.Now(),
-		},
-	}
-
-	present := presentHistoryRecords(records)
-	if len(present) != 1 {
-		t.Fatalf("presentHistoryRecords() returned %d records, want 1", len(present))
-	}
-	if present[0].Owner != "one" || present[0].Repo != "present" {
-		t.Fatalf("presentHistoryRecords() returned unexpected record: %+v", present[0])
 	}
 }
 
@@ -192,7 +147,7 @@ func TestUpgradeRecordPinnedWithoutEligibleReleaseIsUnchanged(t *testing.T) {
 	var out strings.Builder
 	cmd.SetOut(&out)
 
-	upgraded, err := upgradeRecord(cmd, history.NewStore(filepath.Join(t.TempDir(), "history.json")), cfg, &rec, false, disabledCooldown())
+	upgraded, err := upgradeRecord(cmd, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), cfg, rec, false, disabledCooldown())
 	if err != nil {
 		t.Fatalf("upgradeRecord() error: %v", err)
 	}
@@ -206,56 +161,11 @@ func TestUpgradeRecordPinnedWithoutEligibleReleaseIsUnchanged(t *testing.T) {
 		t.Fatalf("upgradeRecord() output = %q, want unchanged message", out.String())
 	}
 }
-func TestRecordInstalled(t *testing.T) {
-	t.Parallel()
-
-	tmp := t.TempDir()
-	path := filepath.Join(tmp, "installed-bin")
-	if err := os.WriteFile(path, []byte("x"), 0o755); err != nil {
-		t.Fatalf("write present binary: %v", err)
-	}
-
-	tests := []struct {
-		name string
-		rec  history.Record
-		want bool
-	}{
-		{
-			name: "installed binary exists",
-			rec:  history.Record{Binaries: []history.Binary{{InstallPath: path}}},
-			want: true,
-		},
-		{
-			name: "binary missing",
-			rec:  history.Record{Binaries: []history.Binary{{InstallPath: filepath.Join(tmp, "missing")}}},
-			want: false,
-		},
-		{
-			name: "empty install path",
-			rec:  history.Record{Binaries: []history.Binary{{InstallPath: ""}}},
-			want: false,
-		},
-		{
-			name: "no binaries",
-			rec:  history.Record{},
-			want: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := recordInstalled(tt.rec); got != tt.want {
-				t.Fatalf("recordInstalled() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
 
 func TestBuildArchiveUpgradeMappings(t *testing.T) {
 	t.Parallel()
 
-	rec := history.Record{
+	rec := history.Package{
 		Binaries: []history.Binary{
 			{Name: "tool", InstalledAs: "tool", InstallPath: "/usr/local/bin/tool"},
 			{Name: "helper", InstalledAs: "helper", InstallPath: "/usr/local/bin/helper"},
@@ -280,7 +190,7 @@ func TestBuildArchiveUpgradeMappings(t *testing.T) {
 func TestBuildArchiveUpgradeMappings_UsesInstalledAsFallback(t *testing.T) {
 	t.Parallel()
 
-	rec := history.Record{
+	rec := history.Package{
 		Binaries: []history.Binary{
 			{Name: "argocd-linux-amd64", InstalledAs: "argocd", InstallPath: "/usr/local/bin/argocd"},
 		},
@@ -357,7 +267,7 @@ func TestBuildArchiveUpgradeMappings_PrefersRecordedIdentity(t *testing.T) {
 				InstalledAs: "helper",
 				InstallPath: "/usr/local/bin/helper",
 			}
-			rec := history.Record{
+			rec := history.Package{
 				Repo:     "foo",
 				Tag:      "v1.0.0",
 				Asset:    history.AssetInfo{Name: "foo-v1.0.0-linux-amd64.tar.gz"},
@@ -385,7 +295,7 @@ func TestBuildArchiveUpgradeMappings_PrefersRecordedIdentity(t *testing.T) {
 func TestBuildArchiveUpgradeMappings_InstallAsWithVersionedDir(t *testing.T) {
 	t.Parallel()
 
-	rec := history.Record{
+	rec := history.Package{
 		Repo:  "bat",
 		Tag:   "v0.25.0",
 		Asset: history.AssetInfo{Name: "bat-v0.25.0-x86_64-unknown-linux-gnu.tar.gz"},
@@ -420,7 +330,7 @@ func TestBuildArchiveUpgradeMappings_VersionedBinaryName(t *testing.T) {
 
 	// The binary inside the archive carries the version, and was installed
 	// under a custom name, so neither basename nor InstalledAs matches.
-	rec := history.Record{
+	rec := history.Package{
 		Repo:  "foo",
 		Tag:   "v1.0.0",
 		Asset: history.AssetInfo{Name: "foo-v1.0.0-linux-amd64.tar.gz"},
@@ -444,7 +354,7 @@ func TestBuildArchiveUpgradeMappings_VersionedBinaryName(t *testing.T) {
 func TestBuildSingleAssetUpgradeMappings_VersionedAssetName(t *testing.T) {
 	t.Parallel()
 
-	rec := history.Record{
+	rec := history.Package{
 		Binaries: []history.Binary{
 			{Name: "shfmt_v3.10.0_linux_amd64", InstalledAs: "shfmt_v3.10.0", InstallPath: "/usr/local/bin/shfmt_v3.10.0"},
 		},
@@ -465,7 +375,7 @@ func TestBuildSingleAssetUpgradeMappings_VersionedAssetName(t *testing.T) {
 func TestBuildSingleAssetUpgradeMappings_MissingBinary(t *testing.T) {
 	t.Parallel()
 
-	rec := history.Record{
+	rec := history.Package{
 		Binaries: []history.Binary{
 			{Name: "tool", InstalledAs: "tool", InstallPath: "/usr/local/bin/tool"},
 			{Name: "helper", InstalledAs: "helper", InstallPath: "/usr/local/bin/helper"},
@@ -551,7 +461,7 @@ func TestUpgradeRecordPinnedReleaseSelection(t *testing.T) {
 			var out strings.Builder
 			cmd.SetOut(&out)
 
-			upgraded, err := upgradeRecord(cmd, history.NewStore(filepath.Join(t.TempDir(), "history.json")), cfg, &rec, true, disabledCooldown())
+			upgraded, err := upgradeRecord(cmd, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), cfg, rec, true, disabledCooldown())
 			if err != nil {
 				t.Fatalf("upgradeRecord() error: %v", err)
 			}
@@ -589,7 +499,7 @@ func TestUpgradeRecordPatchPinIsUnchanged(t *testing.T) {
 	var out strings.Builder
 	cmd.SetOut(&out)
 
-	upgraded, err := upgradeRecord(cmd, history.NewStore(filepath.Join(t.TempDir(), "history.json")), cfg, &rec, false, disabledCooldown())
+	upgraded, err := upgradeRecord(cmd, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), cfg, rec, false, disabledCooldown())
 	if err != nil {
 		t.Fatalf("upgradeRecord() error: %v", err)
 	}

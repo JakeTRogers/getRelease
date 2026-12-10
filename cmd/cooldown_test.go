@@ -258,57 +258,57 @@ func TestResolveUpgradeReleaseRendersDecision(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		rec        history.Record
+		rec        history.Package
 		client     *fakeReleaseClient
 		wantTag    string
 		wantOutput string
 	}{
 		{
 			name:       "already latest",
-			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.3.2"},
+			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v1.3.2"},
 			client:     staticReleaseClient(old),
 			wantOutput: "Already at latest version (v1.3.2)\n",
 		},
 		{
 			name:       "installed newer than latest",
-			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v2.0.0-rc.1"},
+			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v2.0.0-rc.1"},
 			client:     staticReleaseClient(old),
 			wantOutput: "Installed v2.0.0-rc.1 is newer than the latest release (v1.3.2); not downgrading\n",
 		},
 		{
 			name:       "fallback release",
-			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.2.0"},
+			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v1.2.0"},
 			client:     staticReleaseClient(fresh, fresh, old),
 			wantTag:    "v1.3.2",
 			wantOutput: "release v1.4.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.3.2\n",
 		},
 		{
 			name:       "already at newest eligible",
-			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.3.2"},
+			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v1.3.2"},
 			client:     staticReleaseClient(fresh, fresh, old),
 			wantOutput: "latest v1.4.0 is in the 10-day cooldown; already at newest eligible version (v1.3.2)\n",
 		},
 		{
 			name:       "patch pin",
-			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "latest", PinLevel: history.PinPatch},
+			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "latest", PinLevel: history.PinPatch},
 			client:     &fakeReleaseClient{},
 			wantOutput: "Pin policy: patch (locked to exact release latest)\n",
 		},
 		{
 			name:       "minor pin blocked by cooldown",
-			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMinor},
+			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMinor},
 			client:     staticReleaseClient(github.Release{}, github.Release{TagName: "v1.2.5", PublishedAt: ago(1)}),
 			wantOutput: "Pin policy: minor (allows v1.2.x)\nno newer eligible release found (1 blocked by 10-day cooldown)\n",
 		},
 		{
 			name:       "major pin without newer release",
-			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMajor},
+			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMajor},
 			client:     staticReleaseClient(github.Release{}),
 			wantOutput: "Pin policy: major (allows v1.x)\nno newer eligible release found\n",
 		},
 		{
 			name:       "major pin upgrade",
-			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMajor},
+			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMajor},
 			client:     staticReleaseClient(github.Release{}, old),
 			wantTag:    "v1.3.2",
 			wantOutput: "Pin policy: major (allows v1.x)\n",
@@ -321,7 +321,7 @@ func TestResolveUpgradeReleaseRendersDecision(t *testing.T) {
 
 			var out bytes.Buffer
 			resolver := resolve.New(tt.client, resolve.Settings{Days: 10, Now: time.Now})
-			release, unchanged, err := resolveUpgradeRelease(&out, resolver, &tt.rec)
+			release, unchanged, err := resolveUpgradeRelease(&out, resolver, tt.rec)
 			if err != nil {
 				t.Fatalf("resolveUpgradeRelease() error: %v", err)
 			}
@@ -341,9 +341,9 @@ func TestResolveUpgradeReleaseRendersDecision(t *testing.T) {
 
 // setupCooldownUpgradeTest swaps in client and a fresh test config, applies
 // configure to cfgViper, and returns the loaded config, a command capturing
-// output in out, and an empty history store. It swaps package-level seams, so
+// output in out, and an empty History. It swaps package-level seams, so
 // callers must run serially.
-func setupCooldownUpgradeTest(t *testing.T, client releaseClient, configure func()) (*config.AppConfig, *cobra.Command, *bytes.Buffer, *history.Store) {
+func setupCooldownUpgradeTest(t *testing.T, client releaseClient, configure func()) (*config.AppConfig, *cobra.Command, *bytes.Buffer, *history.History) {
 	t.Helper()
 
 	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
@@ -358,7 +358,7 @@ func setupCooldownUpgradeTest(t *testing.T, client releaseClient, configure func
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	return cfg, cmd, &out, history.NewStore(filepath.Join(t.TempDir(), "history.json"))
+	return cfg, cmd, &out, openTestHistory(t, filepath.Join(t.TempDir(), "history.json"))
 }
 
 func TestUpgradeRecordCooldownTrustedOwnerScopedToHost(t *testing.T) {
@@ -380,7 +380,7 @@ func TestUpgradeRecordCooldownTrustedOwnerScopedToHost(t *testing.T) {
 			rec := newHistoryRecord("id-1", "cli", "tool", "v1.2.0", "tool_linux_amd64", "tool", "/usr/local/bin/tool")
 			rec.Host = tt.host
 
-			if _, err := upgradeRecord(cmd, store, cfg, &rec, true, cooldownSettings(cmd, cfg)); err != nil {
+			if _, err := upgradeRecord(cmd, store, cfg, rec, true, cooldownSettings(cmd, cfg)); err != nil {
 				t.Fatalf("upgradeRecord() error: %v", err)
 			}
 			if got := strings.Contains(out.String(), "falling back to v1.3.2"); got != tt.wantFallback {
@@ -408,7 +408,7 @@ func TestUpgradeRecordCooldownBlocksReuploadedAsset(t *testing.T) {
 	rec := newHistoryRecord("id-1", "cli", "tool", "v1.2.0", "tool_linux_amd64", "tool", "/usr/local/bin/tool")
 
 	// Dry-run must also refuse: the check runs before the dry-run branch.
-	_, err := upgradeRecord(cmd, store, cfg, &rec, true, resolve.Settings{Days: 10, Now: time.Now})
+	_, err := upgradeRecord(cmd, store, cfg, rec, true, resolve.Settings{Days: 10, Now: time.Now})
 	if err == nil || !strings.Contains(err.Error(), "tampering") {
 		t.Fatalf("upgradeRecord() error = %v, want asset tamper refusal", err)
 	}

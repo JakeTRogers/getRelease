@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -46,18 +45,14 @@ var relocateCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("loading config: %w", err)
 		}
-		histPath, err := config.HistoryFilePath()
+		h, err := openHistory()
 		if err != nil {
-			return fmt.Errorf("resolving history path: %w", err)
-		}
-		store := history.NewStore(histPath)
-		if err := store.Load(); err != nil {
-			return fmt.Errorf("loading history: %w", err)
+			return err
 		}
 
 		out := cmd.OutOrStdout()
 		rel := &relocator{
-			store:     store,
+			history:   h,
 			installer: newBinaryInstaller(cfg.InstallCommand),
 			dir:       dir,
 			dryRun:    dryRun,
@@ -66,13 +61,9 @@ var relocateCmd = &cobra.Command{
 		}
 		result := relocateResult{DryRun: dryRun, InstallDir: dir, Binaries: []relocateEntry{}}
 		var needsAttention, blocked bool
-		// Records shares Binaries with the store, and a move repoints the
-		// Binaries of later records too; iterate over the paths as loaded.
-		records := store.Records()
-		for i := range records {
-			records[i].Binaries = slices.Clone(records[i].Binaries)
-		}
-		for _, rec := range records {
+		// A move repoints the Binaries of later Packages too; iterate over the
+		// paths as loaded.
+		for _, rec := range h.Packages() {
 			for _, bin := range rec.Binaries {
 				entry, err := rel.relocate(rec, bin)
 				if err != nil {
@@ -150,7 +141,10 @@ const (
 
 // relocateEntry is the outcome of relocating one Binary.
 type relocateEntry struct {
-	Package string         `json:"package"`
+	// Package is owner/repo, as the JSON output has always named it; label
+	// names the Package in text output.
+	Package string `json:"package"`
+	label   string
 	Binary  string         `json:"binary"`
 	From    string         `json:"from"`
 	To      string         `json:"to"`
@@ -179,7 +173,7 @@ func (e relocateEntry) blocksInstallDir() bool {
 
 // relocator moves Binaries into one Install directory.
 type relocator struct {
-	store     *history.Store
+	history   *history.History
 	installer install.Installer
 	dir       string
 	dryRun    bool
@@ -196,11 +190,12 @@ type relocator struct {
 // relocate moves one Binary: it installs a new copy from the old file, records
 // the new path in History, then removes the old copy. The only error returned
 // is one that makes continuing unsafe.
-func (r *relocator) relocate(rec history.Record, bin history.Binary) (relocateEntry, error) {
+func (r *relocator) relocate(rec history.Package, bin history.Binary) (relocateEntry, error) {
 	from := bin.InstallPath
 	recordedName := cmp.Or(bin.InstalledAs, filepath.Base(from))
 	entry := relocateEntry{
 		Package: rec.Owner + "/" + rec.Repo,
+		label:   rec.Label(),
 		Binary:  bin.InstalledAs,
 		From:    from,
 		To:      filepath.Join(r.dir, recordedName),
@@ -270,15 +265,12 @@ func (r *relocator) relocate(rec history.Record, bin history.Binary) (relocateEn
 	if err := checkIndependentCopy(entry.To, fromInfo); err != nil {
 		return r.undoInstall(entry, err), nil
 	}
-	ids := r.repoint(from, entry.To)
-	if len(ids) == 0 {
-		return r.undoInstall(entry, errors.New("history record not found")), nil
+	recorded, err := r.history.MoveBinary(from, entry.To)
+	if err != nil {
+		return r.undoInstall(entry, err), nil
 	}
-	if err := r.store.Save(); err != nil {
-		for _, id := range ids {
-			r.store.SetInstallPath(id, entry.To, from)
-		}
-		return r.undoInstall(entry, fmt.Errorf("saving history: %w", err)), nil
+	if !recorded {
+		return r.undoInstall(entry, errors.New("history record not found")), nil
 	}
 	r.moved[from] = entry.To
 	if err := removeFile(from); err != nil {
@@ -309,19 +301,6 @@ func checkIndependentCopy(to string, from fs.FileInfo) error {
 	return nil
 }
 
-// repoint points every Binary recorded at from to to, so no record is left
-// at the old path once it is removed. It returns the IDs of the records it
-// changed.
-func (r *relocator) repoint(from, to string) []string {
-	var ids []string
-	for _, rec := range r.store.Records() {
-		if r.store.SetInstallPath(rec.ID, from, to) {
-			ids = append(ids, rec.ID)
-		}
-	}
-	return ids
-}
-
 // undoInstall removes the new copy of a Binary whose move could not be
 // recorded, so a rerun starts clean instead of finding a conflict.
 func (r *relocator) undoInstall(entry relocateEntry, cause error) relocateEntry {
@@ -345,21 +324,21 @@ func writeRelocateEntry(w io.Writer, e relocateEntry) error {
 	var err error
 	switch e.Status {
 	case relocateWouldMove:
-		_, err = fmt.Fprintf(w, "Would move %s: %s -> %s\n", e.Package, e.From, e.To)
+		_, err = fmt.Fprintf(w, "Would move %s: %s -> %s\n", e.label, e.From, e.To)
 	case relocateMoved:
-		_, err = fmt.Fprintf(w, "Moved %s: %s -> %s\n", e.Package, e.From, e.To)
+		_, err = fmt.Fprintf(w, "Moved %s: %s -> %s\n", e.label, e.From, e.To)
 	case relocateInPlace:
-		_, err = fmt.Fprintf(w, "Already in place %s: %s\n", e.Package, e.From)
+		_, err = fmt.Fprintf(w, "Already in place %s: %s\n", e.label, e.From)
 	case relocateMissing:
-		_, err = fmt.Fprintf(w, "Skipped %s: %s is missing\n", e.Package, cmp.Or(e.From, "the recorded path"))
+		_, err = fmt.Fprintf(w, "Skipped %s: %s is missing\n", e.label, cmp.Or(e.From, "the recorded path"))
 	case relocateConflict:
-		_, err = fmt.Fprintf(w, "Skipped %s: conflict, %s already exists\n", e.Package, e.To)
+		_, err = fmt.Fprintf(w, "Skipped %s: conflict, %s already exists\n", e.label, e.To)
 	case relocateInvalidName:
-		_, err = fmt.Fprintf(w, "Skipped %s: %s\n", e.Package, e.Error)
+		_, err = fmt.Fprintf(w, "Skipped %s: %s\n", e.label, e.Error)
 	case relocateInstallFailed:
-		_, err = fmt.Fprintf(w, "Failed %s: installing %s: %s\n", e.Package, e.To, e.Error)
+		_, err = fmt.Fprintf(w, "Failed %s: installing %s: %s\n", e.label, e.To, e.Error)
 	case relocateRemoveFailed:
-		_, err = fmt.Fprintf(w, "Moved %s: %s -> %s, but the old copy could not be removed: %s\n  remove it yourself: %s\n", e.Package, e.From, e.To, e.Error, e.Hint)
+		_, err = fmt.Fprintf(w, "Moved %s: %s -> %s, but the old copy could not be removed: %s\n  remove it yourself: %s\n", e.label, e.From, e.To, e.Error, e.Hint)
 	}
 	if err != nil {
 		return fmt.Errorf("writing relocate result: %w", err)

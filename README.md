@@ -108,6 +108,8 @@ Remove version pinning from an installed package:
 getRelease unpin timeBuddy
 ```
 
+`upgrade`, `pin`, and `unpin` take a target: an installed binary name, `owner/repo`, or `host/owner/repo`, or the `--owner` and `--repo` flags with `--host` when needed. A binary name installed by several packages prompts for which one you meant, or fails with the choices listed when there is no terminal to prompt on.
+
 `pin` works on tracked installs from local history. Pin levels mean:
 
 - `patch`: stay on the current exact release
@@ -122,7 +124,7 @@ Inspect tracked installs:
 getRelease history list
 ```
 
-`history list` shows the current pin policy in the `PIN` column using `-`, `patch`, `minor`, or `major`. `INSTALLED` is when a package was first installed and `UPDATED` is when its record last changed, by a reinstall, upgrade, or pin change; `--sort updated` orders by the latter.
+`history list` names each package as `owner/repo` in the `REPO` column, prefixed with its host when that is not github.com, and shows the current pin policy in the `PIN` column using `-`, `patch`, `minor`, or `major`. `INSTALLED` is when a package was first installed and `UPDATED` is when its record last changed, by a reinstall, upgrade, or pin change; `--sort updated` orders by the latter.
 
 Prune history records for binaries that are no longer installed:
 
@@ -246,7 +248,7 @@ getRelease acme/tool --host acme.ghe.com
 getRelease --owner acme --repo tool --host acme.ghe.com
 ```
 
-The host a package was installed from is recorded in install history, so `getRelease upgrade`, and later `owner/repo` or `--owner`/`--repo` invocations for that same package, target the right host automatically without repeating `--host`. History keeps the same `owner/repo` from different hosts as separate packages. If a bare `owner/repo` matches more than one, the command fails instead of choosing: pass `host/owner/repo` (or `--host` when installing).
+The host a package was installed from is recorded in install history, so `getRelease upgrade`, and later `owner/repo` or `--owner`/`--repo` invocations for that same package, target the right host automatically without repeating `--host`. History keeps the same `owner/repo` from different hosts as separate packages. If a bare `owner/repo` matches more than one, the command fails instead of choosing: pass `host/owner/repo`, or `--host` with `--owner`/`--repo`.
 
 getRelease derives the REST API endpoint (`https://api.acme.ghe.com`) and web URLs from the host, and passes `--hostname` to `gh auth token` so the right stored credentials are used. Self-hosted GitHub Enterprise Server (with a customer-owned domain and `/api/v3` path) is not supported.
 

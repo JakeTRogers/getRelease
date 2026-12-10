@@ -43,7 +43,7 @@ type Unchanged struct {
 
 // Upgrade resolves the Release to upgrade pkg to, honouring its Pin level.
 // The result's Unchanged is set when pkg should stay at its current Release.
-func (r Resolver) Upgrade(pkg history.Record) (Resolution, error) {
+func (r Resolver) Upgrade(pkg history.Package) (Resolution, error) {
 	switch pkg.PinLevel {
 	case history.PinNone:
 		return r.upgradeUnpinned(pkg)
@@ -56,7 +56,7 @@ func (r Resolver) Upgrade(pkg history.Record) (Resolution, error) {
 	}
 }
 
-func (r Resolver) upgradeUnpinned(pkg history.Record) (Resolution, error) {
+func (r Resolver) upgradeUnpinned(pkg history.Package) (Resolution, error) {
 	p := r.policyFor(pkg.Host, pkg.Owner)
 	latest, err := r.client.GetLatestRelease(pkg.Owner, pkg.Repo)
 	if err != nil {
@@ -88,7 +88,7 @@ func (r Resolver) upgradeUnpinned(pkg history.Record) (Resolution, error) {
 
 // upgradeWithinPin resolves the newest Release that passes the Cooldown and
 // stays within pkg's minor or major Pin level.
-func (r Resolver) upgradeWithinPin(pkg history.Record) (Resolution, error) {
+func (r Resolver) upgradeWithinPin(pkg history.Package) (Resolution, error) {
 	current, err := semver.Parse(pkg.Tag)
 	if err != nil {
 		return Resolution{}, fmt.Errorf("parse pinned version %q for %s/%s: %w", pkg.Tag, pkg.Owner, pkg.Repo, err)
