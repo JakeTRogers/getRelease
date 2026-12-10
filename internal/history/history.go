@@ -25,11 +25,23 @@ type historyFile struct {
 }
 
 // History is the set of installed Packages read from one file.
+//
+// Each change is applied to this History value at once and also kept as an
+// operation. Save re-reads the file under a lock and applies this run's
+// operations to it, so concurrent runs that change different Packages both
+// persist; for the same Package the last Save wins.
 type History struct {
 	path     string
 	packages []Package
-	now      func() time.Time
+	// changes are this run's operations not yet saved, in order.
+	changes []change
+	now     func() time.Time
+	lock    lockTiming
 }
+
+// change is one operation on History. It is applied once to this History
+// value and replayed by Save onto the Packages read from disk.
+type change func(pkgs []Package) []Package
 
 // Option configures a History opened with Open.
 type Option func(*History)
@@ -44,14 +56,24 @@ func WithClock(now func() time.Time) Option {
 // An unknown file version is an error; a malformed Package is logged and
 // skipped, and an invalid Pin level is cleared.
 func Open(path string, opts ...Option) (*History, error) {
-	h := &History{path: path, now: time.Now}
+	h := &History{path: path, now: time.Now, lock: defaultLockTiming}
 	for _, opt := range opts {
 		opt(h)
 	}
+	pkgs, err := read(path)
+	if err != nil {
+		return nil, err
+	}
+	h.packages = pkgs
+	return h, nil
+}
 
+// read returns the Packages in the History file at path. A missing file has
+// none.
+func read(path string) ([]Package, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return h, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read history file: %w", err)
@@ -68,6 +90,7 @@ func Open(path string, opts ...Option) (*History, error) {
 	if raw.Version != 1 {
 		return nil, fmt.Errorf("unknown history version: %d", raw.Version)
 	}
+	var pkgs []Package
 	for i, rj := range raw.Packages {
 		var p Package
 		if err := json.Unmarshal(rj, &p); err != nil {
@@ -78,20 +101,53 @@ func Open(path string, opts ...Option) (*History, error) {
 			slog.Warn("normalizing invalid pin level in history record", "id", p.ID, "owner", p.Owner, "repo", p.Repo, "pinLevel", p.PinLevel)
 			p.PinLevel = PinNone
 		}
-		h.packages = append(h.packages, p)
+		pkgs = append(pkgs, p)
 	}
-	return h, nil
+	return pkgs, nil
 }
 
-// Save writes History to its file. It writes a temporary file and renames
-// it into place, so a failed write leaves the previous file intact.
+// apply makes change c to this History value and keeps it for Save.
+func (h *History) apply(c change) {
+	h.packages = c(h.packages)
+	h.changes = append(h.changes, c)
+}
+
+// Save persists this run's changes. Holding a lock file next to the History
+// file, it re-reads the file, applies this run's changes to it in order and
+// writes the result atomically, so changes other runs saved meanwhile are
+// kept. Afterwards this History holds what was written. When reading or
+// writing fails, the changes stay pending and the file is unchanged. Save
+// fails with ErrLocked when another run holds the lock past the timeout.
 func (h *History) Save() error {
 	dir := filepath.Dir(h.path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create history dir: %w", err)
 	}
 
-	data, err := json.MarshalIndent(historyFile{Version: 1, Packages: h.packages}, "", "  ")
+	unlock, err := h.acquireLock()
+	if err != nil {
+		return err
+	}
+	pkgs, err := read(h.path)
+	if err == nil {
+		for _, c := range h.changes {
+			pkgs = c(pkgs)
+		}
+		err = write(h.path, pkgs)
+	}
+	if err == nil {
+		h.packages = pkgs
+		h.changes = nil
+	}
+	return errors.Join(err, unlock())
+}
+
+// write writes pkgs as the History file at path. It writes a temporary file
+// and renames it into place, so a failed write leaves the previous file
+// intact.
+func write(path string, pkgs []Package) error {
+	dir := filepath.Dir(path)
+	data, err := json.MarshalIndent(historyFile{Version: 1, Packages: pkgs}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal history: %w", err)
 	}
@@ -107,7 +163,7 @@ func (h *History) Save() error {
 	if err := tmpf.Close(); err != nil {
 		return fmt.Errorf("close temp history file: %w", errors.Join(err, os.Remove(tmpPath)))
 	}
-	if err := os.Rename(tmpPath, h.path); err != nil {
+	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("rename history file into place: %w", errors.Join(err, os.Remove(tmpPath)))
 	}
 	return nil
@@ -165,35 +221,46 @@ func (h *History) RecordInstall(in Install) (Recorded, error) {
 	}
 	now := h.now()
 	p := Package{
-		Owner:     in.Owner,
-		Repo:      in.Repo,
-		Host:      host,
-		Tag:       in.Tag,
-		Asset:     in.Asset,
-		Binaries:  slices.Clone(in.Binaries),
-		OS:        in.OS,
-		Arch:      in.Arch,
-		UpdatedAt: now,
+		ID:          GenerateID(),
+		Owner:       in.Owner,
+		Repo:        in.Repo,
+		Host:        host,
+		Tag:         in.Tag,
+		Asset:       in.Asset,
+		Binaries:    slices.Clone(in.Binaries),
+		OS:          in.OS,
+		Arch:        in.Arch,
+		InstalledAt: now,
+		UpdatedAt:   now,
 	}
 
-	i := h.index(host, in.Owner, in.Repo)
+	var previous *Package
+	if i := h.index(host, in.Owner, in.Repo); i >= 0 {
+		prev := h.packages[i].clone()
+		previous = &prev
+	}
+	h.apply(func(pkgs []Package) []Package { return upsert(pkgs, p) })
+
+	recorded := Recorded{Package: h.packages[h.index(host, in.Owner, in.Repo)].clone(), Previous: previous}
+	if previous != nil {
+		recorded.Untracked = untracked(previous.Binaries, in.Binaries)
+	}
+	return recorded, nil
+}
+
+// upsert records Package p in pkgs. A Package already there keeps its ID,
+// InstalledAt and Pin level and takes everything else from p.
+func upsert(pkgs []Package, p Package) []Package {
+	p = p.clone()
+	i := slices.IndexFunc(pkgs, func(q Package) bool { return q.is(p.Host, p.Owner, p.Repo) })
 	if i < 0 {
-		p.ID = GenerateID()
-		p.InstalledAt = now
-		h.packages = append(h.packages, p)
-		return Recorded{Package: p.clone()}, nil
+		return append(pkgs, p)
 	}
-
-	previous := h.packages[i].clone()
-	p.ID = previous.ID
-	p.InstalledAt = previous.InstalledAt
-	p.PinLevel = previous.PinLevel
-	h.packages[i] = p
-	return Recorded{
-		Package:   p.clone(),
-		Previous:  &previous,
-		Untracked: untracked(previous.Binaries, in.Binaries),
-	}, nil
+	p.ID = pkgs[i].ID
+	p.InstalledAt = pkgs[i].InstalledAt
+	p.PinLevel = pkgs[i].PinLevel
+	pkgs[i] = p
+	return pkgs
 }
 
 // untracked returns the install paths of previous Binaries that are still
@@ -239,7 +306,8 @@ func (h *History) ByID(id string) (Package, bool) {
 }
 
 // SetPin sets the Pin level of Package p. A minor or major Pin level needs
-// the current tag to be semver; a patch Pin level accepts any tag.
+// the current tag to be semver; a patch Pin level accepts any tag. If
+// another run removed p before this one saves, p stays removed.
 func (h *History) SetPin(p Package, level PinLevel) error {
 	if !isValidPinLevel(level) {
 		return fmt.Errorf("invalid pin level %q", level)
@@ -253,24 +321,43 @@ func (h *History) SetPin(p Package, level PinLevel) error {
 			return fmt.Errorf("current tag %q is not valid semver and cannot be pinned to %s: %w", h.packages[i].Tag, level, err)
 		}
 	}
-	h.packages[i].PinLevel = level
-	h.packages[i].UpdatedAt = h.now()
+	host, owner, repo, now := p.Host, p.Owner, p.Repo, h.now()
+	h.apply(func(pkgs []Package) []Package {
+		for i := range pkgs {
+			if pkgs[i].is(host, owner, repo) {
+				pkgs[i].PinLevel = level
+				pkgs[i].UpdatedAt = now
+			}
+		}
+		return pkgs
+	})
 	return nil
 }
 
 // Remove deletes Package p from History.
 func (h *History) Remove(p Package) error {
-	i, err := h.find(p)
-	if err != nil {
+	if _, err := h.find(p); err != nil {
 		return err
 	}
-	h.packages = slices.Delete(h.packages, i, i+1)
+	h.apply(removing(p))
 	return nil
 }
 
-// Clear deletes every Package from History.
+// removing returns the change that deletes Package p.
+func removing(p Package) change {
+	host, owner, repo := p.Host, p.Owner, p.Repo
+	return func(pkgs []Package) []Package {
+		return slices.DeleteFunc(pkgs, func(q Package) bool { return q.is(host, owner, repo) })
+	}
+}
+
+// Clear deletes every Package in History. Packages another run records
+// before this one saves are kept.
 func (h *History) Clear() {
-	h.packages = nil
+	// Each change deletes from h.packages, so range over a copy.
+	for _, p := range slices.Clone(h.packages) {
+		h.apply(removing(p))
+	}
 }
 
 // Installed returns the Packages that still have a Binary installed.
@@ -285,18 +372,22 @@ func (h *History) Installed() []Package {
 }
 
 // Prune returns the Packages that no longer have any Binary installed and,
-// unless dryRun, removes them from History.
+// unless dryRun, removes them from History. A Package another run
+// reinstalls before this one saves is kept.
 func (h *History) Prune(dryRun bool) []Package {
-	var kept, pruned []Package
+	var pruned []Package
 	for _, p := range h.packages {
-		if p.Installed() {
-			kept = append(kept, p)
-		} else {
+		if !p.Installed() {
 			pruned = append(pruned, p.clone())
 		}
 	}
-	if !dryRun {
-		h.packages = kept
+	if dryRun {
+		return pruned
+	}
+	for _, p := range pruned {
+		h.apply(func(pkgs []Package) []Package {
+			return slices.DeleteFunc(pkgs, func(q Package) bool { return q.is(p.Host, p.Owner, p.Repo) && !q.Installed() })
+		})
 	}
 	return pruned
 }
@@ -306,23 +397,26 @@ func (h *History) Prune(dryRun bool) []Package {
 // UpdatedAt is left alone. It reports whether any Binary was recorded at
 // from; when saving fails, History keeps the old path.
 func (h *History) MoveBinary(from, to string) (bool, error) {
-	type ref struct{ pkg, bin int }
-	var moved []ref
-	for i := range h.packages {
-		for j := range h.packages[i].Binaries {
-			if h.packages[i].Binaries[j].InstallPath == from {
-				h.packages[i].Binaries[j].InstallPath = to
-				moved = append(moved, ref{i, j})
-			}
-		}
-	}
-	if len(moved) == 0 {
+	recorded := slices.ContainsFunc(h.packages, func(p Package) bool {
+		return slices.ContainsFunc(p.Binaries, func(b Binary) bool { return b.InstallPath == from })
+	})
+	if !recorded {
 		return false, nil
 	}
-	if err := h.Save(); err != nil {
-		for _, m := range moved {
-			h.packages[m.pkg].Binaries[m.bin].InstallPath = from
+	move := func(pkgs []Package) []Package {
+		for i := range pkgs {
+			for j := range pkgs[i].Binaries {
+				if pkgs[i].Binaries[j].InstallPath == from {
+					pkgs[i].Binaries[j].InstallPath = to
+				}
+			}
 		}
+		return pkgs
+	}
+	before, pending := h.Packages(), len(h.changes)
+	h.apply(move)
+	if err := h.Save(); err != nil {
+		h.packages, h.changes = before, h.changes[:pending]
 		return true, fmt.Errorf("saving history: %w", err)
 	}
 	return true, nil
