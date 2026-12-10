@@ -33,7 +33,7 @@ func TestRunListReleasesText(t *testing.T) {
 	useTestCommandDeps(t, client)
 
 	cmd := &cobra.Command{}
-	addListTestFlags(cmd)
+	addListFlags(cmd)
 	if err := cmd.Flags().Set("owner", "cli"); err != nil {
 		t.Fatalf("set owner: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestRunListAssetsJSON(t *testing.T) {
 	useTestCommandDeps(t, client)
 
 	cmd := &cobra.Command{}
-	addListTestFlags(cmd)
+	addListFlags(cmd)
 	if err := cmd.Flags().Set("owner", "cli"); err != nil {
 		t.Fatalf("set owner: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestRunListRepositoryArgumentWithTagListsAssets(t *testing.T) {
 	useTestCommandDeps(t, client)
 
 	cmd := &cobra.Command{}
-	addListTestFlags(cmd)
+	addListFlags(cmd)
 	if err := cmd.Flags().Set("format", "json"); err != nil {
 		t.Fatalf("set format: %v", err)
 	}
@@ -150,7 +150,7 @@ func TestRunListRepositoryArgumentWithTagListsAssets(t *testing.T) {
 
 func TestListRejectsInvalidRepositoryArgument(t *testing.T) {
 	cmd := &cobra.Command{}
-	addListTestFlags(cmd)
+	addListFlags(cmd)
 	if err := validateRepoArgs(cmd, []string{"tool"}); err != nil {
 		t.Fatalf("validateRepoArgs() error = %v, want the argument left to resolveRepo", err)
 	}
@@ -171,7 +171,7 @@ func TestListReleasesMarksPrereleasesAndDrafts(t *testing.T) {
 		},
 	}
 	cmd := &cobra.Command{}
-	addListTestFlags(cmd)
+	addListFlags(cmd)
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 
@@ -207,7 +207,7 @@ func TestListReleasesEmpty(t *testing.T) {
 	}
 
 	cmd := &cobra.Command{}
-	addListTestFlags(cmd)
+	addListFlags(cmd)
 	if err := cmd.Flags().Set("limit", "3"); err != nil {
 		t.Fatalf("set limit: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestListAssetsText(t *testing.T) {
 	}
 
 	cmd := &cobra.Command{}
-	addListTestFlags(cmd)
+	addListFlags(cmd)
 
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -263,7 +263,7 @@ func TestListAssetsEmpty(t *testing.T) {
 	}
 
 	cmd := &cobra.Command{}
-	addListTestFlags(cmd)
+	addListFlags(cmd)
 
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -295,28 +295,6 @@ func TestFormatBytes(t *testing.T) {
 	}
 }
 
-func TestRunListRejectsUnknownFormat(t *testing.T) {
-	useTestCommandDeps(t, &fakeReleaseClient{
-		listReleases: func(_, _ string, _ int) ([]github.Release, error) {
-			t.Fatal("ListReleases() should not be called with an invalid format")
-			return nil, nil
-		},
-	})
-
-	cmd := &cobra.Command{}
-	addListTestFlags(cmd)
-	for flag, value := range map[string]string{"owner": "cli", "repo": "tool", "format": "xml"} {
-		if err := cmd.Flags().Set(flag, value); err != nil {
-			t.Fatalf("set %s: %v", flag, err)
-		}
-	}
-
-	err := runList(cmd, nil)
-	if err == nil || !strings.Contains(err.Error(), `unsupported output format "xml"`) {
-		t.Fatalf("runList() error = %v, want unsupported format error", err)
-	}
-}
-
 func TestRunListAcceptsUppercaseJSON(t *testing.T) {
 	useTestCommandDeps(t, &fakeReleaseClient{
 		listReleases: func(_, _ string, _ int) ([]github.Release, error) {
@@ -325,7 +303,7 @@ func TestRunListAcceptsUppercaseJSON(t *testing.T) {
 	})
 
 	cmd := &cobra.Command{}
-	addListTestFlags(cmd)
+	addListFlags(cmd)
 	for flag, value := range map[string]string{"owner": "cli", "repo": "tool", "format": "JSON"} {
 		if err := cmd.Flags().Set(flag, value); err != nil {
 			t.Fatalf("set %s: %v", flag, err)
@@ -353,7 +331,7 @@ func TestListEmptyJSONIsEmptyArray(t *testing.T) {
 		},
 	}
 	cmd := &cobra.Command{}
-	addListTestFlags(cmd)
+	addListFlags(cmd)
 
 	var out bytes.Buffer
 	cmd.SetOut(&out)

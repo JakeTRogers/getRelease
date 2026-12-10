@@ -1,9 +1,9 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
-	"text/tabwriter"
+	"io"
+	"log/slog"
 
 	"github.com/spf13/cobra"
 
@@ -26,36 +26,33 @@ or --tag to list assets for a specific release instead.`,
 }
 
 func init() {
-	listCmd.Flags().StringP("owner", "o", "", "GitHub owner/org name")
-	listCmd.Flags().StringP("repo", "r", "", "GitHub repository name")
-	listCmd.Flags().StringP("url", "u", "", "GitHub repository URL (https or git@host:owner/repo)")
-	listCmd.Flags().String("host", "", hostFlagUsage)
-	listCmd.Flags().StringP("tag", "t", "", "list assets for this release tag instead of listing releases")
-	listCmd.Flags().IntP("limit", "l", 30, "number of releases to show")
-	listCmd.Flags().String("format", "text", "output format: text, json")
-
-	listCmd.MarkFlagsMutuallyExclusive("url", "owner")
-	listCmd.MarkFlagsMutuallyExclusive("url", "repo")
-	listCmd.MarkFlagsMutuallyExclusive("url", "host")
+	addListFlags(listCmd)
 	listCmd.ValidArgsFunction = completeRepoArg
-	registerOwnerRepoHistoryCompletions(listCmd, false)
-	mustRegisterFlagCompletion(listCmd, "format", completeOutputFormatValues)
-
 	rootCmd.AddCommand(listCmd)
 }
 
+// addListFlags registers the list command's flags on cmd.
+func addListFlags(cmd *cobra.Command) {
+	addRepoFlags(cmd, "list assets for this release tag instead of listing releases")
+	cmd.Flags().IntP("limit", "l", 30, "number of releases to show")
+	addFormatFlag(cmd, outputFormats)
+}
+
 func runList(cmd *cobra.Command, args []string) error {
-	owner, repo, host, tag, err := resolveRepo(cmd, args)
+	// Listing installs nothing, so History only supplies a recorded host and
+	// one that cannot be read is skipped.
+	h, err := openHistory()
+	if err != nil {
+		slog.Debug("skipping history host lookup", "err", err)
+		h = nil
+	}
+	ref, err := resolveRepo(cmd, args, h)
 	if err != nil {
 		return err
 	}
+	owner, repo, host, tag := ref.Owner, ref.Repo, ref.Host, ref.Tag
 
 	format, _ := cmd.Flags().GetString("format")
-	format, err = normalizeOutputFormat(format)
-	if err != nil {
-		return err
-	}
-
 	client, err := newGitHubClient(host)
 	if err != nil {
 		return err
@@ -75,24 +72,27 @@ func listReleases(cmd *cobra.Command, client releaseClient, host, owner, repo, f
 		return err
 	}
 
-	if format == "json" {
-		if releases == nil {
-			releases = []github.Release{}
-		}
-		return outputJSON(cmd, releases)
+	if releases == nil {
+		releases = []github.Release{}
 	}
+	return render(cmd.OutOrStdout(), format, releases, func(w io.Writer) error {
+		return writeReleases(w, host, owner, repo, releases)
+	})
+}
 
+// writeReleases writes releases as a table.
+func writeReleases(out io.Writer, host, owner, repo string, releases []github.Release) error {
 	if len(releases) == 0 {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "No releases found for %s/%s\n", owner, repo); err != nil {
+		if _, err := fmt.Fprintf(out, "No releases found for %s/%s\n", owner, repo); err != nil {
 			return fmt.Errorf("writing empty releases message: %w", err)
 		}
 		return nil
 	}
 
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Releases for %s/%s:\n\n", owner, repo); err != nil {
+	if _, err := fmt.Fprintf(out, "Releases for %s/%s:\n\n", owner, repo); err != nil {
 		return fmt.Errorf("writing releases heading: %w", err)
 	}
-	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+	w := newTable(out)
 	if _, err := fmt.Fprintln(w, "TAG\tNAME\tTYPE\tDATE\tASSETS"); err != nil {
 		return fmt.Errorf("writing releases table header: %w", err)
 	}
@@ -112,7 +112,7 @@ func listReleases(cmd *cobra.Command, client releaseClient, host, owner, repo, f
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nBrowse releases: %s\n", githubRepoReleasesURL(host, owner, repo)); err != nil {
+	if _, err := fmt.Fprintf(out, "\nBrowse releases: %s\n", githubRepoReleasesURL(host, owner, repo)); err != nil {
 		return fmt.Errorf("writing releases footer: %w", err)
 	}
 	return nil
@@ -136,25 +136,28 @@ func listAssets(cmd *cobra.Command, client releaseClient, host, owner, repo, tag
 		return err
 	}
 
-	if format == "json" {
-		assets := release.Assets
-		if assets == nil {
-			assets = []github.Asset{}
-		}
-		return outputJSON(cmd, assets)
+	assets := release.Assets
+	if assets == nil {
+		assets = []github.Asset{}
 	}
+	return render(cmd.OutOrStdout(), format, assets, func(w io.Writer) error {
+		return writeAssets(w, host, owner, repo, tag, release)
+	})
+}
 
+// writeAssets writes the Assets of release as a table.
+func writeAssets(out io.Writer, host, owner, repo, tag string, release *github.Release) error {
 	if len(release.Assets) == 0 {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Release %s has no downloadable assets\n", tag); err != nil {
+		if _, err := fmt.Fprintf(out, "Release %s has no downloadable assets\n", tag); err != nil {
 			return fmt.Errorf("writing empty assets message: %w", err)
 		}
 		return nil
 	}
 
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Assets for %s/%s %s:\n\n", owner, repo, release.DisplayName()); err != nil {
+	if _, err := fmt.Fprintf(out, "Assets for %s/%s %s:\n\n", owner, repo, release.DisplayName()); err != nil {
 		return fmt.Errorf("writing assets heading: %w", err)
 	}
-	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+	w := newTable(out)
 	if _, err := fmt.Fprintln(w, "NAME\tSIZE"); err != nil {
 		return fmt.Errorf("writing assets table header: %w", err)
 	}
@@ -166,16 +169,10 @@ func listAssets(cmd *cobra.Command, client releaseClient, host, owner, repo, tag
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "\nBrowse this release: %s\n", githubReleasePageURL(host, owner, repo, release)); err != nil {
+	if _, err := fmt.Fprintf(out, "\nBrowse this release: %s\n", githubReleasePageURL(host, owner, repo, release)); err != nil {
 		return fmt.Errorf("writing assets footer: %w", err)
 	}
 	return nil
-}
-
-func outputJSON(cmd *cobra.Command, v any) error {
-	enc := json.NewEncoder(cmd.OutOrStdout())
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
 }
 
 func formatBytes(b int64) string {

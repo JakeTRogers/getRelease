@@ -1,6 +1,9 @@
 package platform
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestSuggestInstallName(t *testing.T) {
 	t.Parallel()
@@ -178,5 +181,40 @@ func TestResolveInstallNames_CollisionFallsBackToOriginal(t *testing.T) {
 	}
 	if got["nested/foo-linux-amd64"] != "foo-linux-amd64" {
 		t.Fatalf("ResolveInstallNames()[%q] = %q, want %q", "nested/foo-linux-amd64", got["nested/foo-linux-amd64"], "foo-linux-amd64")
+	}
+}
+
+func TestValidateInstallName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		input   string
+		want    string
+		wantErr string
+	}{
+		{name: "trimmed basename", input: " tool ", want: "tool"},
+		{name: "empty", input: "   ", wantErr: "name is empty"},
+		{name: "dot", input: ".", wantErr: "must not be '.' or '..'"},
+		{name: "dot dot", input: "..", wantErr: "must not be '.' or '..'"},
+		{name: "separator", input: "../tool", wantErr: "must not contain path separators"},
+		{name: "backslash", input: `bin\tool`, wantErr: "must not contain path separators"},
+		{name: "control", input: "tool\x01", wantErr: "contains control characters"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ValidateInstallName(tt.input)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("ValidateInstallName(%q) error = %v, want %q", tt.input, err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Fatalf("ValidateInstallName(%q) = %q, %v; want %q", tt.input, got, err, tt.want)
+			}
+		})
 	}
 }

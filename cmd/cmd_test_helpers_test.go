@@ -3,6 +3,7 @@ package cmd
 import (
 	"archive/tar"
 	"compress/gzip"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/internal/resolve"
 )
 
 type fakeReleaseClient struct {
@@ -101,49 +103,8 @@ func setTestConfig(downloadDir, installDir string) {
 
 // disabledCooldown returns cooldown settings with the cooldown off, for
 // tests exercising behavior unrelated to the cooldown feature.
-func disabledCooldown() cooldownSettings {
-	return cooldownSettings{source: "config", now: time.Now}
-}
-
-func addRootTestFlags(cmd *cobra.Command) {
-	cmd.Flags().String("owner", "", "")
-	cmd.Flags().String("repo", "", "")
-	cmd.Flags().String("url", "", "")
-	cmd.Flags().String("host", "", "")
-	cmd.Flags().String("tag", "", "")
-	cmd.Flags().Bool("download-only", false, "")
-	cmd.Flags().String("install-as", "", "")
-	cmd.Flags().String("format", "text", "")
-	cmd.Flags().Int("cooldown", 0, "")
-}
-
-func addListTestFlags(cmd *cobra.Command) {
-	cmd.Flags().String("owner", "", "")
-	cmd.Flags().String("repo", "", "")
-	cmd.Flags().String("url", "", "")
-	cmd.Flags().String("host", "", "")
-	cmd.Flags().String("tag", "", "")
-	cmd.Flags().Int("limit", 30, "")
-	cmd.Flags().String("format", "text", "")
-}
-
-func addUpgradeTestFlags(cmd *cobra.Command) {
-	cmd.Flags().Bool("all", false, "")
-	cmd.Flags().String("owner", "", "")
-	cmd.Flags().String("repo", "", "")
-	cmd.Flags().Bool("dry-run", false, "")
-	cmd.Flags().Int("cooldown", 0, "")
-}
-
-func addPinTestFlags(cmd *cobra.Command) {
-	cmd.Flags().String("level", string(history.PinPatch), "")
-	cmd.Flags().String("owner", "", "")
-	cmd.Flags().String("repo", "", "")
-}
-
-func addUnpinTestFlags(cmd *cobra.Command) {
-	cmd.Flags().String("owner", "", "")
-	cmd.Flags().String("repo", "", "")
+func disabledCooldown() resolve.Policy {
+	return resolve.Policy{Now: time.Now}
 }
 
 func writeDownloadedBinary(t *testing.T, destPath string) int64 {
@@ -166,34 +127,58 @@ func historyPathForTest(t *testing.T) string {
 	return path
 }
 
-func writeHistoryRecords(t *testing.T, records []history.Record) string {
+// writeHistoryRecords writes records to the History file exactly as given,
+// IDs and timestamps included, and returns its path.
+func writeHistoryRecords(t *testing.T, records []history.Package) string {
 	t.Helper()
 
 	path := historyPathForTest(t)
-	store := history.NewStore(path)
-	for _, rec := range records {
-		if err := store.Add(rec); err != nil {
-			t.Fatalf("add history record: %v", err)
-		}
-	}
-	if err := store.Save(); err != nil {
-		t.Fatalf("save history: %v", err)
-	}
+	writeHistoryFile(t, path, records)
 	return path
 }
 
-func loadHistoryRecords(t *testing.T) []history.Record {
+// openTestHistory writes records to a History file at path and opens it.
+func openTestHistory(t *testing.T, path string, records ...history.Package) *history.History {
 	t.Helper()
 
-	store := history.NewStore(historyPathForTest(t))
-	if err := store.Load(); err != nil {
-		t.Fatalf("load history: %v", err)
+	writeHistoryFile(t, path, records)
+	h, err := history.Open(path)
+	if err != nil {
+		t.Fatalf("open history: %v", err)
 	}
-	return store.Records()
+	return h
 }
 
-func newHistoryRecord(id, owner, repo, tag, binaryName, installedAs, installPath string) history.Record {
-	return history.Record{
+func writeHistoryFile(t *testing.T, path string, records []history.Package) {
+	t.Helper()
+
+	if records == nil {
+		records = []history.Package{}
+	}
+	data, err := json.Marshal(map[string]any{"version": 1, "records": records})
+	if err != nil {
+		t.Fatalf("marshal history: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("create history dir: %v", err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatalf("write history: %v", err)
+	}
+}
+
+func loadHistoryRecords(t *testing.T) []history.Package {
+	t.Helper()
+
+	h, err := history.Open(historyPathForTest(t))
+	if err != nil {
+		t.Fatalf("load history: %v", err)
+	}
+	return h.Packages()
+}
+
+func newHistoryRecord(id, owner, repo, tag, binaryName, installedAs, installPath string) history.Package {
+	return history.Package{
 		ID:          id,
 		Owner:       owner,
 		Repo:        repo,

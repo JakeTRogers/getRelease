@@ -1,13 +1,13 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/history"
 )
 
@@ -19,19 +19,17 @@ func mustRegisterFlagCompletion(cmd *cobra.Command, flagName string, fn cobra.Co
 
 func registerOwnerRepoHistoryCompletions(cmd *cobra.Command, presentOnly bool) {
 	mustRegisterFlagCompletion(cmd, "owner", func(cmd *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-		records := loadHistoryRecordsForCompletion(presentOnly)
-		return completeOwnersFromRecords(records, toComplete), cobra.ShellCompDirectiveNoFileComp
+		return completeOwnersFromPackages(completionPackages(presentOnly), toComplete), cobra.ShellCompDirectiveNoFileComp
 	})
 
 	mustRegisterFlagCompletion(cmd, "repo", func(cmd *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-		records := loadHistoryRecordsForCompletion(presentOnly)
 		owner, _ := cmd.Flags().GetString("owner")
-		return completeReposFromRecords(records, owner, toComplete), cobra.ShellCompDirectiveNoFileComp
+		return completeReposFromPackages(completionPackages(presentOnly), owner, toComplete), cobra.ShellCompDirectiveNoFileComp
 	})
 }
 
 // completeRepoArg is the ValidArgsFunction for commands that take a
-// repository argument: it suggests owner/repo for every repository in install
+// repository argument: it suggests a Target for every Package in install
 // history, unless a repository is already given.
 func completeRepoArg(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	if len(args) > 0 {
@@ -43,90 +41,114 @@ func completeRepoArg(cmd *cobra.Command, args []string, toComplete string) ([]co
 		}
 	}
 
-	records := loadHistoryRecordsForCompletion(false)
-	return completeRepoRefsFromRecords(records, records, toComplete), cobra.ShellCompDirectiveNoFileComp
+	h := loadHistoryForCompletion()
+	if h == nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return completeRepoTargets(h, h.Packages(), toComplete), cobra.ShellCompDirectiveNoFileComp
 }
 
-// completeRepoRefsFromRecords suggests a target for each of records. all is
-// every record in history, which decides whether an owner/repo is ambiguous
-// even when records was narrowed to installed packages.
-func completeRepoRefsFromRecords(records, all []history.Record, toComplete string) []cobra.Completion {
-	descriptions := repoTargetDescriptions(records, all)
-	var completions []cobra.Completion
-	for _, target := range sortedKeys(descriptions) {
-		if !matchesCompletion(target, toComplete) {
+// completeRepoTargets suggests, for each of pkgs, the Target that names it
+// alone in h, described by its binaries.
+func completeRepoTargets(h *history.History, pkgs []history.Package, toComplete string) []cobra.Completion {
+	descriptions := make(map[string]string)
+	for _, p := range pkgs {
+		if p.Owner == "" || p.Repo == "" {
 			continue
 		}
-		completions = append(completions, cobra.CompletionWithDesc(target, descriptions[target]))
+		descriptions[h.TargetFor(p)] = describePackageBinaries(p)
+	}
+
+	var completions []cobra.Completion
+	for _, target := range sortedKeys(descriptions) {
+		if matchesCompletion(target, toComplete) {
+			completions = append(completions, cobra.CompletionWithDesc(target, descriptions[target]))
+		}
 	}
 	return completions
 }
 
-// repoTargetDescriptions maps the target that selects each record to the
-// binaries it installed. That is owner/repo, or host/owner/repo when the same
-// owner/repo is installed from several hosts in all and the bare form would
-// be ambiguous.
-func repoTargetDescriptions(records, all []history.Record) map[string]string {
-	counts := make(map[string]int)
-	for _, rec := range all {
-		counts[strings.ToLower(rec.Owner+"/"+rec.Repo)]++
+// completeBinaryTargets suggests every binary name of pkgs as a Target,
+// described by the Package it resolves to in h, or by how many Packages it
+// would ask to choose between.
+func completeBinaryTargets(h *history.History, pkgs []history.Package, toComplete string) []cobra.Completion {
+	names := make(map[string]struct{})
+	for _, p := range pkgs {
+		for _, name := range p.BinaryNames() {
+			names[name] = struct{}{}
+		}
 	}
 
-	descriptions := make(map[string]string)
-	for _, rec := range records {
-		if rec.Owner == "" || rec.Repo == "" {
+	var completions []cobra.Completion
+	for _, name := range sortedKeys(names) {
+		if !matchesCompletion(name, toComplete) {
 			continue
 		}
-		target := rec.Owner + "/" + rec.Repo
-		if counts[strings.ToLower(target)] > 1 {
-			target = rec.EffectiveHost() + "/" + target
+		pkg, err := h.Resolve(history.Target{Binary: name})
+		if ambiguous, ok := errors.AsType[*history.AmbiguousError](err); ok {
+			completions = append(completions, cobra.CompletionWithDesc(name, fmt.Sprintf("%d Packages", len(ambiguous.Candidates))))
+			continue
 		}
-		descriptions[target] = describeRecordBinaries(rec)
+		if err == nil {
+			completions = append(completions, cobra.CompletionWithDesc(name, h.TargetFor(pkg)))
+		}
 	}
-	return descriptions
+	return completions
 }
 
+// completeInstalledUpgradeTargets suggests a Target for every installed
+// Package: each binary name, then each owner/repo.
 func completeInstalledUpgradeTargets(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-
-	upgradeAll, _ := cmd.Flags().GetBool("all")
-	ownerFlag, _ := cmd.Flags().GetString("owner")
-	repoFlag, _ := cmd.Flags().GetString("repo")
-	if upgradeAll || ownerFlag != "" || repoFlag != "" {
+	if upgradeAll, _ := cmd.Flags().GetBool("all"); upgradeAll {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
+	for _, flag := range []string{"owner", "repo", "host"} {
+		if value, _ := cmd.Flags().GetString(flag); value != "" {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+	}
 
-	all := loadHistoryRecordsForCompletion(false)
-	return completeUpgradeTargetsFromRecords(presentHistoryRecords(all), all, toComplete), cobra.ShellCompDirectiveNoFileComp
+	h := loadHistoryForCompletion()
+	if h == nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	installed := h.Installed()
+	return append(completeBinaryTargets(h, installed, toComplete), completeRepoTargets(h, installed, toComplete)...), cobra.ShellCompDirectiveNoFileComp
 }
 
-func loadHistoryRecordsForCompletion(presentOnly bool) []history.Record {
-	histPath, err := config.HistoryFilePath()
+// loadHistoryForCompletion returns History, or nil when it cannot be read.
+func loadHistoryForCompletion() *history.History {
+	h, err := openHistory()
 	if err != nil {
 		return nil
 	}
-
-	store := history.NewStore(histPath)
-	if err := store.Load(); err != nil {
-		return nil
-	}
-
-	records := store.Records()
-	if presentOnly {
-		return presentHistoryRecords(records)
-	}
-	return records
+	return h
 }
 
-func completeOwnersFromRecords(records []history.Record, toComplete string) []cobra.Completion {
+// completionPackages returns the Packages in History, only those still
+// installed when presentOnly is set.
+func completionPackages(presentOnly bool) []history.Package {
+	h := loadHistoryForCompletion()
+	switch {
+	case h == nil:
+		return nil
+	case presentOnly:
+		return h.Installed()
+	default:
+		return h.Packages()
+	}
+}
+
+func completeOwnersFromPackages(pkgs []history.Package, toComplete string) []cobra.Completion {
 	counts := make(map[string]int)
-	for _, rec := range records {
-		if rec.Owner == "" {
+	for _, pkg := range pkgs {
+		if pkg.Owner == "" {
 			continue
 		}
-		counts[rec.Owner]++
+		counts[pkg.Owner]++
 	}
 
 	owners := sortedKeys(counts)
@@ -145,19 +167,19 @@ func completeOwnersFromRecords(records []history.Record, toComplete string) []co
 	return completions
 }
 
-func completeReposFromRecords(records []history.Record, owner, toComplete string) []cobra.Completion {
+func completeReposFromPackages(pkgs []history.Package, owner, toComplete string) []cobra.Completion {
 	ownersByRepo := make(map[string]map[string]struct{})
-	for _, rec := range records {
-		if rec.Repo == "" {
+	for _, pkg := range pkgs {
+		if pkg.Repo == "" {
 			continue
 		}
-		if owner != "" && !strings.EqualFold(rec.Owner, owner) {
+		if owner != "" && !strings.EqualFold(pkg.Owner, owner) {
 			continue
 		}
-		if ownersByRepo[rec.Repo] == nil {
-			ownersByRepo[rec.Repo] = make(map[string]struct{})
+		if ownersByRepo[pkg.Repo] == nil {
+			ownersByRepo[pkg.Repo] = make(map[string]struct{})
 		}
-		ownersByRepo[rec.Repo][rec.Owner] = struct{}{}
+		ownersByRepo[pkg.Repo][pkg.Owner] = struct{}{}
 	}
 
 	repos := sortedKeys(ownersByRepo)
@@ -179,206 +201,38 @@ func completeReposFromRecords(records []history.Record, owner, toComplete string
 	return completions
 }
 
-func completeUpgradeTargetsFromRecords(records, all []history.Record, toComplete string) []cobra.Completion {
-	binaryMatches := make(map[string]int)
-	binaryDescriptions := make(map[string]string)
-
-	for _, rec := range records {
-		seen := make(map[string]struct{})
-		for _, bin := range rec.Binaries {
-			name := bin.InstalledAs
-			if name == "" {
-				name = bin.Name
-			}
-			if name == "" {
-				continue
-			}
-			if _, ok := seen[name]; ok {
-				continue
-			}
-			seen[name] = struct{}{}
-			binaryMatches[name]++
-			if binaryDescriptions[name] == "" {
-				binaryDescriptions[name] = fmt.Sprintf("%s/%s", rec.Owner, rec.Repo)
-			}
-		}
-	}
-
-	var completions []cobra.Completion
-	for _, name := range sortedKeys(binaryMatches) {
-		if binaryMatches[name] < 2 {
-			continue
-		}
-		if !matchesCompletion(name, toComplete) {
-			continue
-		}
-		desc := fmt.Sprintf("%d installs", binaryMatches[name])
-		completions = append(completions, cobra.CompletionWithDesc(name, desc))
-	}
-
-	return append(completions, completeRepoRefsFromRecords(records, all, toComplete)...)
-}
-
 // completeHistoryRemoveTargets is history remove's ValidArgsFunction. It
-// suggests both record IDs and installed binary names — history remove
-// accepts either, and unlike completeInstalledUpgradeTargets it must also
-// surface records for binaries no longer present on disk (that's what
-// history prune exists to clean up), so presentOnly is always false.
+// suggests a Target for every Package, then every record ID. Unlike
+// completeInstalledUpgradeTargets it also offers Packages no longer on disk,
+// which are what history remove is often used to clean up.
 func completeHistoryRemoveTargets(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
+	h := loadHistoryForCompletion()
+	if h == nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
 
-	records := loadHistoryRecordsForCompletion(false)
-	return completeHistoryRemoveTargetsFromRecords(records, toComplete), cobra.ShellCompDirectiveNoFileComp
-}
-
-func completeHistoryRemoveTargetsFromRecords(records []history.Record, toComplete string) []cobra.Completion {
-	binaryMatches := make(map[string]int)
-	binaryDescriptions := make(map[string]string)
+	pkgs := h.Packages()
+	completions := append(completeBinaryTargets(h, pkgs, toComplete), completeRepoTargets(h, pkgs, toComplete)...)
 	idDescriptions := make(map[string]string)
-
-	for _, rec := range records {
-		if rec.ID != "" {
-			idDescriptions[rec.ID] = fmt.Sprintf("%s/%s@%s", rec.Owner, rec.Repo, rec.Tag)
-		}
-
-		seen := make(map[string]struct{})
-		for _, bin := range rec.Binaries {
-			name := bin.InstalledAs
-			if name == "" {
-				name = bin.Name
-			}
-			if name == "" {
-				continue
-			}
-			if _, ok := seen[name]; ok {
-				continue
-			}
-			seen[name] = struct{}{}
-			binaryMatches[name]++
-			if binaryDescriptions[name] == "" {
-				binaryDescriptions[name] = fmt.Sprintf("%s/%s", rec.Owner, rec.Repo)
-			}
+	for _, p := range pkgs {
+		if p.ID != "" {
+			idDescriptions[p.ID] = p.Label() + "@" + p.Tag
 		}
 	}
-
-	var completions []cobra.Completion
-	for _, name := range sortedKeys(binaryMatches) {
-		if !matchesCompletion(name, toComplete) {
-			continue
-		}
-		desc := binaryDescriptions[name]
-		if binaryMatches[name] > 1 {
-			desc = fmt.Sprintf("%d matches, ambiguous - use ID", binaryMatches[name])
-		}
-		completions = append(completions, cobra.CompletionWithDesc(name, desc))
-	}
-
 	for _, id := range sortedKeys(idDescriptions) {
-		if !matchesCompletion(id, toComplete) {
-			continue
+		if matchesCompletion(id, toComplete) {
+			completions = append(completions, cobra.CompletionWithDesc(id, idDescriptions[id]))
 		}
-		completions = append(completions, cobra.CompletionWithDesc(id, idDescriptions[id]))
 	}
-
-	return completions
-}
-
-func completeHistoryListSortValues(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-	options := []struct {
-		value       string
-		description string
-	}{
-		{value: historyListSortBinary, description: "sort by installed binary name"},
-		{value: historyListSortOwner, description: "sort by repository owner"},
-		{value: historyListSortRepo, description: "sort by repository name"},
-		{value: historyListSortInstalled, description: "sort by installed date, oldest first"},
-		{value: historyListSortUpdated, description: "sort by last update, oldest first"},
-	}
-
-	completions := make([]cobra.Completion, 0, len(options))
-	for _, option := range options {
-		if !matchesCompletion(option.value, toComplete) {
-			continue
-		}
-		completions = append(completions, cobra.CompletionWithDesc(option.value, option.description))
-	}
-
 	return completions, cobra.ShellCompDirectiveNoFileComp
 }
 
-func completeOutputFormatValues(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-	options := []struct {
-		value       string
-		description string
-	}{
-		{value: "text", description: "human-readable output"},
-		{value: "json", description: "machine-readable JSON output"},
-	}
-
-	completions := make([]cobra.Completion, 0, len(options))
-	for _, option := range options {
-		if !matchesCompletion(option.value, toComplete) {
-			continue
-		}
-		completions = append(completions, cobra.CompletionWithDesc(option.value, option.description))
-	}
-
-	return completions, cobra.ShellCompDirectiveNoFileComp
-}
-
-func completeConfigShowFormatValues(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-	options := []struct {
-		value       string
-		description string
-	}{
-		{value: "yaml", description: "YAML output"},
-		{value: "json", description: "machine-readable JSON output"},
-	}
-
-	completions := make([]cobra.Completion, 0, len(options))
-	for _, option := range options {
-		if !matchesCompletion(option.value, toComplete) {
-			continue
-		}
-		completions = append(completions, cobra.CompletionWithDesc(option.value, option.description))
-	}
-
-	return completions, cobra.ShellCompDirectiveNoFileComp
-}
-
-func completePinLevels(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-	options := []struct {
-		value       string
-		description string
-	}{
-		{value: "patch", description: "lock to current exact release"},
-		{value: "minor", description: "allow patch updates within current minor"},
-		{value: "major", description: "allow minor and patch updates within current major"},
-	}
-
-	completions := make([]cobra.Completion, 0, len(options))
-	for _, option := range options {
-		if !matchesCompletion(option.value, toComplete) {
-			continue
-		}
-		completions = append(completions, cobra.CompletionWithDesc(option.value, option.description))
-	}
-
-	return completions, cobra.ShellCompDirectiveNoFileComp
-}
-
-func completeConfigKeys(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-	completions := make([]cobra.Completion, 0, len(configKeys))
-	for _, option := range configKeys {
-		if !matchesCompletion(option.value, toComplete) {
-			continue
-		}
-		completions = append(completions, cobra.CompletionWithDesc(option.value, option.description))
-	}
-
-	return completions, cobra.ShellCompDirectiveNoFileComp
+// completeConfigKeys offers every configuration key.
+func completeConfigKeys(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	return enum{options: configKeys}.complete(cmd, args, toComplete)
 }
 
 // completeConfigKeyArg is the ValidArgsFunction shared by config
@@ -392,27 +246,12 @@ func completeConfigKeyArg(cmd *cobra.Command, args []string, toComplete string) 
 	return completeConfigKeys(cmd, args, toComplete)
 }
 
-func describeRecordBinaries(rec history.Record) string {
-	var names []string
-	seen := make(map[string]struct{})
-	for _, bin := range rec.Binaries {
-		name := bin.InstalledAs
-		if name == "" {
-			name = bin.Name
-		}
-		if name == "" {
-			continue
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		names = append(names, name)
-	}
+// describePackageBinaries describes a Package by its binary names.
+func describePackageBinaries(p history.Package) string {
+	names := p.BinaryNames()
 	if len(names) == 0 {
 		return "installed package"
 	}
-	sort.Strings(names)
 	return strings.Join(names, ", ")
 }
 

@@ -1,0 +1,168 @@
+package history
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/JakeTRogers/getRelease/internal/github"
+)
+
+// Target is what the user types to choose a Package in History: a binary
+// name, owner/repo, or host/owner/repo.
+type Target struct {
+	// Binary is set when the Target is a binary name; the other fields are
+	// then empty.
+	Binary string
+	// Host is set when the Target names one, normalized; empty matches
+	// owner/repo on any Host.
+	Host  string
+	Owner string
+	Repo  string
+}
+
+// ParseTarget parses a Target typed as a binary name, owner/repo, or
+// host/owner/repo. Anything with a slash is parsed as a repository
+// (github.ParseRepoRef), which must not name a tag.
+func ParseTarget(s string) (Target, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return Target{}, errors.New("empty target: name an installed binary, owner/repo, or host/owner/repo")
+	}
+	if !strings.Contains(s, "/") {
+		return Target{Binary: s}, nil
+	}
+	ref, err := github.ParseRepoRef(s)
+	if err != nil {
+		return Target{}, fmt.Errorf("invalid target: %w", err)
+	}
+	if ref.Tag != "" {
+		return Target{}, fmt.Errorf("invalid target %q: a target names an installed Package, not a tag", s)
+	}
+	return Target{Host: ref.Host, Owner: ref.Owner, Repo: ref.Repo}, nil
+}
+
+// RepoTarget returns the Target owner/repo, on host when host is not empty,
+// as named by separate owner, repo and host values such as flags.
+func RepoTarget(host, owner, repo string) (Target, error) {
+	if owner == "" || repo == "" {
+		return Target{}, errors.New("a target needs both an owner and a repo")
+	}
+	if host == "" {
+		return Target{Owner: owner, Repo: repo}, nil
+	}
+	normalized, err := github.NormalizeHost(host)
+	if err != nil {
+		return Target{}, err
+	}
+	return Target{Host: normalized, Owner: owner, Repo: repo}, nil
+}
+
+// String returns the Target as the user would type it.
+func (t Target) String() string {
+	switch {
+	case t.Binary != "":
+		return t.Binary
+	case t.Host != "":
+		return t.Host + "/" + t.Owner + "/" + t.Repo
+	default:
+		return t.Owner + "/" + t.Repo
+	}
+}
+
+// ErrNotFound is returned by Resolve when no Package matches the Target.
+var ErrNotFound = errors.New("no Package in History")
+
+// AmbiguityKind says why a Target matched more than one Package.
+type AmbiguityKind int
+
+const (
+	// AmbiguousBinary means a binary name matched several Packages. A
+	// caller that can prompt may ask which one was meant.
+	AmbiguousBinary AmbiguityKind = iota + 1
+	// AmbiguousRepo means a bare owner/repo matched Packages on several
+	// Hosts. It is always rejected.
+	AmbiguousRepo
+)
+
+// AmbiguousError is returned by Resolve when a Target matches more than one
+// Package.
+type AmbiguousError struct {
+	Target Target
+	Kind   AmbiguityKind
+	// Candidates are the matching Packages, in History order.
+	Candidates []Package
+	// Targets name each of Candidates, in the same order, as a Target that
+	// resolves to it alone.
+	Targets []string
+}
+
+func (e *AmbiguousError) Error() string {
+	choices := strings.Join(e.Targets, ", ")
+	if e.Kind == AmbiguousRepo {
+		return fmt.Sprintf("%s is installed from several Hosts (%s); use host/owner/repo or --host to choose one", e.Target, choices)
+	}
+	return fmt.Sprintf("binary %q is installed by several Packages (%s); use one of them as the target", e.Target.Binary, choices)
+}
+
+// Resolve returns the one Package the Target names. A binary name matches a
+// Binary's original or Install-as name exactly; owner, repo and Host match
+// ignoring case. It returns an error wrapping ErrNotFound when nothing
+// matches, and an *AmbiguousError when several Packages do.
+func (h *History) Resolve(t Target) (Package, error) {
+	var matches []Package
+	kind := AmbiguousRepo
+	for _, p := range h.packages {
+		var ok bool
+		switch {
+		case t.Binary != "":
+			kind = AmbiguousBinary
+			ok = p.hasBinary(t.Binary)
+		case t.Host != "":
+			ok = p.is(t.Host, t.Owner, t.Repo)
+		default:
+			ok = p.isRepo(t.Owner, t.Repo)
+		}
+		if ok {
+			matches = append(matches, p.clone())
+		}
+	}
+
+	switch len(matches) {
+	case 0:
+		return Package{}, fmt.Errorf("%w for %q; use 'getRelease history list' to see installed Packages", ErrNotFound, t)
+	case 1:
+		return matches[0], nil
+	}
+	targets := make([]string, len(matches))
+	for i, p := range matches {
+		targets[i] = h.TargetFor(p)
+	}
+	return Package{}, &AmbiguousError{Target: t, Kind: kind, Candidates: matches, Targets: targets}
+}
+
+// TargetFor returns the shortest Target that resolves to p alone: its Label,
+// or host/owner/repo when its owner/repo is installed from several Hosts.
+func (h *History) TargetFor(p Package) string {
+	hosts := 0
+	for _, other := range h.packages {
+		if other.isRepo(p.Owner, p.Repo) {
+			hosts++
+		}
+	}
+	if hosts > 1 {
+		return p.EffectiveHost() + "/" + p.Owner + "/" + p.Repo
+	}
+	return p.Label()
+}
+
+// hasBinary reports whether one of p's Binaries has name as its original or
+// Install-as name.
+func (p Package) hasBinary(name string) bool {
+	for _, b := range p.Binaries {
+		if b.Name == name || b.InstalledAs == name {
+			return true
+		}
+	}
+	return false
+}

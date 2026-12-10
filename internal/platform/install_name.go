@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -306,4 +307,30 @@ func isAllDigits(s string) bool {
 		}
 	}
 	return true
+}
+
+// ValidateInstallName checks that name is safe to use as an Install-as name:
+// a single, non-empty path element without control characters, so a Binary
+// can never be placed outside its directory. It returns name trimmed of
+// surrounding space.
+func ValidateInstallName(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "", errors.New("name is empty")
+	}
+	if trimmed == "." || trimmed == ".." {
+		return "", errors.New("name must not be '.' or '..'")
+	}
+	if strings.Contains(trimmed, "/") || strings.Contains(trimmed, "\\") {
+		return "", errors.New("name must not contain path separators")
+	}
+	if filepath.Base(trimmed) != trimmed {
+		return "", errors.New("name must be a basename")
+	}
+	for _, r := range trimmed {
+		if unicode.IsControl(r) {
+			return "", errors.New("name contains control characters")
+		}
+	}
+	return trimmed, nil
 }

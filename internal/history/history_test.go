@@ -1,0 +1,704 @@
+package history
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+)
+
+var (
+	firstInstall = time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)
+	testNow      = time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+)
+
+// writeHistory writes pkgs as a History file in a new temporary directory and
+// returns its path.
+func writeHistory(t *testing.T, pkgs ...Package) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "history.json")
+	data, err := json.Marshal(historyFile{Version: 1, Packages: pkgs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// openHistory opens a History holding pkgs, on a clock fixed at testNow.
+func openHistory(t *testing.T, pkgs ...Package) *History {
+	t.Helper()
+	h, err := Open(writeHistory(t, pkgs...), WithClock(func() time.Time { return testNow }))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	return h
+}
+
+// installedFile creates a file standing for an installed Binary and returns
+// its path.
+func installedFile(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRecordInstall(t *testing.T) {
+	t.Parallel()
+
+	existing := Package{
+		ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.0.0", PinLevel: PinMinor,
+		Asset:       AssetInfo{Name: "tool_linux_amd64.tar.gz", URL: "https://old"},
+		Binaries:    []Binary{{Name: "tool", InstalledAs: "tool", InstallPath: "/bin/tool"}},
+		OS:          "linux",
+		Arch:        "amd64",
+		InstalledAt: firstInstall,
+		UpdatedAt:   firstInstall,
+	}
+	newBinaries := []Binary{{Name: "tool", InstalledAs: "tl", InstallPath: "/opt/tl"}}
+
+	tests := []struct {
+		name    string
+		history []Package
+		install Install
+		want    []Package
+	}{
+		{
+			name:    "first install gets an ID and both timestamps",
+			install: Install{Host: "github.com", Owner: "acme", Repo: "tool", Tag: "v1.0.0", OS: "linux", Arch: "amd64", Binaries: newBinaries},
+			want:    []Package{{Owner: "acme", Repo: "tool", Tag: "v1.0.0", OS: "linux", Arch: "amd64", Binaries: newBinaries, InstalledAt: testNow, UpdatedAt: testNow}},
+		},
+		{
+			name:    "reinstall keeps ID, InstalledAt and Pin level and refreshes the rest",
+			history: []Package{existing},
+			install: Install{
+				Owner: "Acme", Repo: "Tool", Tag: "v1.1.0", OS: "darwin", Arch: "arm64",
+				Asset:    AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new"},
+				Binaries: newBinaries,
+			},
+			want: []Package{{
+				ID: "rec1", Owner: "Acme", Repo: "Tool", Tag: "v1.1.0", PinLevel: PinMinor,
+				Asset:    AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new"},
+				Binaries: newBinaries, OS: "darwin", Arch: "arm64",
+				InstalledAt: firstInstall, UpdatedAt: testNow,
+			}},
+		},
+		{
+			name:    "github.com is stored as the empty Host whatever its spelling",
+			history: []Package{existing},
+			install: Install{Host: "GitHub.com", Owner: "acme", Repo: "tool", Tag: "v1.0.0", OS: "linux", Arch: "amd64"},
+			want: []Package{{
+				ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.0.0", PinLevel: PinMinor,
+				OS: "linux", Arch: "amd64", InstalledAt: firstInstall, UpdatedAt: testNow,
+			}},
+		},
+		{
+			name:    "same owner/repo on another Host is a separate Package",
+			history: []Package{existing},
+			install: Install{Host: "Acme.GHE.com", Owner: "acme", Repo: "tool", Tag: "v2.0.0"},
+			want: []Package{existing, {
+				Host: "acme.ghe.com", Owner: "acme", Repo: "tool", Tag: "v2.0.0",
+				InstalledAt: testNow, UpdatedAt: testNow,
+			}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := openHistory(t, tt.history...)
+
+			if _, err := h.RecordInstall(tt.install); err != nil {
+				t.Fatalf("RecordInstall: %v", err)
+			}
+			if err := h.Save(); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+			reopened, err := Open(h.path)
+			if err != nil {
+				t.Fatalf("reopen: %v", err)
+			}
+
+			got := reopened.Packages()
+			if len(got) != len(tt.want) {
+				t.Fatalf("Packages = %+v, want %+v", got, tt.want)
+			}
+			for i := range got {
+				want := tt.want[i]
+				if want.ID == "" {
+					if len(got[i].ID) != 8 {
+						t.Errorf("Package %d ID = %q, want a generated 8-character ID", i, got[i].ID)
+					}
+					want.ID = got[i].ID
+				}
+				assertPackage(t, got[i], want)
+			}
+		})
+	}
+}
+
+func TestRecordInstallRejectsUnsupportedHost(t *testing.T) {
+	t.Parallel()
+	h := openHistory(t)
+	if _, err := h.RecordInstall(Install{Host: "example.com", Owner: "acme", Repo: "tool"}); err == nil {
+		t.Fatal("RecordInstall with an unsupported Host returned nil error")
+	}
+	if got := h.Packages(); len(got) != 0 {
+		t.Fatalf("Packages = %+v, want none", got)
+	}
+}
+
+func TestRecordInstallReportsPreviousInstall(t *testing.T) {
+	t.Parallel()
+	kept := installedFile(t, "kept")
+	stale := installedFile(t, "stale")
+	h := openHistory(t, Package{
+		ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.0.0",
+		Binaries: []Binary{
+			{Name: "kept", InstallPath: kept},
+			{Name: "stale", InstallPath: stale},
+			{Name: "gone", InstallPath: filepath.Join(t.TempDir(), "gone")},
+			{Name: "unrecorded"},
+		},
+	})
+
+	got, err := h.RecordInstall(Install{Owner: "acme", Repo: "tool", Tag: "v1.1.0", Binaries: []Binary{{Name: "kept", InstallPath: kept}}})
+	if err != nil {
+		t.Fatalf("RecordInstall: %v", err)
+	}
+	if got.Previous == nil || got.Previous.Tag != "v1.0.0" {
+		t.Fatalf("Previous = %+v, want the v1.0.0 install", got.Previous)
+	}
+	if want := []string{stale}; !slices.Equal(got.Untracked, want) {
+		t.Errorf("Untracked = %v, want %v", got.Untracked, want)
+	}
+	if got.Package.Tag != "v1.1.0" || got.Package.ID != "rec1" {
+		t.Errorf("Package = %+v, want rec1 at v1.1.0", got.Package)
+	}
+
+	first, err := openHistory(t).RecordInstall(Install{Owner: "acme", Repo: "tool"})
+	if err != nil {
+		t.Fatalf("RecordInstall first install: %v", err)
+	}
+	if first.Previous != nil || first.Untracked != nil {
+		t.Errorf("first install result = %+v, want no previous install", first)
+	}
+}
+
+func assertPackage(t *testing.T, got, want Package) {
+	t.Helper()
+	gotJSON, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantJSON, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotJSON) != string(wantJSON) {
+		t.Errorf("Package =\n  %s\nwant\n  %s", gotJSON, wantJSON)
+	}
+}
+
+func TestParseTarget(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in      string
+		want    Target
+		wantErr bool
+	}{
+		{in: "fzf", want: Target{Binary: "fzf"}},
+		{in: "junegunn/fzf", want: Target{Owner: "junegunn", Repo: "fzf"}},
+		{in: "acme.ghe.com/acme/tool", want: Target{Host: "acme.ghe.com", Owner: "acme", Repo: "tool"}},
+		{in: "GitHub.com/junegunn/fzf", want: Target{Host: "github.com", Owner: "junegunn", Repo: "fzf"}},
+		{in: "", wantErr: true},
+		{in: "junegunn/", wantErr: true},
+		{in: "junegunn/fzf@v1.0.0", wantErr: true},
+		{in: "example.com/acme/tool", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			t.Parallel()
+			got, err := ParseTarget(tt.in)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ParseTarget(%q) error = %v, wantErr %v", tt.in, err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("ParseTarget(%q) = %+v, want %+v", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRepoTarget(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name              string
+		host, owner, repo string
+		want              Target
+		wantErr           bool
+	}{
+		{name: "owner and repo", owner: "acme", repo: "tool", want: Target{Owner: "acme", Repo: "tool"}},
+		{name: "with Host", host: "ACME.ghe.com", owner: "acme", repo: "tool", want: Target{Host: "acme.ghe.com", Owner: "acme", Repo: "tool"}},
+		{name: "unsupported Host", host: "example.com", owner: "acme", repo: "tool", wantErr: true},
+		{name: "missing repo", owner: "acme", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := RepoTarget(tt.host, tt.owner, tt.repo)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("RepoTarget error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("RepoTarget = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolve(t *testing.T) {
+	t.Parallel()
+	pkgs := []Package{
+		{ID: "gh", Owner: "acme", Repo: "tool", Binaries: []Binary{{Name: "tool_linux", InstalledAs: "tool"}}},
+		{ID: "ghe", Host: "acme.ghe.com", Owner: "acme", Repo: "tool", Binaries: []Binary{{Name: "tool", InstalledAs: "tool"}}},
+		{ID: "fzf", Owner: "JuneGunn", Repo: "FZF", Binaries: []Binary{{Name: "fzf"}}},
+		{ID: "bat", Owner: "sharkdp", Repo: "bat", Binaries: []Binary{{Name: "bat-x86_64", InstalledAs: "bat"}}},
+	}
+
+	tests := []struct {
+		name           string
+		target         Target
+		wantID         string
+		wantAmbiguous  AmbiguityKind
+		wantCandidates []string
+		wantNotFound   bool
+	}{
+		{name: "binary by original name", target: Target{Binary: "fzf"}, wantID: "fzf"},
+		{name: "binary by Install-as name", target: Target{Binary: "bat"}, wantID: "bat"},
+		{name: "binary by original name when renamed", target: Target{Binary: "bat-x86_64"}, wantID: "bat"},
+		{name: "owner/repo ignores case", target: Target{Owner: "junegunn", Repo: "fzf"}, wantID: "fzf"},
+		{name: "host/owner/repo ignores case", target: Target{Host: "ACME.GHE.COM", Owner: "Acme", Repo: "Tool"}, wantID: "ghe"},
+		{name: "github.com/owner/repo", target: Target{Host: "github.com", Owner: "acme", Repo: "tool"}, wantID: "gh"},
+		{
+			name: "binary in several Packages", target: Target{Binary: "tool"},
+			wantAmbiguous: AmbiguousBinary, wantCandidates: []string{"gh", "ghe"},
+		},
+		{
+			name: "owner/repo on several Hosts", target: Target{Owner: "acme", Repo: "tool"},
+			wantAmbiguous: AmbiguousRepo, wantCandidates: []string{"gh", "ghe"},
+		},
+		{name: "unknown binary", target: Target{Binary: "missing"}, wantNotFound: true},
+		{name: "unknown owner/repo", target: Target{Owner: "acme", Repo: "missing"}, wantNotFound: true},
+		{name: "owner/repo on another Host", target: Target{Host: "other.ghe.com", Owner: "junegunn", Repo: "fzf"}, wantNotFound: true},
+		{name: "binary name is exact", target: Target{Binary: "FZF"}, wantNotFound: true},
+	}
+
+	h := openHistory(t, pkgs...)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := h.Resolve(tt.target)
+
+			if tt.wantNotFound != errors.Is(err, ErrNotFound) {
+				t.Fatalf("Resolve error = %v, want ErrNotFound %v", err, tt.wantNotFound)
+			}
+			var ambiguous *AmbiguousError
+			if errors.As(err, &ambiguous) {
+				if ambiguous.Kind != tt.wantAmbiguous {
+					t.Errorf("Kind = %v, want %v", ambiguous.Kind, tt.wantAmbiguous)
+				}
+				var ids []string
+				for _, c := range ambiguous.Candidates {
+					ids = append(ids, c.ID)
+				}
+				if !slices.Equal(ids, tt.wantCandidates) {
+					t.Errorf("Candidates = %v, want %v", ids, tt.wantCandidates)
+				}
+				return
+			}
+			if tt.wantAmbiguous != 0 {
+				t.Fatalf("Resolve error = %v, want *AmbiguousError", err)
+			}
+			if tt.wantNotFound {
+				return
+			}
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if got.ID != tt.wantID {
+				t.Errorf("Resolve = %s, want %s", got.ID, tt.wantID)
+			}
+		})
+	}
+}
+
+func TestAmbiguousErrorNamesCopyPasteableTargets(t *testing.T) {
+	t.Parallel()
+	h := openHistory(t,
+		Package{ID: "gh", Owner: "acme", Repo: "tool", Binaries: []Binary{{Name: "tool"}}},
+		Package{ID: "ghe", Host: "acme.ghe.com", Owner: "acme", Repo: "tool", Binaries: []Binary{{Name: "tool"}}},
+		Package{ID: "other", Owner: "ops", Repo: "tool", Binaries: []Binary{{Name: "tool"}}},
+	)
+
+	tests := []struct {
+		name   string
+		target Target
+		want   []string
+	}{
+		// acme/tool alone would be ambiguous, so it is named with its Host.
+		{name: "binary", target: Target{Binary: "tool"}, want: []string{"github.com/acme/tool", "acme.ghe.com/acme/tool", "ops/tool"}},
+		{name: "owner/repo", target: Target{Owner: "acme", Repo: "tool"}, want: []string{"github.com/acme/tool", "acme.ghe.com/acme/tool"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := h.Resolve(tt.target)
+			var ambiguous *AmbiguousError
+			if !errors.As(err, &ambiguous) {
+				t.Fatalf("Resolve error = %v, want *AmbiguousError", err)
+			}
+			if !slices.Equal(ambiguous.Targets, tt.want) {
+				t.Errorf("Targets = %v, want %v", ambiguous.Targets, tt.want)
+			}
+			for _, target := range ambiguous.Targets {
+				parsed, err := ParseTarget(target)
+				if err != nil {
+					t.Fatalf("ParseTarget(%q): %v", target, err)
+				}
+				if _, err := h.Resolve(parsed); err != nil {
+					t.Errorf("Resolve(%q) = %v, want one Package", target, err)
+				}
+			}
+		})
+	}
+}
+
+func TestResolvedPackageDoesNotAliasHistory(t *testing.T) {
+	t.Parallel()
+	h := openHistory(t, Package{ID: "rec1", Owner: "acme", Repo: "tool", Binaries: []Binary{{Name: "tool", InstallPath: "/bin/tool"}}})
+
+	resolved, err := h.Resolve(Target{Binary: "tool"})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	resolved.Binaries[0].InstallPath = "/changed"
+	listed := h.Packages()
+	listed[0].Binaries[0].InstallPath = "/changed"
+
+	if got := h.Packages()[0].Binaries[0].InstallPath; got != "/bin/tool" {
+		t.Fatalf("InstallPath in History = %q after changing returned copies, want /bin/tool", got)
+	}
+}
+
+func TestSetPin(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		tag     string
+		from    PinLevel
+		level   PinLevel
+		wantErr bool
+	}{
+		{name: "minor on a semver tag", tag: "v1.2.3", level: PinMinor},
+		{name: "major on a semver tag", tag: "v1.2.3", level: PinMajor},
+		{name: "patch on any tag", tag: "nightly", level: PinPatch},
+		{name: "unpin", tag: "nightly", from: PinPatch, level: PinNone},
+		{name: "minor needs a semver tag", tag: "nightly", level: PinMinor, wantErr: true},
+		{name: "unknown level", tag: "v1.2.3", level: PinLevel("latest"), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := openHistory(t, Package{ID: "rec1", Owner: "acme", Repo: "tool", Tag: tt.tag, PinLevel: tt.from, UpdatedAt: firstInstall})
+			p := h.Packages()[0]
+
+			err := h.SetPin(p, tt.level)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("SetPin error = %v, wantErr %v", err, tt.wantErr)
+			}
+			want := tt.level
+			wantUpdated := testNow
+			if tt.wantErr {
+				want, wantUpdated = tt.from, firstInstall
+			}
+			got := h.Packages()[0]
+			if got.PinLevel != want || !got.UpdatedAt.Equal(wantUpdated) {
+				t.Errorf("Pin level, UpdatedAt = %q, %v; want %q, %v", got.PinLevel, got.UpdatedAt, want, wantUpdated)
+			}
+		})
+	}
+}
+
+func TestSetPinUnknownPackage(t *testing.T) {
+	t.Parallel()
+	h := openHistory(t)
+	if err := h.SetPin(Package{ID: "gone", Owner: "acme", Repo: "tool"}, PinPatch); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("SetPin error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestRemoveAndByID(t *testing.T) {
+	t.Parallel()
+	h := openHistory(t,
+		Package{ID: "rec1", Owner: "acme", Repo: "tool"},
+		Package{ID: "rec2", Owner: "ops", Repo: "helper"},
+	)
+
+	p, ok := h.ByID("rec1")
+	if !ok || p.Label() != "acme/tool" {
+		t.Fatalf("ByID(rec1) = %+v, %v; want acme/tool", p, ok)
+	}
+	if _, ok := h.ByID("missing"); ok {
+		t.Fatal("ByID(missing) found a Package")
+	}
+
+	if err := h.Remove(p); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if err := h.Remove(p); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Remove again error = %v, want ErrNotFound", err)
+	}
+	if got := h.Packages(); len(got) != 1 || got[0].ID != "rec2" {
+		t.Fatalf("Packages after Remove = %+v, want only rec2", got)
+	}
+}
+
+func TestInstalledAndPrune(t *testing.T) {
+	t.Parallel()
+	present := installedFile(t, "present")
+	missing := filepath.Join(t.TempDir(), "missing")
+	pkgs := []Package{
+		{ID: "installed", Owner: "a", Repo: "installed", Binaries: []Binary{{InstallPath: missing}, {InstallPath: present}}},
+		{ID: "missing", Owner: "a", Repo: "missing", Binaries: []Binary{{InstallPath: missing}}},
+		{ID: "no-path", Owner: "a", Repo: "no-path", Binaries: []Binary{{Name: "tool"}}},
+		{ID: "no-binaries", Owner: "a", Repo: "no-binaries"},
+	}
+
+	tests := []struct {
+		name   string
+		dryRun bool
+		want   []string
+	}{
+		{name: "dry run leaves History alone", dryRun: true, want: []string{"installed", "missing", "no-path", "no-binaries"}},
+		{name: "prune removes Packages not installed", want: []string{"installed"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := openHistory(t, pkgs...)
+
+			if got := ids(h.Installed()); !slices.Equal(got, []string{"installed"}) {
+				t.Errorf("Installed = %v, want [installed]", got)
+			}
+			if got := ids(h.Prune(tt.dryRun)); !slices.Equal(got, []string{"missing", "no-path", "no-binaries"}) {
+				t.Errorf("Prune = %v, want the three Packages not installed", got)
+			}
+			if got := ids(h.Packages()); !slices.Equal(got, tt.want) {
+				t.Errorf("Packages after Prune = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestClear(t *testing.T) {
+	t.Parallel()
+	h := openHistory(t,
+		Package{ID: "rec1", Owner: "acme", Repo: "tool"},
+		Package{ID: "rec2", Owner: "acme", Repo: "other"},
+		Package{ID: "rec3", Owner: "acme", Repo: "third"},
+	)
+	h.Clear()
+	if err := h.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reopened, err := Open(h.path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if got := reopened.Packages(); len(got) != 0 {
+		t.Fatalf("Packages after Clear = %+v, want none", got)
+	}
+}
+
+func TestMoveBinary(t *testing.T) {
+	t.Parallel()
+	shared := Package{ID: "rec1", Owner: "acme", Repo: "tool", UpdatedAt: firstInstall, Binaries: []Binary{{Name: "tool", InstallPath: "/old/tool"}, {Name: "x", InstallPath: "/old/x"}}}
+	alias := Package{ID: "rec2", Owner: "ops", Repo: "tool", UpdatedAt: firstInstall, Binaries: []Binary{{Name: "tool", InstallPath: "/old/tool"}}}
+
+	tests := []struct {
+		name      string
+		from      string
+		wantMoved bool
+		wantPaths [][]string
+	}{
+		{name: "every Binary at the path follows it", from: "/old/tool", wantMoved: true, wantPaths: [][]string{{"/new/tool", "/old/x"}, {"/new/tool"}}},
+		{name: "unrecorded path", from: "/old/other", wantPaths: [][]string{{"/old/tool", "/old/x"}, {"/old/tool"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := openHistory(t, shared, alias)
+
+			moved, err := h.MoveBinary(tt.from, "/new/tool")
+			if err != nil {
+				t.Fatalf("MoveBinary: %v", err)
+			}
+			if moved != tt.wantMoved {
+				t.Errorf("MoveBinary moved = %v, want %v", moved, tt.wantMoved)
+			}
+			reopened, err := Open(h.path)
+			if err != nil {
+				t.Fatalf("reopen: %v", err)
+			}
+			for i, p := range reopened.Packages() {
+				var paths []string
+				for _, b := range p.Binaries {
+					paths = append(paths, b.InstallPath)
+				}
+				if !slices.Equal(paths, tt.wantPaths[i]) {
+					t.Errorf("%s install paths = %v, want %v", p.ID, paths, tt.wantPaths[i])
+				}
+				if !p.UpdatedAt.Equal(firstInstall) {
+					t.Errorf("%s UpdatedAt = %v, want it unchanged", p.ID, p.UpdatedAt)
+				}
+			}
+		})
+	}
+}
+
+func TestMoveBinaryKeepsOldPathWhenSaveFails(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "history.json")
+	h, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.RecordInstall(Install{Owner: "acme", Repo: "tool", Binaries: []Binary{{Name: "tool", InstallPath: "/old/tool"}}}); err != nil {
+		t.Fatal(err)
+	}
+	// A directory where the file should be makes the save fail.
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := h.MoveBinary("/old/tool", "/new/tool"); err == nil {
+		t.Fatal("MoveBinary returned nil error, want the save failure")
+	}
+	if got := h.Packages()[0].Binaries[0].InstallPath; got != "/old/tool" {
+		t.Fatalf("InstallPath after failed save = %q, want /old/tool", got)
+	}
+}
+
+func TestLabel(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		host string
+		want string
+	}{
+		{host: "", want: "acme/tool"},
+		{host: "github.com", want: "acme/tool"},
+		{host: "GitHub.com", want: "acme/tool"},
+		{host: "Acme.GHE.com", want: "acme.ghe.com/acme/tool"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.host, func(t *testing.T) {
+			t.Parallel()
+			if got := (Package{Host: tt.host, Owner: "acme", Repo: "tool"}).Label(); got != tt.want {
+				t.Errorf("Label = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBinaryNames(t *testing.T) {
+	t.Parallel()
+	p := Package{Binaries: []Binary{
+		{Name: "tool_linux_amd64", InstalledAs: "tool"},
+		{Name: "Helper"},
+		{Name: "tool", InstalledAs: "tool"},
+		{},
+		{Name: "alpha"},
+	}}
+	if got, want := p.BinaryNames(), []string{"alpha", "Helper", "tool"}; !slices.Equal(got, want) {
+		t.Errorf("BinaryNames = %v, want %v", got, want)
+	}
+}
+
+func TestOpen(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		data    string
+		want    []Package
+		wantErr bool
+	}{
+		{name: "missing file is empty", want: []Package{}},
+		{name: "unknown version", data: `{"version":99,"records":[]}`, wantErr: true},
+		{name: "not JSON", data: `{`, wantErr: true},
+		{
+			name: "malformed Package is skipped",
+			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r"}, 123]}`,
+			want: []Package{{ID: "1", Owner: "ok", Repo: "r"}},
+		},
+		{
+			name: "invalid Pin level is cleared",
+			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r","pinLevel":"bogus"}]}`,
+			want: []Package{{ID: "1", Owner: "ok", Repo: "r"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "history.json")
+			if tt.data != "" {
+				if err := os.WriteFile(path, []byte(tt.data), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h, err := Open(path)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Open error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			got := h.Packages()
+			if len(got) != len(tt.want) {
+				t.Fatalf("Packages = %+v, want %+v", got, tt.want)
+			}
+			for i := range got {
+				assertPackage(t, got[i], tt.want[i])
+			}
+		})
+	}
+}
+
+func TestGenerateID(t *testing.T) {
+	t.Parallel()
+	id := GenerateID()
+	if len(id) != 8 {
+		t.Fatalf("GenerateID length = %d; want 8", len(id))
+	}
+	if _, err := hex.DecodeString(id); err != nil {
+		t.Fatalf("GenerateID not hex: %v", err)
+	}
+}
+
+func ids(pkgs []Package) []string {
+	out := []string{}
+	for _, p := range pkgs {
+		out = append(out, p.ID)
+	}
+	return out
+}

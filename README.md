@@ -58,7 +58,7 @@ Download an asset without installing it:
 getRelease sharkdp/fd --download-only
 ```
 
-Each download goes into its own directory under `downloadDir` (`~/install` by default). After binaries are installed and install history is saved, that directory is deleted; with `--download-only`, or when installation or history persistence fails, it is left in place. To keep every download:
+Each download goes into its own directory under `downloadDir` (`~/install` by default). After binaries are installed and install history is saved, that directory is deleted; with `--download-only`, or when installation or history persistence fails, it is left in place. If install history cannot be read, the install or upgrade stops before anything is downloaded. To keep every download:
 
 ```bash
 getRelease config set keepDownloads true
@@ -108,6 +108,8 @@ Remove version pinning from an installed package:
 getRelease unpin timeBuddy
 ```
 
+`upgrade`, `pin`, and `unpin` take a target: an installed binary name, `owner/repo`, or `host/owner/repo`, or the `--owner` and `--repo` flags with `--host` when needed. A binary name installed by several packages prompts for which one you meant, or fails with the choices listed when there is no terminal to prompt on.
+
 `pin` works on tracked installs from local history. Pin levels mean:
 
 - `patch`: stay on the current exact release
@@ -116,13 +118,52 @@ getRelease unpin timeBuddy
 
 When a pinned package has no eligible newer release inside its allowed range, `upgrade` and `upgrade --all` report it as unchanged instead of failed.
 
+For scripts, `upgrade --format json` prints a JSON array with one element per package considered, for both `upgrade <target>` and `upgrade --all`. With `--all`, packages missing from disk are skipped and not listed; when there is nothing to consider the output is `[]`. Each element has:
+
+- `host`, `owner`, `repo` and `label` (the name text output uses, prefixed with the host when it is not github.com)
+- `from` and `to`: the tag before and after; `to` equals `from` when unchanged, and is absent when the upgrade failed before a release was chosen
+- `outcome`: `upgraded`, `would-upgrade` (with `--dry-run`), `unchanged`, or `failed`
+- `reason`, when unchanged: `already-newest`, `pinned`, `blocked-by-cooldown`, or `would-downgrade` (the installed release is newer than the latest)
+- `blockedByCooldown`, when the reason is `blocked-by-cooldown`: how many newer releases the cooldown kept out
+- `error`, when failed
+- `cooldown`, when a fallback release was used: `days`, the `skippedTag` that was too young, and its age in `skippedAgeDays`
+- `binaries`, when upgraded: each binary's `name`, `installedAs` and `installPath`
+
+```json
+[
+  {
+    "host": "github.com",
+    "owner": "JakeTRogers",
+    "repo": "timeBuddy",
+    "label": "JakeTRogers/timeBuddy",
+    "from": "v1.0.0",
+    "to": "v1.5.0",
+    "outcome": "upgraded",
+    "cooldown": {
+      "days": 10,
+      "skippedTag": "v2.0.0",
+      "skippedAgeDays": 1
+    },
+    "binaries": [
+      {
+        "name": "timeBuddy",
+        "installedAs": "timeBuddy",
+        "installPath": "/home/me/.local/bin/timeBuddy"
+      }
+    ]
+  }
+]
+```
+
+A failed package still exits with status 1 after the array is printed, and a cancelled prompt exits with status 2 and prints nothing.
+
 Inspect tracked installs:
 
 ```bash
 getRelease history list
 ```
 
-`history list` shows the current pin policy in the `PIN` column using `-`, `patch`, `minor`, or `major`. `INSTALLED` is when a package was first installed and `UPDATED` is when its record last changed, by a reinstall, upgrade, or pin change; `--sort updated` orders by the latter.
+`history list` names each package as `owner/repo` in the `REPO` column, prefixed with its host when that is not github.com, and shows the current pin policy in the `PIN` column using `-`, `patch`, `minor`, or `major`. `INSTALLED` is when a package was first installed and `UPDATED` is when its record last changed, by a reinstall, upgrade, or pin change; `--sort updated` orders by the latter.
 
 Prune history records for binaries that are no longer installed:
 
@@ -130,7 +171,7 @@ Prune history records for binaries that are no longer installed:
 getRelease history prune
 ```
 
-Changing `installDir` only affects future installs; binaries already installed stay where history records them, and `upgrade` writes each one back there using the current `installCommand`. To move everything to a new install directory, for example after switching from `/usr/local/bin` and a `sudo install` command to `~/.local/bin` and a sudo-free one, set the new `installCommand` and then relocate:
+Changing `installDir` only affects future installs; binaries already installed stay where history records them, and `upgrade` writes each one back there using the current `installCommand`. Before writing, `upgrade` checks that each recorded path is absolute and ends in a valid file name, and refuses that package otherwise. To move everything to a new install directory, for example after switching from `/usr/local/bin` and a `sudo install` command to `~/.local/bin` and a sudo-free one, set the new `installCommand` and then relocate:
 
 ```bash
 getRelease config set installCommand ""
@@ -215,7 +256,7 @@ trustedOwners:
 getRelease config set trustedOwners '["JakeTRogers","acme.ghe.com/acme"]'
 ```
 
-Malformed entries (such as `a/b/c`, `/owner`, `host/`, or an unsupported host) are ignored with a warning. When the cooldown blocks a release, the error names the exact entry that would exempt its owner.
+`config set trustedOwners` rejects a malformed entry (such as `a/b/c`, `/owner`, `host/`, or an unsupported host) and leaves the config unchanged. A malformed entry already in the config file is ignored with a warning. When the cooldown blocks a release, the error names the exact entry that would exempt its owner.
 
 ## Authentication
 
@@ -246,7 +287,7 @@ getRelease acme/tool --host acme.ghe.com
 getRelease --owner acme --repo tool --host acme.ghe.com
 ```
 
-The host a package was installed from is recorded in install history, so `getRelease upgrade`, and later `owner/repo` or `--owner`/`--repo` invocations for that same package, target the right host automatically without repeating `--host`. History keeps the same `owner/repo` from different hosts as separate packages. If a bare `owner/repo` matches more than one, the command fails instead of choosing: pass `host/owner/repo` (or `--host` when installing).
+The host a package was installed from is recorded in install history, so `getRelease upgrade`, and later `owner/repo` or `--owner`/`--repo` invocations for that same package, target the right host automatically without repeating `--host`. History keeps the same `owner/repo` from different hosts as separate packages. If a bare `owner/repo` matches more than one, the command fails instead of choosing: pass `host/owner/repo`, or `--host` with `--owner`/`--repo`.
 
 getRelease derives the REST API endpoint (`https://api.acme.ghe.com`) and web URLs from the host, and passes `--hostname` to `gh auth token` so the right stored credentials are used. Self-hosted GitHub Enterprise Server (with a customer-owned domain and `/api/v3` path) is not supported.
 

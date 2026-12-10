@@ -170,8 +170,43 @@ func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePat
 	return candidates
 }
 
-// BestAsset returns the highest-ranked asset and whether that choice is unambiguous.
-func BestAsset(assets []github.Asset, osName string, formats []string) (github.Asset, bool) {
+// Prefs are the preferences an Asset is chosen by: the platform it must
+// match, the archive formats in order of preference, and glob patterns of
+// Asset names never to choose.
+type Prefs struct {
+	OS              string
+	Arch            string
+	Formats         []string
+	ExcludePatterns []string
+}
+
+// ChooseAsset chooses the Asset to download from a Release's assets. An
+// Asset named exactly recordedName, the one a Package was last installed
+// from, wins outright. Otherwise the Assets matching prefs are ranked into
+// candidates, and best is the top one when it ranks strictly above the
+// rest. best is nil when nothing matches or when the top candidates tie,
+// leaving the choice among candidates to the caller.
+func ChooseAsset(assets []github.Asset, prefs Prefs, recordedName string) (best *github.Asset, candidates []github.Asset) {
+	if recordedName != "" {
+		for i := range assets {
+			if assets[i].Name == recordedName {
+				return &assets[i], nil
+			}
+		}
+	}
+	candidates = MatchAssets(assets, prefs.OS, prefs.Arch, prefs.Formats, prefs.ExcludePatterns)
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	top, unique := bestAsset(candidates, prefs.OS, prefs.Formats)
+	if !unique {
+		return nil, candidates
+	}
+	return &top, candidates
+}
+
+// bestAsset returns the highest-ranked asset and whether that choice is unambiguous.
+func bestAsset(assets []github.Asset, osName string, formats []string) (github.Asset, bool) {
 	if len(assets) == 0 {
 		return github.Asset{}, false
 	}

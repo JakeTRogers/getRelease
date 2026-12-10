@@ -14,6 +14,10 @@ _Avoid_: Version, build
 One downloadable file attached to a Release: either an archive or a bare binary.
 _Avoid_: Download, payload, artifact
 
+**Release resolution**:
+Choosing which Release of a repository to install: the latest, a requested tag, or the newest one the Pin level allows, after the Cooldown has had its say (which may substitute a Fallback release).
+_Avoid_: Release selection, version resolution
+
 ### Supply-chain safety
 
 **Cooldown**:
@@ -63,5 +67,5 @@ How far upgrades of a Package may move from its current Release: `patch` (no mov
 _Avoid_: Pin policy, semver ceiling, version lock
 
 **Target**:
-What the user types to choose an existing Package on the command line: a binary name, owner/repo, or host/owner/repo. A bare owner/repo that matches Packages on more than one Host is ambiguous and is rejected.
+What the user types to choose an existing Package on the command line: a binary name, owner/repo, or host/owner/repo. A bare owner/repo that matches Packages on more than one Host is ambiguous and is rejected. A binary name that matches more than one Package is ambiguous too: getRelease asks which one when it can prompt, and rejects it otherwise.
 _Avoid_: Package (when meaning the selector rather than the thing selected)

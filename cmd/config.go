@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 
 	internalconfig "github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/platform"
+	"github.com/JakeTRogers/getRelease/internal/resolve"
 )
 
 // configCmd is the parent for configuration management subcommands.
@@ -33,10 +35,7 @@ var configCmd = &cobra.Command{
 // with internal/config/config.go's SetDefaults — TestConfigKeysMatchSetDefaults
 // in config_test.go cross-checks the two, so a drift here fails CI instead of
 // silently breaking completion.
-var configKeys = []struct {
-	value       string
-	description string
-}{
+var configKeys = []option{
 	{value: "downloadDir", description: "directory for downloaded release assets"},
 	{value: "installDir", description: "directory for installed binaries"},
 	{value: "installCommand", description: "command template for installing binaries"},
@@ -56,36 +55,20 @@ var configShowCmd = &cobra.Command{
 	Short: "Display effective configuration",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		format, _ := cmd.Flags().GetString("format")
-		format, err := normalizeConfigShowFormat(format)
-		if err != nil {
-			return err
-		}
-
 		settings := cfgViper.AllSettings()
 		if tok, ok := settings["token"].(string); ok && tok != "" {
 			settings["token"] = "<redacted>"
 		}
-
-		switch format {
-		case "json":
-			out, err := json.MarshalIndent(settings, "", "  ")
-			if err != nil {
-				return fmt.Errorf("marshaling config to json: %w", err)
-			}
-			if _, err := fmt.Fprintln(cmd.OutOrStdout(), string(out)); err != nil {
-				return fmt.Errorf("writing json config output: %w", err)
-			}
-		default:
+		return render(cmd.OutOrStdout(), format, settings, func(w io.Writer) error {
 			out, err := yaml.Marshal(settings)
 			if err != nil {
 				return fmt.Errorf("marshaling config to yaml: %w", err)
 			}
-			if _, err := fmt.Fprintln(cmd.OutOrStdout(), string(out)); err != nil {
+			if _, err := fmt.Fprintln(w, string(out)); err != nil {
 				return fmt.Errorf("writing yaml config output: %w", err)
 			}
-		}
-
-		return nil
+			return nil
+		})
 	},
 }
 
@@ -167,19 +150,6 @@ var configSetCmd = &cobra.Command{
 	},
 }
 
-// normalizeConfigShowFormat validates the config show format. "text" is
-// accepted as an alias for yaml, the format it has always printed.
-func normalizeConfigShowFormat(format string) (string, error) {
-	switch strings.ToLower(format) {
-	case "", "yaml", "text":
-		return "yaml", nil
-	case "json":
-		return "json", nil
-	default:
-		return "", fmt.Errorf("unsupported output format %q: use yaml or json", format)
-	}
-}
-
 // canonicalConfigKey maps a key typed in any case (Viper ignores case) to its
 // documented camelCase spelling, so token redaction checks match "TOKEN" too
 // and the config file is written with consistent key names. A parent key such
@@ -222,10 +192,30 @@ func parseConfigValue(key, raw string) (any, error) {
 		}
 		return parsed, nil
 	case []string:
-		return parseStringSliceValue(raw)
+		values, err := parseStringSliceValue(raw)
+		if err != nil {
+			return nil, err
+		}
+		if key == "trustedOwners" {
+			if err := validateTrustedOwners(values); err != nil {
+				return nil, err
+			}
+		}
+		return values, nil
 	default:
 		return nil, fmt.Errorf("unsupported config key type: %s", key)
 	}
+}
+
+// validateTrustedOwners rejects the first malformed trustedOwners entry,
+// using the parser Release resolution applies at runtime.
+func validateTrustedOwners(entries []string) error {
+	for _, entry := range entries {
+		if _, err := resolve.ParseTrustedOwner(entry); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func parseStringSliceValue(raw string) ([]string, error) {
@@ -383,8 +373,7 @@ var configPathCmd = &cobra.Command{
 }
 
 func init() {
-	configShowCmd.Flags().String("format", "yaml", "output format: yaml, json")
-	mustRegisterFlagCompletion(configShowCmd, "format", completeConfigShowFormatValues)
+	addFormatFlag(configShowCmd, configShowFormats)
 
 	configGetCmd.ValidArgsFunction = completeConfigKeyArg
 	configSetCmd.ValidArgsFunction = completeConfigKeyArg
