@@ -162,6 +162,53 @@ func TestStore_Add_ClearsPinLevel(t *testing.T) {
 	}
 }
 
+func TestStore_Add_ReinstallReplacesOSAndArch(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name               string
+		firstOS, firstArch string
+		againOS, againArch string
+	}{
+		{"arch changes", "linux", "amd64", "linux", "arm64"},
+		{"os changes", "linux", "amd64", "darwin", "amd64"},
+		{"os and arch change", "linux", "amd64", "darwin", "arm64"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := NewStore(filepath.Join(t.TempDir(), "history.json"))
+			if err := s.Add(Record{Owner: "acme", Repo: "tool", Tag: "v1", PinLevel: PinMinor, OS: tt.firstOS, Arch: tt.firstArch}); err != nil {
+				t.Fatalf("Add first install: %v", err)
+			}
+			first := s.FindByRepo("", "acme", "tool")
+			if first == nil {
+				t.Fatal("FindByRepo after first install = nil")
+			}
+
+			if err := s.Add(Record{Owner: "acme", Repo: "tool", Tag: "v1", PinLevel: PinMinor, OS: tt.againOS, Arch: tt.againArch}); err != nil {
+				t.Fatalf("Add reinstall: %v", err)
+			}
+
+			got := s.FindByRepo("", "acme", "tool")
+			if got == nil {
+				t.Fatal("FindByRepo after reinstall = nil")
+			}
+			if got.OS != tt.againOS || got.Arch != tt.againArch {
+				t.Errorf("OS/Arch = %s/%s, want %s/%s", got.OS, got.Arch, tt.againOS, tt.againArch)
+			}
+			if got.ID != first.ID {
+				t.Errorf("ID = %q, want original %q", got.ID, first.ID)
+			}
+			if !got.InstalledAt.Equal(first.InstalledAt) {
+				t.Errorf("InstalledAt = %v, want original %v", got.InstalledAt, first.InstalledAt)
+			}
+			if got.PinLevel != PinMinor {
+				t.Errorf("PinLevel = %q, want %q", got.PinLevel, PinMinor)
+			}
+		})
+	}
+}
+
 func TestStore_LoadNormalizesInvalidPinLevel(t *testing.T) {
 	t.Parallel()
 	p := filepath.Join(t.TempDir(), "history.json")

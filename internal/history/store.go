@@ -108,8 +108,9 @@ func (s *Store) Save() error {
 // Add inserts or updates a record in the store. If a record for the same
 // Package exists (same host and owner+repo, compared case-insensitively as
 // GitHub does), it will be updated (owner and repo spelling, host spelling,
-// tag, pin level, asset, binaries, updatedAt). New records will receive an ID if empty and InstalledAt will be
-// set if zero.
+// tag, pin level, asset, OS, arch, binaries, updatedAt) while keeping its ID
+// and InstalledAt. New records will receive an ID if empty and InstalledAt
+// will be set if zero.
 func (s *Store) Add(r Record) error {
 	if !isValidPinLevel(r.PinLevel) {
 		return fmt.Errorf("invalid pin level %q", r.PinLevel)
@@ -133,6 +134,8 @@ func (s *Store) Add(r Record) error {
 			s.records[i].Tag = r.Tag
 			s.records[i].PinLevel = r.PinLevel
 			s.records[i].Asset = r.Asset
+			s.records[i].OS = r.OS
+			s.records[i].Arch = r.Arch
 			s.records[i].Binaries = r.Binaries
 			s.records[i].UpdatedAt = r.UpdatedAt
 			return nil
