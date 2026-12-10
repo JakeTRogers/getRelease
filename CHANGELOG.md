@@ -1,3 +1,21 @@
+## v1.8.0 (2026-12-10)
+
+### Feat
+
+- **upgrade**: report upgrade results as JSON with --format json
+- run install and upgrade through one install pipeline
+- **history**: resolve every Target through a deepened History
+
+### Fix
+
+- **history**: keep concurrent History changes by merging on save
+- **history**: record new OS/Arch when a Package is reinstalled
+
+### Refactor
+
+- share option tables, flag sets and rendering across commands
+- **cooldown**: move Release resolution into internal/resolve
+
 ## v1.7.0 (2026-11-26)
 
 ### Feat
