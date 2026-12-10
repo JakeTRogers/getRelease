@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/JakeTRogers/getRelease/internal/github"
@@ -239,39 +240,97 @@ func TestMatchAssets_PrefersGNUOverMusl(t *testing.T) {
 	}
 }
 
-func TestBestAsset(t *testing.T) {
+func TestChooseAsset(t *testing.T) {
 	t.Parallel()
 
-	t.Run("unique preferred linux libc match", func(t *testing.T) {
-		t.Parallel()
+	linux := Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz", "zip"}}
+	tests := []struct {
+		name           string
+		assets         []string
+		prefs          Prefs
+		recorded       string
+		wantBest       string
+		wantCandidates []string
+	}{
+		{
+			name:           "single match",
+			assets:         []string{"tool_linux_amd64.tar.gz", "tool_darwin_arm64.tar.gz", "checksums.txt"},
+			prefs:          linux,
+			wantBest:       "tool_linux_amd64.tar.gz",
+			wantCandidates: []string{"tool_linux_amd64.tar.gz"},
+		},
+		{
+			name:           "preferred format wins",
+			assets:         []string{"tool_linux_amd64.zip", "tool_linux_amd64.tar.gz"},
+			prefs:          linux,
+			wantBest:       "tool_linux_amd64.tar.gz",
+			wantCandidates: []string{"tool_linux_amd64.tar.gz", "tool_linux_amd64.zip"},
+		},
+		{
+			name:           "GNU libc preferred over musl",
+			assets:         []string{"bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz", "bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz"},
+			prefs:          Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz"}},
+			wantBest:       "bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz",
+			wantCandidates: []string{"bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz", "bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz"},
+		},
+		{
+			name:           "equal scores are ambiguous",
+			assets:         []string{"app_linux_amd64.tar.gz", "tool_linux_amd64.tar.gz"},
+			prefs:          linux,
+			wantCandidates: []string{"app_linux_amd64.tar.gz", "tool_linux_amd64.tar.gz"},
+		},
+		{
+			name:   "no match",
+			assets: []string{"tool_darwin_arm64.zip"},
+			prefs:  linux,
+		},
+		{
+			name:     "recorded Asset name wins over a preferred match",
+			assets:   []string{"tool_linux_amd64.tar.gz", "tool-custom-build"},
+			prefs:    linux,
+			recorded: "tool-custom-build",
+			wantBest: "tool-custom-build",
+		},
+		{
+			name:           "recorded Asset name gone falls back to matching",
+			assets:         []string{"tool_linux_amd64.zip", "tool_linux_amd64.tar.gz"},
+			prefs:          linux,
+			recorded:       "tool_v1_linux_amd64.tar.gz",
+			wantBest:       "tool_linux_amd64.tar.gz",
+			wantCandidates: []string{"tool_linux_amd64.tar.gz", "tool_linux_amd64.zip"},
+		},
+		{
+			name:     "excluded pattern removes a match",
+			assets:   []string{"tool_linux_amd64.tar.gz", "tool-debug_linux_amd64.tar.gz"},
+			prefs:    Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz"}, ExcludePatterns: []string{"*debug*"}},
+			wantBest: "tool_linux_amd64.tar.gz", wantCandidates: []string{"tool_linux_amd64.tar.gz"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-		assets := []github.Asset{
-			{Name: "bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz"},
-			{Name: "bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz"},
-		}
-
-		best, ok := BestAsset(assets, "linux", []string{"tar.gz"})
-		if !ok {
-			t.Fatal("BestAsset() unique = false, want true")
-		}
-		if best.Name != "bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz" {
-			t.Fatalf("BestAsset() = %q, want GNU asset", best.Name)
-		}
-	})
-
-	t.Run("ambiguous equal scores", func(t *testing.T) {
-		t.Parallel()
-
-		assets := []github.Asset{
-			{Name: "app_linux_amd64.tar.gz"},
-			{Name: "tool_linux_amd64.tar.gz"},
-		}
-
-		_, ok := BestAsset(assets, "linux", []string{"tar.gz"})
-		if ok {
-			t.Fatal("BestAsset() unique = true, want false")
-		}
-	})
+			assets := make([]github.Asset, len(tt.assets))
+			for i, name := range tt.assets {
+				assets[i] = github.Asset{Name: name}
+			}
+			best, candidates := ChooseAsset(assets, tt.prefs, tt.recorded)
+			gotBest := ""
+			if best != nil {
+				gotBest = best.Name
+			}
+			if gotBest != tt.wantBest {
+				t.Errorf("ChooseAsset() best = %q, want %q", gotBest, tt.wantBest)
+			}
+			var gotCandidates []string
+			for _, a := range candidates {
+				gotCandidates = append(gotCandidates, a.Name)
+			}
+			if !slices.Equal(gotCandidates, tt.wantCandidates) {
+				t.Errorf("ChooseAsset() candidates = %v, want %v", gotCandidates, tt.wantCandidates)
+			}
+		})
+	}
 }
 
 func TestMatchAssetsAcceptsPlatformAliases(t *testing.T) {

@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -45,10 +46,18 @@ func init() {
 }
 
 func runList(cmd *cobra.Command, args []string) error {
-	owner, repo, host, tag, err := resolveRepo(cmd, args)
+	// Listing installs nothing, so History only supplies a recorded host and
+	// one that cannot be read is skipped.
+	h, err := openHistory()
+	if err != nil {
+		slog.Debug("skipping history host lookup", "err", err)
+		h = nil
+	}
+	ref, err := resolveRepo(cmd, args, h)
 	if err != nil {
 		return err
 	}
+	owner, repo, host, tag := ref.Owner, ref.Repo, ref.Host, ref.Tag
 
 	format, _ := cmd.Flags().GetString("format")
 	format, err = normalizeOutputFormat(format)

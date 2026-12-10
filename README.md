@@ -58,7 +58,7 @@ Download an asset without installing it:
 getRelease sharkdp/fd --download-only
 ```
 
-Each download goes into its own directory under `downloadDir` (`~/install` by default). After binaries are installed and install history is saved, that directory is deleted; with `--download-only`, or when installation or history persistence fails, it is left in place. To keep every download:
+Each download goes into its own directory under `downloadDir` (`~/install` by default). After binaries are installed and install history is saved, that directory is deleted; with `--download-only`, or when installation or history persistence fails, it is left in place. If install history cannot be read, the install or upgrade stops before anything is downloaded. To keep every download:
 
 ```bash
 getRelease config set keepDownloads true
@@ -132,7 +132,7 @@ Prune history records for binaries that are no longer installed:
 getRelease history prune
 ```
 
-Changing `installDir` only affects future installs; binaries already installed stay where history records them, and `upgrade` writes each one back there using the current `installCommand`. To move everything to a new install directory, for example after switching from `/usr/local/bin` and a `sudo install` command to `~/.local/bin` and a sudo-free one, set the new `installCommand` and then relocate:
+Changing `installDir` only affects future installs; binaries already installed stay where history records them, and `upgrade` writes each one back there using the current `installCommand`. Before writing, `upgrade` checks that each recorded path is absolute and ends in a valid file name, and refuses that package otherwise. To move everything to a new install directory, for example after switching from `/usr/local/bin` and a `sudo install` command to `~/.local/bin` and a sudo-free one, set the new `installCommand` and then relocate:
 
 ```bash
 getRelease config set installCommand ""

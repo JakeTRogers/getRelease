@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,9 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
-	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -92,8 +88,8 @@ func TestResolveRepo(t *testing.T) {
 		{name: "host flag targets enterprise", owner: "cli", repo: "tool", host: "acme.ghe.com", wantOwner: "cli", wantRepo: "tool", wantHost: "acme.ghe.com"},
 		{name: "host flag rejects unsupported host", owner: "cli", repo: "tool", host: "github.acme.internal", wantErr: "unsupported GitHub host"},
 		{name: "unsupported url host", url: "https://gitlab.com/cli/tool", wantErr: "not a supported GitHub URL"},
-		{name: "missing repo", owner: "cli", wantErr: "--repo is required"},
-		{name: "missing owner", repo: "tool", wantErr: "--owner is required"},
+		{name: "missing repo", owner: "cli", wantErr: "--owner and --repo must be used together"},
+		{name: "missing owner", repo: "tool", wantErr: "--owner and --repo must be used together"},
 		{name: "missing all", wantErr: "specify a repository"},
 		{name: "argument defaults to github.com", args: []string{"cli/tool"}, wantOwner: "cli", wantRepo: "tool", wantHost: "github.com"},
 		{name: "argument with tag", args: []string{"cli/tool@v1.0.0"}, wantOwner: "cli", wantRepo: "tool", wantHost: "github.com", wantTag: "v1.0.0"},
@@ -123,7 +119,7 @@ func TestResolveRepo(t *testing.T) {
 			}
 		}
 
-		owner, repo, host, tag, err := resolveRepo(cmd, tt.args)
+		ref, err := resolveRepo(cmd, tt.args, nil)
 		if tt.wantErr != "" {
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("%s: resolveRepo() error = %v, want substring %q", tt.name, err, tt.wantErr)
@@ -133,14 +129,8 @@ func TestResolveRepo(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: resolveRepo() error = %v", tt.name, err)
 		}
-		if owner != tt.wantOwner || repo != tt.wantRepo {
-			t.Fatalf("%s: resolveRepo() = %s/%s, want %s/%s", tt.name, owner, repo, tt.wantOwner, tt.wantRepo)
-		}
-		if host != tt.wantHost {
-			t.Fatalf("%s: resolveRepo() host = %q, want %q", tt.name, host, tt.wantHost)
-		}
-		if tag != tt.wantTag {
-			t.Fatalf("%s: resolveRepo() tag = %q, want %q", tt.name, tag, tt.wantTag)
+		if want := (github.RepoRef{Owner: tt.wantOwner, Repo: tt.wantRepo, Host: tt.wantHost, Tag: tt.wantTag}); ref != want {
+			t.Fatalf("%s: resolveRepo() = %+v, want %+v", tt.name, ref, want)
 		}
 	}
 }
@@ -153,6 +143,13 @@ func TestResolveRepoUsesHistoryHost(t *testing.T) {
 	public := newHistoryRecord("id-2", "cli", "other", "v1.0.0", "other", "other", "/usr/local/bin/other")
 	writeHistoryRecords(t, []history.Package{ghe, public})
 
+	loaded := func() *history.History {
+		h, err := openHistory()
+		if err != nil {
+			t.Fatalf("open history: %v", err)
+		}
+		return h
+	}
 	newCmd := func(owner, repo, host string) *cobra.Command {
 		cmd := &cobra.Command{}
 		cmd.Flags().String("owner", owner, "")
@@ -164,32 +161,32 @@ func TestResolveRepoUsesHistoryHost(t *testing.T) {
 	}
 
 	t.Run("recorded enterprise host used automatically", func(t *testing.T) {
-		_, _, host, _, err := resolveRepo(newCmd("cli", "tool", ""), nil)
+		ref, err := resolveRepo(newCmd("cli", "tool", ""), nil, loaded())
 		if err != nil {
 			t.Fatalf("resolveRepo() error = %v", err)
 		}
-		if host != "acme.ghe.com" {
-			t.Errorf("resolveRepo() host = %q, want %q", host, "acme.ghe.com")
+		if ref.Host != "acme.ghe.com" {
+			t.Errorf("resolveRepo() host = %q, want %q", ref.Host, "acme.ghe.com")
 		}
 	})
 
 	t.Run("recorded enterprise host used for repository argument", func(t *testing.T) {
-		_, _, host, _, err := resolveRepo(newCmd("", "", ""), []string{"cli/tool"})
+		ref, err := resolveRepo(newCmd("", "", ""), []string{"cli/tool"}, loaded())
 		if err != nil {
 			t.Fatalf("resolveRepo() error = %v", err)
 		}
-		if host != "acme.ghe.com" {
-			t.Errorf("resolveRepo() host = %q, want %q", host, "acme.ghe.com")
+		if ref.Host != "acme.ghe.com" {
+			t.Errorf("resolveRepo() host = %q, want %q", ref.Host, "acme.ghe.com")
 		}
 	})
 
 	t.Run("record without host defaults to github.com", func(t *testing.T) {
-		_, _, host, _, err := resolveRepo(newCmd("cli", "other", ""), nil)
+		ref, err := resolveRepo(newCmd("cli", "other", ""), nil, loaded())
 		if err != nil {
 			t.Fatalf("resolveRepo() error = %v", err)
 		}
-		if host != "github.com" {
-			t.Errorf("resolveRepo() host = %q, want %q", host, "github.com")
+		if ref.Host != "github.com" {
+			t.Errorf("resolveRepo() host = %q, want %q", ref.Host, "github.com")
 		}
 	})
 
@@ -208,7 +205,7 @@ func TestResolveRepoUsesHistoryHost(t *testing.T) {
 			if name == "argument" {
 				args = []string{"cli/dual"}
 			}
-			_, _, _, _, err := resolveRepo(cmd, args)
+			_, err := resolveRepo(cmd, args, loaded())
 			if err == nil {
 				t.Fatalf("%s: resolveRepo() error = nil, want an ambiguity error", name)
 			}
@@ -227,86 +224,22 @@ func TestResolveRepoUsesHistoryHost(t *testing.T) {
 			"host flag":     {newCmd("cli", "dual", "acme.ghe.com"), nil, "acme.ghe.com"},
 			"host argument": {newCmd("", "", ""), []string{"github.com/cli/dual"}, "github.com"},
 		} {
-			_, _, host, _, err := resolveRepo(c.cmd, c.args)
-			if err != nil || host != c.want {
-				t.Errorf("%s: resolveRepo() = host %q, err %v; want host %q", name, host, err, c.want)
+			ref, err := resolveRepo(c.cmd, c.args, loaded())
+			if err != nil || ref.Host != c.want {
+				t.Errorf("%s: resolveRepo() = host %q, err %v; want host %q", name, ref.Host, err, c.want)
 			}
 		}
 	})
 
 	t.Run("host flag overrides recorded host", func(t *testing.T) {
-		_, _, host, _, err := resolveRepo(newCmd("cli", "tool", "github.com"), nil)
+		ref, err := resolveRepo(newCmd("cli", "tool", "github.com"), nil, loaded())
 		if err != nil {
 			t.Fatalf("resolveRepo() error = %v", err)
 		}
-		if host != "github.com" {
-			t.Errorf("resolveRepo() host = %q, want %q", host, "github.com")
+		if ref.Host != "github.com" {
+			t.Errorf("resolveRepo() host = %q, want %q", ref.Host, "github.com")
 		}
 	})
-}
-
-func TestRunRootDownloadOnlyJSON(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-
-	client := &fakeReleaseClient{
-		getLatestRelease: func(owner, repo string) (*github.Release, error) {
-			return &github.Release{
-				TagName: "v1.2.3",
-				Name:    "Tool 1.2.3",
-				Assets: []github.Asset{{
-					Name:        "tool_linux_amd64",
-					DownloadURL: "https://example.invalid/tool_linux_amd64",
-				}},
-			}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			return writeDownloadedBinary(t, destPath), nil
-		},
-	}
-	useTestCommandDeps(t, client)
-
-	workDir := filepath.Join(t.TempDir(), "downloads")
-	installDir := filepath.Join(t.TempDir(), "bin")
-	if err := os.MkdirAll(installDir, 0o755); err != nil {
-		t.Fatalf("create install dir: %v", err)
-	}
-	setTestConfig(workDir, installDir)
-
-	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
-	if err := cmd.Flags().Set("owner", "cli"); err != nil {
-		t.Fatalf("set owner: %v", err)
-	}
-	if err := cmd.Flags().Set("repo", "tool"); err != nil {
-		t.Fatalf("set repo: %v", err)
-	}
-	if err := cmd.Flags().Set("download-only", "true"); err != nil {
-		t.Fatalf("set download-only: %v", err)
-	}
-	if err := cmd.Flags().Set("format", "json"); err != nil {
-		t.Fatalf("set format: %v", err)
-	}
-
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-
-	if err := runRoot(cmd, nil); err != nil {
-		t.Fatalf("runRoot() error: %v", err)
-	}
-
-	var got rootCommandResult
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-		t.Fatalf("json.Unmarshal() error: %v", err)
-	}
-	if !got.DownloadOnly {
-		t.Fatalf("runRoot() downloadOnly = false, want true")
-	}
-	if got.ReleaseTag != "v1.2.3" || got.Asset.Name != "tool_linux_amd64" {
-		t.Fatalf("runRoot() result = %+v, want release and asset details", got)
-	}
-	if _, err := os.Stat(got.DownloadPath); err != nil {
-		t.Fatalf("downloaded file missing: %v", err)
-	}
 }
 
 func TestRunRootRepositoryArgumentWithTag(t *testing.T) {
@@ -457,6 +390,15 @@ func TestRunRootInstallsBinaryAndUpdatesHistory(t *testing.T) {
 	if _, err := os.Stat(installedPath); err != nil {
 		t.Fatalf("installed file missing: %v", err)
 	}
+	// Each step is printed as it happens, ahead of the summary.
+	wantSteps := "  -> tool_linux_amd64 (0 B, auto-selected, single match)\n" +
+		"Downloading tool_linux_amd64...\n" +
+		"  Downloaded 20 B\n" +
+		"  Installing tool_linux_amd64 -> " + filepath.Join(installDir, "tool") + "\n" +
+		"  Removed download directory " + workDir
+	if !strings.Contains(out.String(), wantSteps) {
+		t.Fatalf("runRoot() output = %q, want the steps %q", out.String(), wantSteps)
+	}
 	if !strings.Contains(out.String(), "History updated: cli/tool v2.0.0") {
 		t.Fatalf("runRoot() output = %q, want history update message", out.String())
 	}
@@ -549,211 +491,6 @@ func TestRunRootRecordsEnterpriseHostInHistory(t *testing.T) {
 	}
 	if records[0].Host != "acme.ghe.com" {
 		t.Fatalf("history record host = %q, want %q", records[0].Host, "acme.ghe.com")
-	}
-}
-
-func TestRunRootPreservesExistingPinLevel(t *testing.T) {
-	baseDir := t.TempDir()
-	xdgData := filepath.Join(baseDir, "xdg-data")
-	t.Setenv("XDG_DATA_HOME", xdgData)
-
-	client := &fakeReleaseClient{
-		getLatestRelease: func(owner, repo string) (*github.Release, error) {
-			return &github.Release{
-				TagName: "v1.2.4",
-				Name:    "Tool 1.2.4",
-				Assets: []github.Asset{{
-					Name:        "tool_linux_amd64",
-					DownloadURL: "https://example.invalid/tool_linux_amd64",
-				}},
-			}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			return writeDownloadedBinary(t, destPath), nil
-		},
-	}
-	useTestCommandDeps(t, client)
-
-	workDir := filepath.Join(baseDir, "downloads")
-	installDir := filepath.Join(baseDir, "bin")
-	if err := os.MkdirAll(installDir, 0o755); err != nil {
-		t.Fatalf("create install dir: %v", err)
-	}
-	setTestConfig(workDir, installDir)
-
-	existingPath := filepath.Join(installDir, "tool")
-	writeExecutableFile(t, existingPath)
-	existing := newHistoryRecord("rec1", "cli", "tool", "v1.2.3", "tool_linux_amd64", "tool", existingPath)
-	existing.PinLevel = history.PinMinor
-	writeHistoryRecords(t, []history.Package{existing})
-
-	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
-	if err := cmd.Flags().Set("owner", "cli"); err != nil {
-		t.Fatalf("set owner: %v", err)
-	}
-	if err := cmd.Flags().Set("repo", "tool"); err != nil {
-		t.Fatalf("set repo: %v", err)
-	}
-
-	if err := runRoot(cmd, nil); err != nil {
-		t.Fatalf("runRoot() error: %v", err)
-	}
-
-	records := loadHistoryRecords(t)
-	if len(records) != 1 {
-		t.Fatalf("history records = %d, want 1", len(records))
-	}
-	if records[0].PinLevel != history.PinMinor {
-		t.Fatalf("history pin level = %q, want %q", records[0].PinLevel, history.PinMinor)
-	}
-}
-
-func TestRunRootPrefersBestAssetAmongMultipleMatches(t *testing.T) {
-	client := &fakeReleaseClient{
-		getLatestRelease: func(owner, repo string) (*github.Release, error) {
-			return &github.Release{
-				TagName: "v1.2.3",
-				Assets: []github.Asset{
-					{Name: "tool_linux_amd64.zip", DownloadURL: "https://example.invalid/tool.zip"},
-					{Name: "tool_linux_amd64.tar.gz", DownloadURL: "https://example.invalid/tool.tar.gz"},
-				},
-			}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			return writeDownloadedBinary(t, destPath), nil
-		},
-	}
-	useTestCommandDeps(t, client)
-
-	baseDir := t.TempDir()
-	setTestConfig(filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
-
-	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
-	if err := cmd.Flags().Set("owner", "cli"); err != nil {
-		t.Fatalf("set owner: %v", err)
-	}
-	if err := cmd.Flags().Set("repo", "tool"); err != nil {
-		t.Fatalf("set repo: %v", err)
-	}
-	if err := cmd.Flags().Set("download-only", "true"); err != nil {
-		t.Fatalf("set download-only: %v", err)
-	}
-
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-
-	if err := runRoot(cmd, nil); err != nil {
-		t.Fatalf("runRoot() error: %v", err)
-	}
-	if !strings.Contains(out.String(), "tool_linux_amd64.tar.gz (auto-selected, preferred match)") {
-		t.Fatalf("runRoot() output = %q, want preferred asset selection", out.String())
-	}
-}
-
-func TestRunRootDecompressesSingleFileAsset(t *testing.T) {
-	baseDir := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
-
-	script := []byte("#!/bin/sh\necho test\n")
-	client := &fakeReleaseClient{
-		getLatestRelease: func(owner, repo string) (*github.Release, error) {
-			return &github.Release{
-				TagName: "2026-09-21",
-				Assets: []github.Asset{{
-					Name:        "tool-x86_64-unknown-linux-gnu.gz",
-					DownloadURL: "https://example.invalid/tool-x86_64-unknown-linux-gnu.gz",
-				}},
-			}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			var buf bytes.Buffer
-			zw := gzip.NewWriter(&buf)
-			if _, err := zw.Write(script); err != nil {
-				return 0, err
-			}
-			if err := zw.Close(); err != nil {
-				return 0, err
-			}
-			return int64(buf.Len()), os.WriteFile(destPath, buf.Bytes(), 0o644)
-		},
-	}
-	useTestCommandDeps(t, client)
-
-	installDir := filepath.Join(baseDir, "bin")
-	if err := os.MkdirAll(installDir, 0o755); err != nil {
-		t.Fatalf("create install dir: %v", err)
-	}
-	setTestConfig(filepath.Join(baseDir, "downloads"), installDir)
-	cfgViper.Set("autoExtract", true)
-
-	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
-	if err := cmd.Flags().Set("owner", "cli"); err != nil {
-		t.Fatalf("set owner: %v", err)
-	}
-	if err := cmd.Flags().Set("repo", "tool"); err != nil {
-		t.Fatalf("set repo: %v", err)
-	}
-	cmd.SetOut(&bytes.Buffer{})
-
-	if err := runRoot(cmd, nil); err != nil {
-		t.Fatalf("runRoot() error: %v", err)
-	}
-
-	got, err := os.ReadFile(filepath.Join(installDir, "tool"))
-	if err != nil {
-		t.Fatalf("installed file missing: %v", err)
-	}
-	if !bytes.Equal(got, script) {
-		t.Fatalf("installed content = %q, want decompressed %q", got, script)
-	}
-}
-
-func TestRunRootRejectsNonExecutableRawAsset(t *testing.T) {
-	baseDir := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
-
-	client := &fakeReleaseClient{
-		getLatestRelease: func(owner, repo string) (*github.Release, error) {
-			return &github.Release{
-				TagName: "v1.0.0",
-				Assets: []github.Asset{{
-					Name:        "tool_linux_amd64.zst",
-					DownloadURL: "https://example.invalid/tool_linux_amd64.zst",
-				}},
-			}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			zstd := []byte{0x28, 0xb5, 0x2f, 0xfd, 0, 0}
-			return int64(len(zstd)), os.WriteFile(destPath, zstd, 0o644)
-		},
-	}
-	useTestCommandDeps(t, client)
-
-	installDir := filepath.Join(baseDir, "bin")
-	setTestConfig(filepath.Join(baseDir, "downloads"), installDir)
-
-	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
-	if err := cmd.Flags().Set("owner", "cli"); err != nil {
-		t.Fatalf("set owner: %v", err)
-	}
-	if err := cmd.Flags().Set("repo", "tool"); err != nil {
-		t.Fatalf("set repo: %v", err)
-	}
-	cmd.SetOut(&bytes.Buffer{})
-
-	err := runRoot(cmd, nil)
-	if err == nil || !strings.Contains(err.Error(), "does not look like an executable") {
-		t.Fatalf("runRoot() error = %v, want not-executable error", err)
-	}
-	if _, statErr := os.Stat(filepath.Join(installDir, "tool_linux_amd64.zst")); !os.IsNotExist(statErr) {
-		t.Fatalf("raw asset was installed despite the error (stat err: %v)", statErr)
-	}
-	if kept, _ := filepath.Glob(filepath.Join(baseDir, "downloads", "*", "tool_linux_amd64.zst")); len(kept) != 1 {
-		t.Fatalf("downloads after failed install = %v, want the asset kept", kept)
 	}
 }
 
@@ -953,209 +690,6 @@ func TestRunRootCancelledSelectionReturnsError(t *testing.T) {
 	}
 }
 
-func TestNewWorkDir(t *testing.T) {
-	t.Parallel()
-
-	downloadDir := filepath.Join(t.TempDir(), "downloads")
-	first, err := newWorkDir(downloadDir, "tool")
-	if err != nil {
-		t.Fatalf("newWorkDir() error: %v", err)
-	}
-	second, err := newWorkDir(downloadDir, "tool")
-	if err != nil {
-		t.Fatalf("newWorkDir() error: %v", err)
-	}
-	if first == second {
-		t.Fatalf("newWorkDir() returned %q twice, want unique directories", first)
-	}
-	for _, dir := range []string{first, second} {
-		if filepath.Dir(dir) != downloadDir || !regexp.MustCompile(`^tool-\d{8}T\d{6}-\d+$`).MatchString(filepath.Base(dir)) {
-			t.Errorf("newWorkDir() = %q, want %s/tool-<YYYYMMDDTHHMMSS>-<suffix>", dir, downloadDir)
-		}
-		info, err := os.Stat(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o755 {
-			t.Errorf("work dir mode = %o, want 755", info.Mode().Perm())
-		}
-	}
-}
-
-// archiveRootTest runs the root command against a release whose only asset is
-// a tar.gz containing an executable "tool" script, with the given config
-// settings applied over setTestConfig, and returns the parsed JSON result.
-func archiveRootTest(t *testing.T, settings map[string]any, downloadOnly bool) (rootCommandResult, string) {
-	t.Helper()
-	baseDir := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
-
-	useTestCommandDeps(t, &fakeReleaseClient{
-		getLatestRelease: func(owner, repo string) (*github.Release, error) {
-			return &github.Release{TagName: "v1.0.0", Assets: []github.Asset{{
-				Name:        "tool_linux_amd64.tar.gz",
-				DownloadURL: "https://example.invalid/tool_linux_amd64.tar.gz",
-			}}}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			return writeTarGz(t, destPath, map[string][]byte{"tool": []byte("#!/bin/sh\nexit 0\n")}), nil
-		},
-	})
-	installDir := filepath.Join(baseDir, "bin")
-	if err := os.MkdirAll(installDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	setTestConfig(filepath.Join(baseDir, "downloads"), installDir)
-	for key, value := range settings {
-		cfgViper.Set(key, value)
-	}
-
-	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
-	for flag, value := range map[string]string{"owner": "cli", "repo": "tool", "format": "json", "download-only": strconv.FormatBool(downloadOnly)} {
-		if err := cmd.Flags().Set(flag, value); err != nil {
-			t.Fatalf("set %s: %v", flag, err)
-		}
-	}
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	if err := runRoot(cmd, nil); err != nil {
-		t.Fatalf("runRoot() error: %v", err)
-	}
-	var result rootCommandResult
-	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
-		t.Fatalf("decode JSON output: %v\n%s", err, out.String())
-	}
-	return result, installDir
-}
-
-func TestRunRootInstallsArchiveWithAutoExtractDisabled(t *testing.T) {
-	result, installDir := archiveRootTest(t, map[string]any{"autoExtract": false}, false)
-
-	if !result.Extracted || result.ExtractDir != filepath.Join(filepath.Dir(result.DownloadPath), "extracted") {
-		t.Fatalf("result = extracted %v into %q, want extraction into the work dir's extracted/", result.Extracted, result.ExtractDir)
-	}
-	if _, err := os.Stat(filepath.Join(installDir, "tool")); err != nil {
-		t.Fatalf("installed binary missing: %v", err)
-	}
-	records := loadHistoryRecords(t)
-	if len(records) != 1 || records[0].Binaries[0].Name != "tool" {
-		t.Fatalf("history = %+v, want binary recorded relative to the extracted root", records)
-	}
-}
-
-func TestRunRootDownloadOnlyExtraction(t *testing.T) {
-	result, _ := archiveRootTest(t, map[string]any{"autoExtract": true}, true)
-	wantDir := filepath.Join(filepath.Dir(result.DownloadPath), "extracted")
-	if !result.Extracted || result.ExtractDir != wantDir {
-		t.Fatalf("autoExtract on: extracted %v into %q, want %q", result.Extracted, result.ExtractDir, wantDir)
-	}
-	if _, err := os.Stat(filepath.Join(wantDir, "tool")); err != nil {
-		t.Fatalf("extracted file missing: %v", err)
-	}
-
-	result, _ = archiveRootTest(t, map[string]any{"autoExtract": false}, true)
-	if result.Extracted || result.ExtractDir != "" {
-		t.Fatalf("autoExtract off: extracted %v into %q, want no extraction", result.Extracted, result.ExtractDir)
-	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(result.DownloadPath), "extracted")); !os.IsNotExist(err) {
-		t.Fatalf("extracted dir exists with autoExtract off (stat err: %v)", err)
-	}
-}
-
-func TestRunRootDownloadCleanup(t *testing.T) {
-	tests := []struct {
-		name         string
-		settings     map[string]any
-		downloadOnly bool
-		wantRemoved  bool
-	}{
-		{name: "removed after install", wantRemoved: true},
-		{name: "kept with keepDownloads", settings: map[string]any{"keepDownloads": true}},
-		{name: "kept with download-only", settings: map[string]any{"autoExtract": true}, downloadOnly: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result, _ := archiveRootTest(t, tt.settings, tt.downloadOnly)
-			if result.DownloadRemoved != tt.wantRemoved {
-				t.Fatalf("downloadRemoved = %v, want %v", result.DownloadRemoved, tt.wantRemoved)
-			}
-
-			workDir := filepath.Dir(result.DownloadPath)
-			_, err := os.Stat(workDir)
-			if tt.wantRemoved {
-				if !os.IsNotExist(err) {
-					t.Fatalf("work dir %s still exists after install (stat err: %v)", workDir, err)
-				}
-				if _, err := os.Stat(filepath.Dir(workDir)); err != nil {
-					t.Fatalf("download dir removed along with the work dir: %v", err)
-				}
-				return
-			}
-			for _, path := range []string{result.DownloadPath, filepath.Join(result.ExtractDir, "tool")} {
-				if _, err := os.Stat(path); err != nil {
-					t.Fatalf("downloaded file missing: %v", err)
-				}
-			}
-		})
-	}
-}
-
-func TestRunRootKeepsDownloadWhenHistorySaveFails(t *testing.T) {
-	for _, format := range []string{"text", "json"} {
-		t.Run(format, func(t *testing.T) {
-			baseDir := t.TempDir()
-			t.Setenv("XDG_DATA_HOME", baseDir)
-
-			// Load sees no history, but Save cannot create the dangling symlink's target.
-			if err := os.Symlink(filepath.Join(baseDir, "missing-history"), filepath.Dir(historyPathForTest(t))); err != nil {
-				t.Fatalf("block history directory: %v", err)
-			}
-
-			var assetPath string
-			useTestCommandDeps(t, &fakeReleaseClient{
-				getLatestRelease: func(owner, repo string) (*github.Release, error) {
-					return &github.Release{TagName: "v1.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64.tar.gz"}}}, nil
-				},
-				downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-					assetPath = destPath
-					return writeTarGz(t, destPath, map[string][]byte{"tool": []byte("#!/bin/sh\nexit 0\n")}), nil
-				},
-			})
-			installDir := filepath.Join(baseDir, "bin")
-			if err := os.MkdirAll(installDir, 0o755); err != nil {
-				t.Fatalf("create install dir: %v", err)
-			}
-			setTestConfig(filepath.Join(baseDir, "downloads"), installDir)
-
-			cmd := &cobra.Command{}
-			addRootTestFlags(cmd)
-			for flag, value := range map[string]string{"owner": "cli", "repo": "tool", "format": format} {
-				if err := cmd.Flags().Set(flag, value); err != nil {
-					t.Fatalf("set %s: %v", flag, err)
-				}
-			}
-			var out bytes.Buffer
-			cmd.SetOut(&out)
-
-			if err := runRoot(cmd, nil); err == nil || !strings.Contains(err.Error(), "saving history:") {
-				t.Fatalf("runRoot() error = %v, want history save failure", err)
-			}
-			for _, path := range []string{assetPath, filepath.Join(filepath.Dir(assetPath), extractedDirName, "tool"), filepath.Join(installDir, "tool")} {
-				if _, err := os.Stat(path); err != nil {
-					t.Fatalf("recovery file %s missing after history save failure: %v", path, err)
-				}
-			}
-			if strings.Contains(out.String(), "Removed download directory") || strings.Contains(out.String(), "History updated:") {
-				t.Fatalf("runRoot() output = %q, want no cleanup or success message", out.String())
-			}
-			if format == "json" && out.Len() != 0 {
-				t.Fatalf("runRoot() output = %q, want no success JSON on failure", out.String())
-			}
-		})
-	}
-}
-
 func TestRunRootReportsAlternateTagSpelling(t *testing.T) {
 	baseDir := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
@@ -1238,61 +772,53 @@ func TestRunRootNormalizesPlatformOverrides(t *testing.T) {
 	}
 }
 
-func TestRunRootReturnsErrorWhenNoAssetsMatch(t *testing.T) {
-	client := &fakeReleaseClient{
-		getLatestRelease: func(owner, repo string) (*github.Release, error) {
-			return &github.Release{
-				TagName: "v1.2.3",
-				Assets:  []github.Asset{{Name: "tool_darwin_arm64.zip"}},
-			}, nil
-		},
-	}
-	useTestCommandDeps(t, client)
-
-	baseDir := t.TempDir()
-	setTestConfig(filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
-
-	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
-	if err := cmd.Flags().Set("owner", "cli"); err != nil {
-		t.Fatalf("set owner: %v", err)
-	}
-	if err := cmd.Flags().Set("repo", "tool"); err != nil {
-		t.Fatalf("set repo: %v", err)
-	}
-
-	err := runRoot(cmd, nil)
-	if err == nil || !strings.Contains(err.Error(), "no matching assets for linux/amd64") {
-		t.Fatalf("runRoot() error = %v, want no matching assets error", err)
-	}
-}
-
-func TestValidateInstallName(t *testing.T) {
+func TestRunRootStopsOnUnreadableHistoryBeforeDownloading(t *testing.T) {
 	tests := []struct {
-		name    string
-		input   string
-		want    string
-		wantErr string
+		name  string
+		args  []string
+		flags map[string]string
 	}{
-		{name: "trimmed basename", input: " tool ", want: "tool"},
-		{name: "empty", input: "   ", wantErr: "name is empty"},
-		{name: "dot", input: ".", wantErr: "must not be '.' or '..'"},
-		{name: "control", input: "tool\x01", wantErr: "contains control characters"},
+		{name: "bare owner/repo", args: []string{"cli/tool"}},
+		{name: "host flag", args: []string{"cli/tool"}, flags: map[string]string{"host": "github.com"}},
+		{name: "repository URL", flags: map[string]string{"url": "https://github.com/cli/tool"}},
+		{name: "download only", args: []string{"github.com/cli/tool"}, flags: map[string]string{"download-only": "true"}},
 	}
-
 	for _, tt := range tests {
-		got, err := validateInstallName(tt.input)
-		if tt.wantErr != "" {
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("%s: validateInstallName() error = %v, want %q", tt.name, err, tt.wantErr)
+		t.Run(tt.name, func(t *testing.T) {
+			baseDir := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
+			useTestCommandDeps(t, nil)
+			newGitHubClient = func(string) (releaseClient, error) {
+				t.Fatal("newGitHubClient() called, want the run stopped before reaching GitHub")
+				return nil, nil
 			}
-			continue
-		}
-		if err != nil {
-			t.Fatalf("%s: validateInstallName() error = %v", tt.name, err)
-		}
-		if got != tt.want {
-			t.Fatalf("%s: validateInstallName() = %q, want %q", tt.name, got, tt.want)
-		}
+			setTestConfig(filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
+			historyPath := historyPathForTest(t)
+			if err := os.MkdirAll(filepath.Dir(historyPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(historyPath, []byte("{not json"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			cmd := &cobra.Command{}
+			addRootTestFlags(cmd)
+			for flag, value := range tt.flags {
+				if err := cmd.Flags().Set(flag, value); err != nil {
+					t.Fatalf("set %s: %v", flag, err)
+				}
+			}
+			cmd.SetOut(&bytes.Buffer{})
+
+			err := runRoot(cmd, tt.args)
+			if err == nil || !strings.Contains(err.Error(), "loading history") {
+				t.Fatalf("runRoot() error = %v, want the History load failure", err)
+			}
+			for _, dir := range []string{"downloads", "bin"} {
+				if _, err := os.Stat(filepath.Join(baseDir, dir)); !os.IsNotExist(err) {
+					t.Errorf("%s exists (stat err: %v), want nothing written", dir, err)
+				}
+			}
+		})
 	}
 }

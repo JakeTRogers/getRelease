@@ -52,12 +52,12 @@ func (r Resolver) Upgrade(pkg history.Package) (Resolution, error) {
 	case history.PinMinor, history.PinMajor:
 		return r.upgradeWithinPin(pkg)
 	default:
-		return Resolution{}, fmt.Errorf("unsupported pin level %q for %s/%s", pkg.PinLevel, pkg.Owner, pkg.Repo)
+		return Resolution{}, fmt.Errorf("%w %q for %s/%s", ErrUnsupportedPinLevel, pkg.PinLevel, pkg.Owner, pkg.Repo)
 	}
 }
 
 func (r Resolver) upgradeUnpinned(pkg history.Package) (Resolution, error) {
-	p := r.policyFor(pkg.Host, pkg.Owner)
+	p := r.settings.policyFor(pkg.Host, pkg.Owner)
 	latest, err := r.client.GetLatestRelease(pkg.Owner, pkg.Repo)
 	if err != nil {
 		return Resolution{}, err
@@ -91,9 +91,9 @@ func (r Resolver) upgradeUnpinned(pkg history.Package) (Resolution, error) {
 func (r Resolver) upgradeWithinPin(pkg history.Package) (Resolution, error) {
 	current, err := semver.Parse(pkg.Tag)
 	if err != nil {
-		return Resolution{}, fmt.Errorf("parse pinned version %q for %s/%s: %w", pkg.Tag, pkg.Owner, pkg.Repo, err)
+		return Resolution{}, fmt.Errorf("%w %q for %s/%s: %w", ErrInvalidPinnedTag, pkg.Tag, pkg.Owner, pkg.Repo, err)
 	}
-	p := r.policyFor(pkg.Host, pkg.Owner)
+	p := r.settings.policyFor(pkg.Host, pkg.Owner)
 	releases, err := r.client.ListReleases(pkg.Owner, pkg.Repo, SearchWindow)
 	if err != nil {
 		return Resolution{}, err

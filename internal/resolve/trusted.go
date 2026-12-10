@@ -1,32 +1,36 @@
 package resolve
 
 import (
-	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/JakeTRogers/getRelease/internal/github"
 )
 
 // ParseTrustedOwner parses a trustedOwners entry: "owner" (an owner on
-// github.com) or "host/owner". The returned Host is normalized.
+// github.com) or "host/owner". The returned Host is normalized. A malformed
+// entry is an ErrInvalidTrustedOwner naming the entry and the reason.
 func ParseTrustedOwner(entry string) (TrustedOwner, error) {
+	invalid := func(reason any) error {
+		return fmt.Errorf("%w %q: %v", ErrInvalidTrustedOwner, entry, reason)
+	}
 	host, owner := "", entry
 	if before, after, found := strings.Cut(entry, "/"); found {
 		if strings.Contains(after, "/") {
-			return TrustedOwner{}, errors.New("want owner or host/owner")
+			return TrustedOwner{}, invalid("want owner or host/owner")
 		}
 		if strings.TrimSpace(before) == "" {
-			return TrustedOwner{}, errors.New("empty host")
+			return TrustedOwner{}, invalid("empty host")
 		}
 		host, owner = before, after
 	}
 	owner = strings.TrimSpace(owner)
 	if owner == "" {
-		return TrustedOwner{}, errors.New("empty owner")
+		return TrustedOwner{}, invalid("empty owner")
 	}
 	normalized, err := github.NormalizeHost(host)
 	if err != nil {
-		return TrustedOwner{}, err
+		return TrustedOwner{}, invalid(err)
 	}
 	return TrustedOwner{Host: normalized, Owner: owner}, nil
 }

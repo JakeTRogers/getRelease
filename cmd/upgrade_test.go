@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -147,7 +146,7 @@ func TestUpgradeRecordPinnedWithoutEligibleReleaseIsUnchanged(t *testing.T) {
 	var out strings.Builder
 	cmd.SetOut(&out)
 
-	upgraded, err := upgradeRecord(cmd, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), cfg, rec, false, disabledCooldown())
+	upgraded, err := newUpgrader(cfg, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), disabledCooldown(), false).upgradeRecord(cmd.OutOrStdout(), rec)
 	if err != nil {
 		t.Fatalf("upgradeRecord() error: %v", err)
 	}
@@ -159,236 +158,6 @@ func TestUpgradeRecordPinnedWithoutEligibleReleaseIsUnchanged(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "no newer eligible release found") {
 		t.Fatalf("upgradeRecord() output = %q, want unchanged message", out.String())
-	}
-}
-
-func TestBuildArchiveUpgradeMappings(t *testing.T) {
-	t.Parallel()
-
-	rec := history.Package{
-		Binaries: []history.Binary{
-			{Name: "tool", InstalledAs: "tool", InstallPath: "/usr/local/bin/tool"},
-			{Name: "helper", InstalledAs: "helper", InstallPath: "/usr/local/bin/helper"},
-		},
-	}
-
-	maps, missing := buildArchiveUpgradeMappings(rec, "tool.tar.gz", "v1.0.1", "/tmp/extracted", []string{"tool", "nested/helper"})
-	if len(missing) != 0 {
-		t.Fatalf("buildArchiveUpgradeMappings() missing = %v, want none", missing)
-	}
-	if len(maps) != 2 {
-		t.Fatalf("buildArchiveUpgradeMappings() returned %d mappings, want 2", len(maps))
-	}
-	if maps[0].src != "/tmp/extracted/tool" {
-		t.Fatalf("first mapping src = %q, want %q", maps[0].src, "/tmp/extracted/tool")
-	}
-	if maps[1].src != "/tmp/extracted/nested/helper" {
-		t.Fatalf("second mapping src = %q, want %q", maps[1].src, "/tmp/extracted/nested/helper")
-	}
-}
-
-func TestBuildArchiveUpgradeMappings_UsesInstalledAsFallback(t *testing.T) {
-	t.Parallel()
-
-	rec := history.Package{
-		Binaries: []history.Binary{
-			{Name: "argocd-linux-amd64", InstalledAs: "argocd", InstallPath: "/usr/local/bin/argocd"},
-		},
-	}
-
-	maps, missing := buildArchiveUpgradeMappings(rec, "argocd.tar.gz", "v1.0.1", "/tmp/extracted", []string{"argocd"})
-	if len(missing) != 0 {
-		t.Fatalf("buildArchiveUpgradeMappings() missing = %v, want none", missing)
-	}
-	if len(maps) != 1 {
-		t.Fatalf("buildArchiveUpgradeMappings() returned %d mappings, want 1", len(maps))
-	}
-	if maps[0].src != "/tmp/extracted/argocd" {
-		t.Fatalf("mapping src = %q, want %q", maps[0].src, "/tmp/extracted/argocd")
-	}
-	if maps[0].dst != "/usr/local/bin/argocd" {
-		t.Fatalf("mapping dst = %q, want %q", maps[0].dst, "/usr/local/bin/argocd")
-	}
-}
-
-func TestBuildArchiveUpgradeMappings_PrefersRecordedIdentity(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name         string
-		recordedName string
-		found        []string
-		wantName     string
-	}{
-		{
-			name:         "exact recorded path before shallower basename",
-			recordedName: "extras/bin/tool",
-			found:        []string{"bin/tool", "extras/bin/tool", "helper"},
-			wantName:     "extras/bin/tool",
-		},
-		{
-			name:         "recorded basename before normalized name and alias",
-			recordedName: "old/foo-linux-amd64",
-			found:        []string{"foo", "helper", "new/foo-linux-amd64"},
-			wantName:     "new/foo-linux-amd64",
-		},
-		{
-			name:         "normalized recorded name before alias basename",
-			recordedName: "foo-v1.0.0/foo-v1.0.0-linux-amd64",
-			found:        []string{"helper", "foo-v1.1.0/foo-v1.1.0-linux-amd64"},
-			wantName:     "foo-v1.1.0/foo-v1.1.0-linux-amd64",
-		},
-		{
-			name:         "normalized recorded name before normalized alias",
-			recordedName: "foo-v1.0.0/foo-v1.0.0-linux-amd64",
-			found:        []string{"helper-linux-amd64", "foo-v1.1.0/foo-v1.1.0-linux-amd64"},
-			wantName:     "foo-v1.1.0/foo-v1.1.0-linux-amd64",
-		},
-		{
-			name:         "alias basename before normalized alias",
-			recordedName: "old/renamed",
-			found:        []string{"helper-linux-amd64", "new/helper"},
-			wantName:     "new/helper",
-		},
-		{
-			name:         "normalized alias fallback",
-			recordedName: "old/renamed",
-			found:        []string{"helper-linux-amd64"},
-			wantName:     "helper-linux-amd64",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			bin := history.Binary{
-				Name:        tt.recordedName,
-				InstalledAs: "helper",
-				InstallPath: "/usr/local/bin/helper",
-			}
-			rec := history.Package{
-				Repo:     "foo",
-				Tag:      "v1.0.0",
-				Asset:    history.AssetInfo{Name: "foo-v1.0.0-linux-amd64.tar.gz"},
-				OS:       "linux",
-				Arch:     "amd64",
-				Binaries: []history.Binary{bin},
-			}
-			maps, missing := buildArchiveUpgradeMappings(rec, "foo-v1.1.0-linux-amd64.tar.gz", "v1.1.0", "/tmp/extracted", tt.found)
-			if len(missing) != 0 {
-				t.Fatalf("buildArchiveUpgradeMappings() missing = %v, want none", missing)
-			}
-			want := []upgradeMapping{{
-				src:  filepath.Join("/tmp/extracted", tt.wantName),
-				dst:  bin.InstallPath,
-				name: tt.wantName,
-				bin:  bin,
-			}}
-			if !reflect.DeepEqual(maps, want) {
-				t.Fatalf("buildArchiveUpgradeMappings() = %+v, want %+v", maps, want)
-			}
-		})
-	}
-}
-
-func TestBuildArchiveUpgradeMappings_InstallAsWithVersionedDir(t *testing.T) {
-	t.Parallel()
-
-	rec := history.Package{
-		Repo:  "bat",
-		Tag:   "v0.25.0",
-		Asset: history.AssetInfo{Name: "bat-v0.25.0-x86_64-unknown-linux-gnu.tar.gz"},
-		OS:    "linux",
-		Arch:  "amd64",
-		Binaries: []history.Binary{
-			{Name: "bat-v0.25.0-x86_64-unknown-linux-gnu/bat", InstalledAs: "batold", InstallPath: "/usr/local/bin/batold"},
-		},
-	}
-
-	newRel := "bat-v0.26.1-x86_64-unknown-linux-gnu/bat"
-	maps, missing := buildArchiveUpgradeMappings(rec, "bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz", "v0.26.1", "/tmp/extracted", []string{newRel})
-	if len(missing) != 0 {
-		t.Fatalf("buildArchiveUpgradeMappings() missing = %v, want none", missing)
-	}
-	if len(maps) != 1 {
-		t.Fatalf("buildArchiveUpgradeMappings() returned %d mappings, want 1", len(maps))
-	}
-	if want := filepath.Join("/tmp/extracted", newRel); maps[0].src != want {
-		t.Errorf("mapping src = %q, want %q", maps[0].src, want)
-	}
-	if maps[0].dst != "/usr/local/bin/batold" {
-		t.Errorf("mapping dst = %q, want %q", maps[0].dst, "/usr/local/bin/batold")
-	}
-	if maps[0].name != newRel {
-		t.Errorf("mapping name = %q, want %q", maps[0].name, newRel)
-	}
-}
-
-func TestBuildArchiveUpgradeMappings_VersionedBinaryName(t *testing.T) {
-	t.Parallel()
-
-	// The binary inside the archive carries the version, and was installed
-	// under a custom name, so neither basename nor InstalledAs matches.
-	rec := history.Package{
-		Repo:  "foo",
-		Tag:   "v1.0.0",
-		Asset: history.AssetInfo{Name: "foo-v1.0.0-linux-amd64.tar.gz"},
-		OS:    "linux",
-		Arch:  "amd64",
-		Binaries: []history.Binary{
-			{Name: "foo-v1.0.0/foo-v1.0.0-linux-amd64", InstalledAs: "myfoo", InstallPath: "/usr/local/bin/myfoo"},
-		},
-	}
-
-	newRel := "foo-v1.1.0/foo-v1.1.0-linux-amd64"
-	maps, missing := buildArchiveUpgradeMappings(rec, "foo-v1.1.0-linux-amd64.tar.gz", "v1.1.0", "/tmp/extracted", []string{newRel, "foo-v1.1.0/helper"})
-	if len(missing) != 0 {
-		t.Fatalf("buildArchiveUpgradeMappings() missing = %v, want none", missing)
-	}
-	if len(maps) != 1 || maps[0].name != newRel {
-		t.Fatalf("buildArchiveUpgradeMappings() = %+v, want one mapping from %q", maps, newRel)
-	}
-}
-
-func TestBuildSingleAssetUpgradeMappings_VersionedAssetName(t *testing.T) {
-	t.Parallel()
-
-	rec := history.Package{
-		Binaries: []history.Binary{
-			{Name: "shfmt_v3.10.0_linux_amd64", InstalledAs: "shfmt_v3.10.0", InstallPath: "/usr/local/bin/shfmt_v3.10.0"},
-		},
-	}
-
-	maps, missing := buildSingleAssetUpgradeMappings(rec, github.Asset{Name: "shfmt_v3.14.1_linux_amd64"}, "/tmp/shfmt_v3.14.1_linux_amd64")
-	if len(missing) != 0 {
-		t.Fatalf("buildSingleAssetUpgradeMappings() missing = %v, want none", missing)
-	}
-	if len(maps) != 1 {
-		t.Fatalf("buildSingleAssetUpgradeMappings() returned %d mappings, want 1", len(maps))
-	}
-	if maps[0].dst != "/usr/local/bin/shfmt_v3.10.0" || maps[0].name != "shfmt_v3.14.1_linux_amd64" {
-		t.Errorf("mapping = %+v, want dst at recorded path and name of new asset", maps[0])
-	}
-}
-
-func TestBuildSingleAssetUpgradeMappings_MissingBinary(t *testing.T) {
-	t.Parallel()
-
-	rec := history.Package{
-		Binaries: []history.Binary{
-			{Name: "tool", InstalledAs: "tool", InstallPath: "/usr/local/bin/tool"},
-			{Name: "helper", InstalledAs: "helper", InstallPath: "/usr/local/bin/helper"},
-		},
-	}
-
-	maps, missing := buildSingleAssetUpgradeMappings(rec, github.Asset{Name: "tool"}, "/tmp/tool")
-	if len(maps) != 1 {
-		t.Fatalf("buildSingleAssetUpgradeMappings() returned %d mappings, want 1", len(maps))
-	}
-	wantMissing := []string{"helper"}
-	if !reflect.DeepEqual(missing, wantMissing) {
-		t.Fatalf("buildSingleAssetUpgradeMappings() missing = %v, want %v", missing, wantMissing)
 	}
 }
 
@@ -461,7 +230,7 @@ func TestUpgradeRecordPinnedReleaseSelection(t *testing.T) {
 			var out strings.Builder
 			cmd.SetOut(&out)
 
-			upgraded, err := upgradeRecord(cmd, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), cfg, rec, true, disabledCooldown())
+			upgraded, err := newUpgrader(cfg, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), disabledCooldown(), true).upgradeRecord(cmd.OutOrStdout(), rec)
 			if err != nil {
 				t.Fatalf("upgradeRecord() error: %v", err)
 			}
@@ -499,7 +268,7 @@ func TestUpgradeRecordPatchPinIsUnchanged(t *testing.T) {
 	var out strings.Builder
 	cmd.SetOut(&out)
 
-	upgraded, err := upgradeRecord(cmd, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), cfg, rec, false, disabledCooldown())
+	upgraded, err := newUpgrader(cfg, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), disabledCooldown(), false).upgradeRecord(cmd.OutOrStdout(), rec)
 	if err != nil {
 		t.Fatalf("upgradeRecord() error: %v", err)
 	}

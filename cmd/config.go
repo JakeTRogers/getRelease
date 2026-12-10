@@ -243,7 +243,7 @@ func parseConfigValue(key, raw string) (any, error) {
 func validateTrustedOwners(entries []string) error {
 	for _, entry := range entries {
 		if _, err := resolve.ParseTrustedOwner(entry); err != nil {
-			return fmt.Errorf("invalid trustedOwners entry %q: %w", entry, err)
+			return err
 		}
 	}
 	return nil

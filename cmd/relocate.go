@@ -15,6 +15,7 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/history"
 	"github.com/JakeTRogers/getRelease/internal/install"
+	"github.com/JakeTRogers/getRelease/internal/platform"
 )
 
 var relocateCmd = &cobra.Command{
@@ -215,7 +216,7 @@ func (r *relocator) relocate(rec history.Package, bin history.Binary) (relocateE
 	}
 	// History is a plain file, so a name such as "../tool" must not be
 	// allowed to place the Binary outside the new Install directory.
-	name, err := validateInstallName(recordedName)
+	name, err := platform.ValidateInstallName(recordedName)
 	if err != nil {
 		entry.To = ""
 		entry.Status = relocateInvalidName

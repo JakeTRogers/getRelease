@@ -20,8 +20,8 @@ type policy struct {
 
 // policyFor returns the Cooldown for a repository owned by owner on host
 // (empty means github.com), disabled when that owner is trusted on that Host.
-func (r Resolver) policyFor(host, owner string) policy {
-	p := policy{days: r.settings.Days, now: r.settings.clock()}
+func (s Settings) policyFor(host, owner string) policy {
+	p := policy{days: s.Days, now: s.clock()}
 	normalized, err := github.NormalizeHost(host)
 	if err != nil {
 		// Failing closed is safe: enforcing the Cooldown can only delay an
@@ -30,7 +30,7 @@ func (r Resolver) policyFor(host, owner string) policy {
 		return p
 	}
 	repoOwner := TrustedOwner{Host: normalized, Owner: owner}
-	for _, trusted := range r.settings.TrustedOwners {
+	for _, trusted := range s.TrustedOwners {
 		if trusted.matches(repoOwner) {
 			slog.Debug("cooldown skipped for trusted owner", "host", normalized, "owner", owner)
 			p.days = 0
@@ -100,17 +100,42 @@ func (p policy) skipped(rel *github.Release) *Skipped {
 	return &Skipped{Tag: rel.TagName, AgeDays: p.ageDays(rel.PublishedAt), CooldownDays: p.days}
 }
 
-// checkRelease fails when rel is inside the Cooldown.
+// checkRelease fails with a *TooYoungError when rel is inside the Cooldown.
 func (p policy) checkRelease(rel *github.Release) error {
 	if !p.enabled() || p.eligible(rel.PublishedAt) {
 		return nil
 	}
+	err := &TooYoungError{Tag: rel.TagName, CooldownDays: p.days, TrustEntry: p.trustEntry}
 	if rel.PublishedAt.IsZero() {
-		return fmt.Errorf("release %s has no published date; cannot verify the %d-day cooldown (use --cooldown 0 to override)", rel.TagName, p.days)
+		err.Undated = true
+	} else {
+		err.AgeDays = p.ageDays(rel.PublishedAt)
+	}
+	return err
+}
+
+// TooYoungError is the Cooldown refusing a requested Release: one younger
+// than the Cooldown, or one whose age cannot be verified. A requested tag
+// never falls back, so this ends Release resolution.
+type TooYoungError struct {
+	Tag string
+	// AgeDays is the Release's age in whole days; 0 when Undated.
+	AgeDays      int
+	CooldownDays int
+	// Undated is set when the Release has no published date.
+	Undated bool
+	// TrustEntry is the trustedOwners entry that would exempt the owner, or
+	// empty when the Host cannot be verified.
+	TrustEntry string
+}
+
+func (e *TooYoungError) Error() string {
+	if e.Undated {
+		return fmt.Sprintf("release %s has no published date; cannot verify the %d-day cooldown (use --cooldown 0 to override)", e.Tag, e.CooldownDays)
 	}
 	trustHint := "the owner"
-	if p.trustEntry != "" {
-		trustHint = strconv.Quote(p.trustEntry)
+	if e.TrustEntry != "" {
+		trustHint = strconv.Quote(e.TrustEntry)
 	}
-	return fmt.Errorf("release %s is %d day(s) old; cooldown is %d days (use --cooldown 0 to override, or add %s to trustedOwners)", rel.TagName, p.ageDays(rel.PublishedAt), p.days, trustHint)
+	return fmt.Sprintf("release %s is %d day(s) old; cooldown is %d days (use --cooldown 0 to override, or add %s to trustedOwners)", e.Tag, e.AgeDays, e.CooldownDays, trustHint)
 }

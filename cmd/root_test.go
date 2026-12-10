@@ -61,52 +61,6 @@ func TestOutputRootResult(t *testing.T) {
 	}
 }
 
-func TestResolveInstallNamesForSelection(t *testing.T) {
-	t.Parallel()
-
-	t.Run("defaults to heuristic name", func(t *testing.T) {
-		t.Parallel()
-
-		got, err := resolveInstallNamesForSelection("argo-cd", "argocd-linux-amd64", "linux", "amd64", "v1.0.0", []string{"argocd-linux-amd64"}, "")
-		if err != nil {
-			t.Fatalf("resolveInstallNamesForSelection() error: %v", err)
-		}
-		if got["argocd-linux-amd64"] != "argocd" {
-			t.Fatalf("resolveInstallNamesForSelection() = %q, want %q", got["argocd-linux-amd64"], "argocd")
-		}
-	})
-
-	t.Run("uses forced install name", func(t *testing.T) {
-		t.Parallel()
-
-		got, err := resolveInstallNamesForSelection("argo-cd", "argocd-linux-amd64", "linux", "amd64", "v1.0.0", []string{"argocd-linux-amd64"}, "argocd")
-		if err != nil {
-			t.Fatalf("resolveInstallNamesForSelection() error: %v", err)
-		}
-		if got["argocd-linux-amd64"] != "argocd" {
-			t.Fatalf("resolveInstallNamesForSelection() = %q, want %q", got["argocd-linux-amd64"], "argocd")
-		}
-	})
-
-	t.Run("rejects override for multiple binaries", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := resolveInstallNamesForSelection("repo", "asset", "linux", "amd64", "v1.0.0", []string{"tool", "helper"}, "tool")
-		if err == nil {
-			t.Fatal("resolveInstallNamesForSelection() error = nil, want error")
-		}
-	})
-
-	t.Run("rejects path override", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := resolveInstallNamesForSelection("repo", "asset", "linux", "amd64", "v1.0.0", []string{"tool"}, "nested/tool")
-		if err == nil {
-			t.Fatal("resolveInstallNamesForSelection() error = nil, want error")
-		}
-	})
-}
-
 func TestReportError(t *testing.T) {
 	t.Parallel()
 

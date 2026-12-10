@@ -3,7 +3,6 @@ package resolve
 import (
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -81,7 +80,7 @@ func TestResolverLatest(t *testing.T) {
 		list         []github.Release
 		wantTag      string
 		wantFallback *Skipped
-		wantErr      bool
+		wantErr      error
 		wantList     int
 	}{
 		{
@@ -154,7 +153,7 @@ func TestResolverLatest(t *testing.T) {
 			settings: settings(10),
 			latest:   fresh,
 			list:     []github.Release{fresh},
-			wantErr:  true,
+			wantErr:  ErrNoEligibleRelease,
 			wantList: 1,
 		},
 	}
@@ -165,8 +164,8 @@ func TestResolverLatest(t *testing.T) {
 
 			client := newFakeClient(&tt.latest, tt.list...)
 			got, err := New(client, tt.settings).Latest(tt.host, "cli", "tool")
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("Latest() error = %v, wantErr %v", err, tt.wantErr)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Latest() error = %v, want %v", err, tt.wantErr)
 			}
 			if tagOf(got.Release) != tt.wantTag {
 				t.Fatalf("Latest() release = %q, want %q", tagOf(got.Release), tt.wantTag)
@@ -199,7 +198,7 @@ func TestParseTrustedOwner(t *testing.T) {
 	tests := []struct {
 		entry   string
 		want    TrustedOwner
-		wantErr string
+		wantErr bool
 	}{
 		{entry: "JakeTRogers", want: TrustedOwner{Host: "github.com", Owner: "JakeTRogers"}},
 		{entry: " cli ", want: TrustedOwner{Host: "github.com", Owner: "cli"}},
@@ -207,11 +206,11 @@ func TestParseTrustedOwner(t *testing.T) {
 		{entry: "GITHUB.COM/jaketrogers", want: TrustedOwner{Host: "github.com", Owner: "jaketrogers"}},
 		{entry: "www.github.com/JakeTRogers", want: TrustedOwner{Host: "github.com", Owner: "JakeTRogers"}},
 		{entry: "ACME.ghe.com/acme", want: TrustedOwner{Host: "acme.ghe.com", Owner: "acme"}},
-		{entry: "a/b/c", wantErr: "want owner or host/owner"},
-		{entry: "/owner", wantErr: "empty host"},
-		{entry: "acme.ghe.com/", wantErr: "empty owner"},
-		{entry: "  ", wantErr: "empty owner"},
-		{entry: "example.com/owner", wantErr: "unsupported GitHub host"},
+		{entry: "a/b/c", wantErr: true},
+		{entry: "/owner", wantErr: true},
+		{entry: "acme.ghe.com/", wantErr: true},
+		{entry: "  ", wantErr: true},
+		{entry: "example.com/owner", wantErr: true},
 	}
 
 	for _, tt := range tests {
@@ -219,9 +218,9 @@ func TestParseTrustedOwner(t *testing.T) {
 			t.Parallel()
 
 			got, err := ParseTrustedOwner(tt.entry)
-			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("ParseTrustedOwner(%q) error = %v, want %q", tt.entry, err, tt.wantErr)
+			if tt.wantErr {
+				if !errors.Is(err, ErrInvalidTrustedOwner) {
+					t.Fatalf("ParseTrustedOwner(%q) error = %v, want %v", tt.entry, err, ErrInvalidTrustedOwner)
 				}
 				return
 			}
@@ -290,13 +289,13 @@ func TestResolverTag(t *testing.T) {
 		settings Settings
 		tag      string
 		wantTag  string
-		wantErr  string
+		wantErr  *TooYoungError
 	}{
 		{name: "eligible tag", settings: settings(10), tag: "v1.3.2", wantTag: "v1.3.2"},
-		{name: "tag inside cooldown fails without fallback", settings: settings(10), tag: "v1.4.0", wantErr: `release v1.4.0 is 2 day(s) old; cooldown is 10 days (use --cooldown 0 to override, or add "cli" to trustedOwners)`},
-		{name: "ghe tag hint names host/owner entry", host: "ACME.ghe.com", settings: settings(10), tag: "v1.4.0", wantErr: `add "acme.ghe.com/cli" to trustedOwners`},
-		{name: "tag without published date fails", settings: settings(10), tag: "v1.3.5", wantErr: "no published date"},
-		{name: "tag published in the future fails", settings: settings(10), tag: "v1.5.0", wantErr: "cooldown is 10 days"},
+		{name: "tag inside cooldown fails without fallback", settings: settings(10), tag: "v1.4.0", wantErr: &TooYoungError{Tag: "v1.4.0", AgeDays: 2, CooldownDays: 10, TrustEntry: "cli"}},
+		{name: "ghe tag hint names host/owner entry", host: "ACME.ghe.com", settings: settings(10), tag: "v1.4.0", wantErr: &TooYoungError{Tag: "v1.4.0", AgeDays: 2, CooldownDays: 10, TrustEntry: "acme.ghe.com/cli"}},
+		{name: "tag without published date fails", settings: settings(10), tag: "v1.3.5", wantErr: &TooYoungError{Tag: "v1.3.5", CooldownDays: 10, Undated: true, TrustEntry: "cli"}},
+		{name: "tag published in the future fails", settings: settings(10), tag: "v1.5.0", wantErr: &TooYoungError{Tag: "v1.5.0", CooldownDays: 10, TrustEntry: "cli"}},
 		{name: "cooldown disabled allows fresh tag", settings: settings(0), tag: "v1.4.0", wantTag: "v1.4.0"},
 		{name: "trusted owner allows fresh tag", settings: settings(10, TrustedOwner{Host: "github.com", Owner: "cli"}), tag: "v1.4.0", wantTag: "v1.4.0"},
 	}
@@ -307,9 +306,10 @@ func TestResolverTag(t *testing.T) {
 
 			client := newFakeClient(nil, fresh, old, undated, future)
 			got, err := New(client, tt.settings).Tag(tt.host, "cli", "tool", tt.tag)
-			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("Tag() error = %v, want %q", err, tt.wantErr)
+			if tt.wantErr != nil {
+				var tooYoung *TooYoungError
+				if !errors.As(err, &tooYoung) || *tooYoung != *tt.wantErr {
+					t.Fatalf("Tag() error = %#v, want %#v", err, tt.wantErr)
 				}
 			} else if err != nil {
 				t.Fatalf("Tag() error: %v", err)
@@ -324,7 +324,7 @@ func TestResolverTag(t *testing.T) {
 	}
 }
 
-func TestResolverCheckAsset(t *testing.T) {
+func TestSettingsCheckAsset(t *testing.T) {
 	t.Parallel()
 
 	rel := &github.Release{TagName: "v1.0.0", PublishedAt: daysAgo(60)}
@@ -333,31 +333,25 @@ func TestResolverCheckAsset(t *testing.T) {
 		host     string
 		settings Settings
 		asset    github.Asset
-		wantErr  string
+		wantErr  bool
 	}{
-		{name: "asset younger than cooldown after publish", settings: settings(10), asset: github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(1)}, wantErr: "asset tool.tar.gz was updated 1 day(s) ago, after release v1.0.0 was published"},
-		{name: "created-at used when updated-at missing", settings: settings(10), asset: github.Asset{Name: "tool.tar.gz", CreatedAt: daysAgo(1)}, wantErr: "tampering"},
+		{name: "asset younger than cooldown after publish", settings: settings(10), asset: github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(1)}, wantErr: true},
+		{name: "created-at used when updated-at missing", settings: settings(10), asset: github.Asset{Name: "tool.tar.gz", CreatedAt: daysAgo(1)}, wantErr: true},
 		{name: "asset updated long ago", settings: settings(10), asset: github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(50)}},
 		{name: "asset without timestamps", settings: settings(10), asset: github.Asset{Name: "tool.tar.gz"}},
 		{name: "asset older than release", settings: settings(10), asset: github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(70)}},
 		{name: "cooldown disabled", settings: settings(0), asset: github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(1)}},
 		{name: "trusted owner on same host", host: "acme.ghe.com", settings: settings(10, TrustedOwner{Host: "acme.ghe.com", Owner: "cli"}), asset: github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(1)}},
-		{name: "trusted owner on another host", host: "acme.ghe.com", settings: settings(10, TrustedOwner{Host: "github.com", Owner: "cli"}), asset: github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(1)}, wantErr: "tampering"},
+		{name: "trusted owner on another host", host: "acme.ghe.com", settings: settings(10, TrustedOwner{Host: "github.com", Owner: "cli"}), asset: github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(1)}, wantErr: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := New(newFakeClient(nil), tt.settings).CheckAsset(tt.host, "cli", rel, tt.asset)
-			if tt.wantErr == "" {
-				if err != nil {
-					t.Fatalf("CheckAsset() error = %v, want nil", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("CheckAsset() error = %v, want %q", err, tt.wantErr)
+			err := tt.settings.CheckAsset(tt.host, "cli", rel, tt.asset)
+			if errors.Is(err, ErrAssetReuploaded) != tt.wantErr || (!tt.wantErr && err != nil) {
+				t.Fatalf("CheckAsset() error = %v, want refusal %v", err, tt.wantErr)
 			}
 		})
 	}
@@ -374,7 +368,7 @@ type upgradeCase struct {
 	wantTag       string
 	wantFallback  *Skipped
 	wantUnchanged *Unchanged
-	wantErr       string
+	wantErr       error
 	wantList      int
 }
 
@@ -388,12 +382,8 @@ func runUpgradeCases(t *testing.T, tests []upgradeCase) {
 			client := newFakeClient(tt.latest, tt.list...)
 			pkg := history.Package{Host: tt.host, Owner: "cli", Repo: "tool", Tag: tt.current, PinLevel: tt.pin}
 			got, err := New(client, tt.settings).Upgrade(pkg)
-			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("Upgrade() error = %v, want %q", err, tt.wantErr)
-				}
-			} else if err != nil {
-				t.Fatalf("Upgrade() error: %v", err)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Upgrade() error = %v, want %v", err, tt.wantErr)
 			}
 			if tagOf(got.Release) != tt.wantTag {
 				t.Fatalf("Upgrade() release = %q, want %q", tagOf(got.Release), tt.wantTag)
@@ -517,7 +507,7 @@ func TestResolverUpgradeUnpinned(t *testing.T) {
 			name: "no eligible release", settings: settings(10), current: "v1.2.0",
 			latest:   relPtr("v1.4.0", 2),
 			list:     []github.Release{rel("v1.4.0", 2)},
-			wantErr:  "satisfies the 10-day cooldown",
+			wantErr:  ErrNoEligibleRelease,
 			wantList: 1,
 		},
 		{
@@ -574,15 +564,15 @@ func TestResolverUpgradePinned(t *testing.T) {
 		},
 		{
 			name: "minor pin of non-semver tag fails before listing", settings: settings(10), current: "latest", pin: history.PinMinor,
-			wantErr: `parse pinned version "latest" for cli/tool: invalid version format: latest`,
+			wantErr: ErrInvalidPinnedTag,
 		},
 		{
 			name: "major pin of non-semver tag fails before listing", settings: settings(10), current: "latest", pin: history.PinMajor,
-			wantErr: `parse pinned version "latest" for cli/tool`,
+			wantErr: ErrInvalidPinnedTag,
 		},
 		{
 			name: "unsupported pin level", settings: settings(10), current: "v1.2.3", pin: history.PinLevel("bogus"),
-			wantErr: `unsupported pin level "bogus" for cli/tool`,
+			wantErr: ErrUnsupportedPinLevel,
 		},
 	})
 }

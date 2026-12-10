@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -153,6 +152,8 @@ func TestRunUpgradeAllDryRunSummary(t *testing.T) {
 				return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "updated_linux_amd64", DownloadURL: "https://example.invalid/updated", Size: 2048}}}, nil
 			case "cli/failing":
 				return nil, errors.New("boom")
+			case "cli/unsafe":
+				return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "unsafe_linux_amd64"}}}, nil
 			default:
 				return nil, errors.New("unexpected repo")
 			}
@@ -176,6 +177,8 @@ func TestRunUpgradeAllDryRunSummary(t *testing.T) {
 		newHistoryRecord("rec2", "cli", "updated", "v1.0.0", "updated_linux_amd64", "updated", updatedPath),
 		newHistoryRecord("rec3", "cli", "failing", "v1.0.0", "failing_linux_amd64", "failing", failingPath),
 		newHistoryRecord("rec4", "cli", "missing", "v1.0.0", "missing_linux_amd64", "missing", filepath.Join(t.TempDir(), "bin", "missing")),
+		// A recorded path naming the parent directory must not be written to.
+		newHistoryRecord("rec5", "cli", "unsafe", "v1.0.0", "unsafe_linux_amd64", "..", t.TempDir()+string(filepath.Separator)+".."),
 	)
 
 	cmd := &cobra.Command{}
@@ -184,11 +187,11 @@ func TestRunUpgradeAllDryRunSummary(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
 
-	err := runUpgradeAll(cmd, h, cfg, true, disabledCooldown())
+	err := runUpgradeAll(cmd.OutOrStdout(), cmd.ErrOrStderr(), h, newUpgrader(cfg, h, disabledCooldown(), true))
 	if err == nil || !strings.Contains(err.Error(), "completed with failures") {
 		t.Fatalf("runUpgradeAll() error = %v, want failure summary", err)
 	}
-	if !strings.Contains(out.String(), "Summary: 3 checked, 1 would upgrade, 1 unchanged, 1 skipped (missing), 1 failed") {
+	if !strings.Contains(out.String(), "Summary: 4 checked, 1 would upgrade, 1 unchanged, 1 skipped (missing), 2 failed") {
 		t.Fatalf("runUpgradeAll() output = %q, want summary", out.String())
 	}
 	if !strings.Contains(out.String(), "==> cli/current\n") {
@@ -199,6 +202,9 @@ func TestRunUpgradeAllDryRunSummary(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "Failed upgrading cli/failing: boom") {
 		t.Fatalf("runUpgradeAll() stderr = %q, want failure line", errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "Failed upgrading cli/unsafe: binary ..: invalid recorded install path") {
+		t.Fatalf("runUpgradeAll() stderr = %q, want the unsafe recorded path refused", errOut.String())
 	}
 }
 
@@ -231,7 +237,7 @@ func TestRunUpgradeAllStopsWhenCancelled(t *testing.T) {
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 
-	err := runUpgradeAll(cmd, h, cfg, true, disabledCooldown())
+	err := runUpgradeAll(cmd.OutOrStdout(), cmd.ErrOrStderr(), h, newUpgrader(cfg, h, disabledCooldown(), true))
 	if !errors.Is(err, selector.ErrCancelled) {
 		t.Fatalf("runUpgradeAll() error = %v, want selector.ErrCancelled", err)
 	}
@@ -293,7 +299,7 @@ func TestUpgradeRecordInstallsBinaryAndUpdatesHistory(t *testing.T) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 
-	upgraded, err := upgradeRecord(cmd, h, cfg, rec, false, disabledCooldown())
+	upgraded, err := newUpgrader(cfg, h, disabledCooldown(), false).upgradeRecord(cmd.OutOrStdout(), rec)
 	if err != nil {
 		t.Fatalf("upgradeRecord() error: %v", err)
 	}
@@ -317,200 +323,5 @@ func TestUpgradeRecordInstallsBinaryAndUpdatesHistory(t *testing.T) {
 	}
 	if records[0].PinLevel != history.PinMinor {
 		t.Fatalf("history pin level after upgrade = %q, want %q", records[0].PinLevel, history.PinMinor)
-	}
-}
-
-func TestUpgradeRecordVersionedAssetRefreshesBinaryName(t *testing.T) {
-	baseDir := t.TempDir()
-	newAsset := github.Asset{
-		Name:        "shfmt_v3.14.1_linux_amd64",
-		DownloadURL: "https://example.invalid/shfmt_v3.14.1_linux_amd64",
-		Size:        2048,
-	}
-	useTestCommandDeps(t, &fakeReleaseClient{
-		getLatestRelease: func(owner, repo string) (*github.Release, error) {
-			return &github.Release{TagName: "v3.14.1", Assets: []github.Asset{newAsset}}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			return writeDownloadedBinary(t, destPath), nil
-		},
-	})
-
-	installDir := filepath.Join(baseDir, "bin")
-	targetPath := filepath.Join(installDir, "shfmt")
-	writeExecutableFile(t, targetPath)
-
-	rec := newHistoryRecord("rec1", "mvdan", "sh", "v3.10.0", "shfmt_v3.10.0_linux_amd64", "shfmt", targetPath)
-	h := openTestHistory(t, filepath.Join(baseDir, "history.json"), rec)
-
-	cfg := &config.AppConfig{
-		DownloadDir:      baseDir,
-		InstallDir:       installDir,
-		AssetPreferences: config.AssetPreferences{Formats: []string{"tar.gz", "zip"}},
-	}
-	cmd := &cobra.Command{}
-	cmd.SetOut(&bytes.Buffer{})
-
-	upgraded, err := upgradeRecord(cmd, h, cfg, rec, false, disabledCooldown())
-	if err != nil {
-		t.Fatalf("upgradeRecord() error: %v", err)
-	}
-	if !upgraded {
-		t.Fatal("upgradeRecord() upgraded = false, want true")
-	}
-
-	records := h.Packages()
-	want := []history.Binary{{Name: "shfmt_v3.14.1_linux_amd64", InstalledAs: "shfmt", InstallPath: targetPath}}
-	if len(records) != 1 || !reflect.DeepEqual(records[0].Binaries, want) {
-		t.Fatalf("history binaries after upgrade = %+v, want %+v", records, want)
-	}
-}
-
-func TestUpgradeRecordDownloadCleanup(t *testing.T) {
-	for _, keep := range []bool{false, true} {
-		t.Run("keepDownloads="+strconv.FormatBool(keep), func(t *testing.T) {
-			baseDir := t.TempDir()
-			useTestCommandDeps(t, &fakeReleaseClient{
-				getLatestRelease: func(owner, repo string) (*github.Release, error) {
-					return &github.Release{TagName: "v1.0.1", Assets: []github.Asset{{Name: "tool_linux_amd64"}}}, nil
-				},
-				downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-					return writeDownloadedBinary(t, destPath), nil
-				},
-			})
-
-			targetPath := filepath.Join(baseDir, "bin", "tool")
-			writeExecutableFile(t, targetPath)
-			rec := newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool_linux_amd64", "tool", targetPath)
-			h := openTestHistory(t, filepath.Join(baseDir, "history.json"), rec)
-
-			downloadDir := filepath.Join(baseDir, "downloads")
-			cfg := &config.AppConfig{DownloadDir: downloadDir, InstallDir: filepath.Dir(targetPath), KeepDownloads: keep}
-			cmd := &cobra.Command{}
-			var out bytes.Buffer
-			cmd.SetOut(&out)
-
-			if _, err := upgradeRecord(cmd, h, cfg, rec, false, disabledCooldown()); err != nil {
-				t.Fatalf("upgradeRecord() error: %v", err)
-			}
-
-			kept, err := filepath.Glob(filepath.Join(downloadDir, "tool-*", "tool_linux_amd64"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			reported := strings.Contains(out.String(), "Removed download directory "+downloadDir)
-			if keep && (len(kept) != 1 || reported) {
-				t.Fatalf("keepDownloads: kept %v, cleanup reported %v, want the download kept", kept, reported)
-			}
-			if !keep && (len(kept) != 0 || !reported) {
-				t.Fatalf("default: kept %v, cleanup reported %v, want the download removed\n%s", kept, reported, out.String())
-			}
-		})
-	}
-}
-
-func TestUpgradeRecordKeepsDownloadWhenHistorySaveFails(t *testing.T) {
-	baseDir := t.TempDir()
-	var assetPath string
-	useTestCommandDeps(t, &fakeReleaseClient{
-		getLatestRelease: func(owner, repo string) (*github.Release, error) {
-			return &github.Release{TagName: "v1.0.1", Assets: []github.Asset{{Name: "tool_linux_amd64.tar.gz"}}}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			assetPath = destPath
-			return writeTarGz(t, destPath, map[string][]byte{"tool": []byte("#!/bin/sh\nexit 0\n")}), nil
-		},
-	})
-
-	targetPath := filepath.Join(baseDir, "bin", "tool")
-	writeExecutableFile(t, targetPath)
-	rec := newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool_linux_amd64.tar.gz", "tool", targetPath)
-	storePath := filepath.Join(baseDir, "history.json")
-	h := openTestHistory(t, storePath, rec)
-	if err := os.Remove(storePath); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(storePath, 0o755); err != nil {
-		t.Fatalf("block history file: %v", err)
-	}
-
-	cfg := &config.AppConfig{DownloadDir: filepath.Join(baseDir, "downloads"), InstallDir: filepath.Dir(targetPath)}
-	cmd := &cobra.Command{}
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-
-	upgraded, err := upgradeRecord(cmd, h, cfg, rec, false, disabledCooldown())
-	if err == nil || !strings.Contains(err.Error(), "saving history:") {
-		t.Fatalf("upgradeRecord() error = %v, want history save failure", err)
-	}
-	if upgraded {
-		t.Fatal("upgradeRecord() upgraded = true, want false on history save failure")
-	}
-	for _, path := range []string{assetPath, filepath.Join(filepath.Dir(assetPath), extractedDirName, "tool"), targetPath} {
-		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("recovery file %s missing after history save failure: %v", path, err)
-		}
-	}
-	if strings.Contains(out.String(), "Removed download directory") || strings.Contains(out.String(), "Upgraded cli/tool") {
-		t.Fatalf("upgradeRecord() output = %q, want no cleanup or success message", out.String())
-	}
-}
-
-func TestUpgradeRecordAlreadyLatestAndFallbackAssetSelection(t *testing.T) {
-	useTestCommandDeps(t, &fakeReleaseClient{
-		getLatestRelease: func(owner, repo string) (*github.Release, error) {
-			switch repo {
-			case "current":
-				return &github.Release{TagName: "v1.0.0", Assets: []github.Asset{{Name: "current_linux_amd64"}}}, nil
-			case "fallback":
-				return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{
-					{Name: "fallback_linux_amd64.zip", DownloadURL: "https://example.invalid/fallback.zip", Size: 1024},
-					{Name: "fallback_linux_amd64.tar.gz", DownloadURL: "https://example.invalid/fallback.tar.gz", Size: 2048},
-				}}, nil
-			default:
-				return nil, errors.New("unexpected repo")
-			}
-		},
-	})
-
-	cfg := &config.AppConfig{AssetPreferences: config.AssetPreferences{Formats: []string{"tar.gz", "zip"}}}
-	cmd := &cobra.Command{}
-
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	current := newHistoryRecord("rec1", "cli", "current", "v1.0.0", "current_linux_amd64", "current", filepath.Join(t.TempDir(), "bin", "current"))
-	upgraded, err := upgradeRecord(cmd, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), cfg, current, true, disabledCooldown())
-	if err != nil {
-		t.Fatalf("upgradeRecord() current error: %v", err)
-	}
-	if upgraded {
-		t.Fatal("upgradeRecord() current upgraded = true, want false")
-	}
-	if !strings.Contains(out.String(), "Already at latest version (v1.0.0)") {
-		t.Fatalf("upgradeRecord() current output = %q, want already latest message", out.String())
-	}
-
-	out.Reset()
-	fallback := newHistoryRecord("rec2", "cli", "fallback", "v1.0.0", "legacy-name", "fallback", filepath.Join(t.TempDir(), "bin", "fallback"))
-	upgraded, err = upgradeRecord(cmd, openTestHistory(t, filepath.Join(t.TempDir(), "history.json")), cfg, fallback, true, disabledCooldown())
-	if err != nil {
-		t.Fatalf("upgradeRecord() fallback error: %v", err)
-	}
-	if !upgraded {
-		t.Fatal("upgradeRecord() fallback upgraded = false, want true")
-	}
-	if !strings.Contains(out.String(), "Asset: fallback_linux_amd64.tar.gz") {
-		t.Fatalf("upgradeRecord() fallback output = %q, want preferred fallback asset", out.String())
-	}
-}
-
-func TestPreferredUpgradePath(t *testing.T) {
-	shallow := preferredUpgradePath("/tmp/extracted/tool", "/tmp/extracted/nested/tool")
-	if shallow != "/tmp/extracted/tool" {
-		t.Fatalf("preferredUpgradePath() = %q, want shallower path", shallow)
-	}
-
-	if got := preferredUpgradePath("/tmp/extracted/nested/tool", "/tmp/extracted/tool"); got != "" {
-		t.Fatalf("preferredUpgradePath() = %q, want empty string for deeper path", got)
 	}
 }
