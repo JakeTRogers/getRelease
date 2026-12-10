@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,7 +8,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -43,73 +41,53 @@ var historyListCmd = &cobra.Command{
 		}
 
 		format, _ := cmd.Flags().GetString("format")
-		format, err = normalizeOutputFormat(format)
-		if err != nil {
-			return err
-		}
-		sortValue, _ := cmd.Flags().GetString("sort")
-		sortBy, err := normalizeHistoryListSort(sortValue)
-		if err != nil {
-			return err
-		}
-
-		records := h.Packages()
-		if len(records) == 0 && format == "text" {
-			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No history records found."); err != nil {
-				return fmt.Errorf("writing empty history message: %w", err)
-			}
-			return nil
-		}
-
-		records = sortHistoryRecords(records, sortBy)
-		if format == "json" {
-			enc := json.NewEncoder(cmd.OutOrStdout())
-			enc.SetIndent("", "  ")
-			return enc.Encode(records)
-		}
-
-		w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-		if _, err := fmt.Fprintln(w, "ID\tREPO\tTAG\tPIN\tBINARIES\tINSTALLED\tUPDATED"); err != nil {
-			return fmt.Errorf("writing history header: %w", err)
-		}
-		for _, r := range records {
-			pin := "-"
-			if r.PinLevel != history.PinNone {
-				pin = string(r.PinLevel)
-			}
-			if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				r.ID, r.Label(), r.Tag, pin, strings.Join(r.BinaryNames(), ","), historyDate(r.InstalledAt), historyDate(r.UpdatedAt)); err != nil {
-				return fmt.Errorf("writing history record %s: %w", r.ID, err)
-			}
-		}
-		return w.Flush()
+		sortBy, _ := cmd.Flags().GetString("sort")
+		pkgs := sortPackages(h.Packages(), sortBy)
+		return render(cmd.OutOrStdout(), format, pkgs, func(w io.Writer) error {
+			return writeHistoryTable(w, pkgs)
+		})
 	},
 }
 
-func normalizeHistoryListSort(value string) (string, error) {
-	normalized := strings.ToLower(strings.TrimSpace(value))
-	switch normalized {
-	case historyListSortOwner, historyListSortRepo, historyListSortBinary, historyListSortInstalled, historyListSortUpdated:
-		return normalized, nil
-	default:
-		return "", fmt.Errorf("invalid sort value %q: must be one of owner, repo, binary, installed, updated", value)
+// writeHistoryTable writes pkgs as a table.
+func writeHistoryTable(out io.Writer, pkgs []history.Package) error {
+	if len(pkgs) == 0 {
+		if _, err := fmt.Fprintln(out, "No history records found."); err != nil {
+			return fmt.Errorf("writing empty history message: %w", err)
+		}
+		return nil
 	}
+	w := newTable(out)
+	if _, err := fmt.Fprintln(w, "ID\tREPO\tTAG\tPIN\tBINARIES\tINSTALLED\tUPDATED"); err != nil {
+		return fmt.Errorf("writing history header: %w", err)
+	}
+	for _, r := range pkgs {
+		pin := "-"
+		if r.PinLevel != history.PinNone {
+			pin = string(r.PinLevel)
+		}
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			r.ID, r.Label(), r.Tag, pin, strings.Join(r.BinaryNames(), ","), historyDate(r.InstalledAt), historyDate(r.UpdatedAt)); err != nil {
+			return fmt.Errorf("writing history record %s: %w", r.ID, err)
+		}
+	}
+	return w.Flush()
 }
 
-func sortHistoryRecords(records []history.Package, sortBy string) []history.Package {
-	sorted := make([]history.Package, len(records))
-	copy(sorted, records)
+func sortPackages(pkgs []history.Package, sortBy string) []history.Package {
+	sorted := make([]history.Package, len(pkgs))
+	copy(sorted, pkgs)
 
-	compare := compareHistoryRecordsByBinary
+	compare := comparePackagesByBinary
 	switch sortBy {
 	case historyListSortOwner:
-		compare = compareHistoryRecordsByOwner
+		compare = comparePackagesByOwner
 	case historyListSortRepo:
-		compare = compareHistoryRecordsByRepo
+		compare = comparePackagesByRepo
 	case historyListSortInstalled:
-		compare = compareHistoryRecordsByInstalledAt
+		compare = comparePackagesByInstalledAt
 	case historyListSortUpdated:
-		compare = compareHistoryRecordsByUpdatedAt
+		compare = comparePackagesByUpdatedAt
 	}
 
 	sort.SliceStable(sorted, func(i, j int) bool {
@@ -119,75 +97,75 @@ func sortHistoryRecords(records []history.Package, sortBy string) []history.Pack
 	return sorted
 }
 
-func compareHistoryRecordsByOwner(left, right history.Package) int {
-	if result := compareHistoryRecordOwner(left, right); result != 0 {
+func comparePackagesByOwner(left, right history.Package) int {
+	if result := comparePackageOwner(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordRepo(left, right); result != 0 {
+	if result := comparePackageRepo(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordBinary(left, right); result != 0 {
+	if result := comparePackageBinary(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordInstalledAt(left, right); result != 0 {
+	if result := comparePackageInstalledAt(left, right); result != 0 {
 		return result
 	}
-	return compareHistoryRecordID(left, right)
+	return compareRecordIDs(left, right)
 }
 
-func compareHistoryRecordsByRepo(left, right history.Package) int {
-	if result := compareHistoryRecordRepo(left, right); result != 0 {
+func comparePackagesByRepo(left, right history.Package) int {
+	if result := comparePackageRepo(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordOwner(left, right); result != 0 {
+	if result := comparePackageOwner(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordBinary(left, right); result != 0 {
+	if result := comparePackageBinary(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordInstalledAt(left, right); result != 0 {
+	if result := comparePackageInstalledAt(left, right); result != 0 {
 		return result
 	}
-	return compareHistoryRecordID(left, right)
+	return compareRecordIDs(left, right)
 }
 
-func compareHistoryRecordsByBinary(left, right history.Package) int {
-	if result := compareHistoryRecordBinary(left, right); result != 0 {
+func comparePackagesByBinary(left, right history.Package) int {
+	if result := comparePackageBinary(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordOwner(left, right); result != 0 {
+	if result := comparePackageOwner(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordRepo(left, right); result != 0 {
+	if result := comparePackageRepo(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordInstalledAt(left, right); result != 0 {
+	if result := comparePackageInstalledAt(left, right); result != 0 {
 		return result
 	}
-	return compareHistoryRecordID(left, right)
+	return compareRecordIDs(left, right)
 }
 
-func compareHistoryRecordsByInstalledAt(left, right history.Package) int {
-	if result := compareHistoryRecordInstalledAt(left, right); result != 0 {
+func comparePackagesByInstalledAt(left, right history.Package) int {
+	if result := comparePackageInstalledAt(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordOwner(left, right); result != 0 {
+	if result := comparePackageOwner(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordRepo(left, right); result != 0 {
+	if result := comparePackageRepo(left, right); result != 0 {
 		return result
 	}
-	if result := compareHistoryRecordBinary(left, right); result != 0 {
+	if result := comparePackageBinary(left, right); result != 0 {
 		return result
 	}
-	return compareHistoryRecordID(left, right)
+	return compareRecordIDs(left, right)
 }
 
-func compareHistoryRecordsByUpdatedAt(left, right history.Package) int {
+func comparePackagesByUpdatedAt(left, right history.Package) int {
 	if result := left.UpdatedAt.Compare(right.UpdatedAt); result != 0 {
 		return result
 	}
-	return compareHistoryRecordsByInstalledAt(left, right)
+	return comparePackagesByInstalledAt(left, right)
 }
 
 // historyDate formats a history timestamp as a date, or "" when unset.
@@ -198,19 +176,19 @@ func historyDate(t time.Time) string {
 	return t.Format("2006-01-02")
 }
 
-func compareHistoryRecordOwner(left, right history.Package) int {
+func comparePackageOwner(left, right history.Package) int {
 	return compareHistoryText(left.Owner, right.Owner)
 }
 
-func compareHistoryRecordRepo(left, right history.Package) int {
+func comparePackageRepo(left, right history.Package) int {
 	return compareHistoryText(left.Repo, right.Repo)
 }
 
-func compareHistoryRecordBinary(left, right history.Package) int {
-	return compareHistoryText(historyRecordBinarySortKey(left), historyRecordBinarySortKey(right))
+func comparePackageBinary(left, right history.Package) int {
+	return compareHistoryText(packageBinarySortKey(left), packageBinarySortKey(right))
 }
 
-func compareHistoryRecordInstalledAt(left, right history.Package) int {
+func comparePackageInstalledAt(left, right history.Package) int {
 	switch {
 	case left.InstalledAt.Before(right.InstalledAt):
 		return -1
@@ -221,7 +199,7 @@ func compareHistoryRecordInstalledAt(left, right history.Package) int {
 	}
 }
 
-func compareHistoryRecordID(left, right history.Package) int {
+func compareRecordIDs(left, right history.Package) int {
 	return compareHistoryText(left.ID, right.ID)
 }
 
@@ -233,8 +211,8 @@ func compareHistoryText(left, right string) int {
 	return strings.Compare(left, right)
 }
 
-func historyRecordBinarySortKey(rec history.Package) string {
-	return strings.Join(rec.BinaryNames(), "\x00")
+func packageBinarySortKey(pkg history.Package) string {
+	return strings.Join(pkg.BinaryNames(), "\x00")
 }
 
 var historyRemoveCmd = &cobra.Command{
@@ -415,10 +393,8 @@ var historyPathCmd = &cobra.Command{
 
 func init() {
 	historyCmd.AddCommand(historyListCmd, historyRemoveCmd, historyClearCmd, historyPruneCmd, historyEditCmd, historyPathCmd)
-	historyListCmd.Flags().String("format", "text", "output format: text, json")
-	historyListCmd.Flags().String("sort", historyListSortBinary, "sort by: owner, repo, binary, installed, updated")
-	mustRegisterFlagCompletion(historyListCmd, "sort", completeHistoryListSortValues)
-	mustRegisterFlagCompletion(historyListCmd, "format", completeOutputFormatValues)
+	addFormatFlag(historyListCmd, outputFormats)
+	addEnumFlag(historyListCmd, "sort", "sort by", historyListSortKeys)
 	historyClearCmd.Flags().Bool("force", false, "skip confirmation prompt")
 	historyPruneCmd.Flags().Bool("dry-run", false, "show what would be pruned without removing")
 	historyRemoveCmd.ValidArgsFunction = completeHistoryRemoveTargets

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -118,22 +117,7 @@ func init() {
 	// Persistent flags (available to all subcommands)
 	rootCmd.PersistentFlags().CountP("verbose", "v", "increase log verbosity: -v for info, -vv for debug")
 
-	// Root-specific flags
-	rootCmd.Flags().StringP("owner", "o", "", "GitHub owner/org name")
-	rootCmd.Flags().StringP("repo", "r", "", "GitHub repository name")
-	rootCmd.Flags().StringP("url", "u", "", "GitHub repository URL (https or git@host:owner/repo)")
-	rootCmd.Flags().String("host", "", hostFlagUsage)
-	rootCmd.Flags().StringP("tag", "t", "", "release tag/version (default: latest)")
-	rootCmd.Flags().BoolP("download-only", "d", false, "download without installing; archives are extracted unless autoExtract is false")
-	rootCmd.Flags().String("install-as", "", "override installed filename when exactly one binary is installed")
-	rootCmd.Flags().String("format", "text", "output format: text, json")
-	rootCmd.Flags().Int("cooldown", 0, "minimum release age in days (overrides config; 0 disables)")
-
-	// Mutual exclusivity: --url vs --owner/--repo/--host (a URL carries its
-	// own host)
-	rootCmd.MarkFlagsMutuallyExclusive("url", "owner")
-	rootCmd.MarkFlagsMutuallyExclusive("url", "repo")
-	rootCmd.MarkFlagsMutuallyExclusive("url", "host")
+	addInstallFlags(rootCmd)
 
 	// Registered explicitly (Cobra's Execute() would add this too, but only once
 	// the command is run) so TestRootHasCompletionCommand can assert its
@@ -141,8 +125,15 @@ func init() {
 	// if a completion command is already registered, so this is safe.
 	rootCmd.InitDefaultCompletionCmd()
 	rootCmd.ValidArgsFunction = completeRepoArg
-	registerOwnerRepoHistoryCompletions(rootCmd, false)
-	mustRegisterFlagCompletion(rootCmd, "format", completeOutputFormatValues)
+}
+
+// addInstallFlags registers the install command's flags on cmd.
+func addInstallFlags(cmd *cobra.Command) {
+	addRepoFlags(cmd, "release tag (default: latest)")
+	cmd.Flags().BoolP("download-only", "d", false, "download without installing; archives are extracted unless autoExtract is false")
+	cmd.Flags().String("install-as", "", "override installed filename when exactly one binary is installed")
+	addFormatFlag(cmd, outputFormats)
+	addCooldownFlag(cmd)
 }
 
 const hostFlagUsage = "GitHub host for owner/repo or --owner/--repo: github.com (default) or a *.ghe.com host (GitHub Enterprise Cloud with data residency)"
@@ -321,10 +312,6 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	}
 
 	format, _ := cmd.Flags().GetString("format")
-	format, err := normalizeOutputFormat(format)
-	if err != nil {
-		return err
-	}
 	downloadOnly, _ := cmd.Flags().GetBool("download-only")
 	installAs, _ := cmd.Flags().GetString("install-as")
 
@@ -366,7 +353,7 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	owner, repo = canonicalRepoName(owner, repo, rel)
 
 	out := cmd.OutOrStdout()
-	textOutput := format == "text"
+	textOutput := format == formatText
 	if textOutput {
 		if err := writeReleaseHeading(out, owner, repo, tag, resolution); err != nil {
 			return err
@@ -399,34 +386,35 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		return progress.err
 	}
 
-	if !textOutput {
-		report := newRootResult(owner, repo, tag, resolution, result, downloadOnly)
-		if !downloadOnly {
-			report.HistoryPath = h.Path()
-		}
-		if err := outputRootResult(out, report); err != nil {
-			return err
-		}
-		return writeUntrackedNotes(cmd.ErrOrStderr(), result.Recorded)
+	report := newRootResult(owner, repo, tag, resolution, result, downloadOnly)
+	if !downloadOnly {
+		report.HistoryPath = h.Path()
 	}
+	err = render(out, format, report, func(w io.Writer) error {
+		return writeInstallResult(w, report, result, githubReleasePageURL(host, owner, repo, rel))
+	})
+	if err != nil || downloadOnly {
+		return err
+	}
+	return writeUntrackedNotes(cmd.ErrOrStderr(), result.Recorded)
+}
 
-	if downloadOnly {
-		if _, err := fmt.Fprintf(out, "Downloaded to %s\n", result.DownloadPath); err != nil {
+// writeInstallResult writes the outcome of an install as text: where the
+// download went, or the History update and where the release notes are.
+func writeInstallResult(w io.Writer, report rootCommandResult, result pipeline.Result, notesURL string) error {
+	if report.DownloadOnly {
+		if _, err := fmt.Fprintf(w, "Downloaded to %s\n", result.DownloadPath); err != nil {
 			return fmt.Errorf("writing download-only result: %w", err)
 		}
 		return nil
 	}
-	paths := make([]string, len(result.Binaries))
-	for i, bin := range result.Binaries {
-		paths[i] = bin.InstallPath
-	}
-	if _, err := fmt.Fprintf(out, "\nHistory updated: %s %s -> %s\n", result.Recorded.Package.Label(), rel.TagName, strings.Join(paths, ", ")); err != nil {
+	if _, err := fmt.Fprintf(w, "\nHistory updated: %s %s -> %s\n", result.Recorded.Package.Label(), report.ReleaseTag, strings.Join(report.Installed, ", ")); err != nil {
 		return fmt.Errorf("writing history update message: %w", err)
 	}
-	if _, err := fmt.Fprintf(out, "Review the release notes: %s\n", githubReleasePageURL(host, owner, repo, rel)); err != nil {
+	if _, err := fmt.Fprintf(w, "Review the release notes: %s\n", notesURL); err != nil {
 		return fmt.Errorf("writing release notes message: %w", err)
 	}
-	return writeUntrackedNotes(cmd.ErrOrStderr(), result.Recorded)
+	return nil
 }
 
 // platformFor returns the OS and architecture Assets must match: the
@@ -504,21 +492,4 @@ func writeUntrackedNotes(w io.Writer, recorded history.Recorded) error {
 		}
 	}
 	return nil
-}
-
-func normalizeOutputFormat(format string) (string, error) {
-	switch strings.ToLower(format) {
-	case "", "text":
-		return "text", nil
-	case "json":
-		return "json", nil
-	default:
-		return "", fmt.Errorf("unsupported output format %q: use text or json", format)
-	}
-}
-
-func outputRootResult(w io.Writer, result rootCommandResult) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(result)
 }

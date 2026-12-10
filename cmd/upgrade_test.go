@@ -43,9 +43,7 @@ func TestValidateUpgradeArgs(t *testing.T) {
 			t.Parallel()
 
 			cmd := &cobra.Command{Use: "upgrade"}
-			cmd.Flags().Bool("all", false, "")
-			cmd.Flags().String("owner", "", "")
-			cmd.Flags().String("repo", "", "")
+			addUpgradeFlags(cmd)
 
 			if err := cmd.Flags().Set("all", strconv.FormatBool(tt.all)); err != nil {
 				t.Fatalf("set all flag: %v", err)
@@ -98,7 +96,7 @@ func TestRunUpgradeUnpinnedUsesLatestRelease(t *testing.T) {
 	})
 
 	cmd := &cobra.Command{}
-	addUpgradeTestFlags(cmd)
+	addUpgradeFlags(cmd)
 	if err := cmd.Flags().Set("dry-run", "true"); err != nil {
 		t.Fatalf("set dry-run: %v", err)
 	}
@@ -222,7 +220,7 @@ func TestUpgradeRecordPinnedReleaseSelection(t *testing.T) {
 			rec.PinLevel = tt.level
 
 			cmd := &cobra.Command{}
-			addUpgradeTestFlags(cmd)
+			addUpgradeFlags(cmd)
 			if err := cmd.Flags().Set("dry-run", "true"); err != nil {
 				t.Fatalf("set dry-run: %v", err)
 			}

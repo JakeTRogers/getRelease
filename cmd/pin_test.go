@@ -52,7 +52,7 @@ func TestRunPinSetsPinLevelAndPrintsAllowance(t *testing.T) {
 			writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.2.3", "tool", "tool", installPath)})
 
 			cmd := &cobra.Command{}
-			addPinTestFlags(cmd)
+			addPinFlags(cmd)
 			if tt.level != "" {
 				if err := cmd.Flags().Set("level", tt.level); err != nil {
 					t.Fatalf("set level: %v", err)
@@ -80,26 +80,6 @@ func TestRunPinSetsPinLevelAndPrintsAllowance(t *testing.T) {
 	}
 }
 
-func TestRunPinRejectsInvalidLevel(t *testing.T) {
-	useTestCommandDeps(t, nil)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-
-	installPath := filepath.Join(t.TempDir(), "bin", "tool")
-	writeExecutableFile(t, installPath)
-	writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.2.3", "tool", "tool", installPath)})
-
-	cmd := &cobra.Command{}
-	addPinTestFlags(cmd)
-	if err := cmd.Flags().Set("level", "invalid"); err != nil {
-		t.Fatalf("set level: %v", err)
-	}
-
-	err := runPin(cmd, []string{"tool"})
-	if err == nil || !strings.Contains(err.Error(), "invalid pin level") {
-		t.Fatalf("runPin() error = %v, want invalid pin level", err)
-	}
-}
-
 func TestRunPinAllowsNonSemverCurrentTagForPatch(t *testing.T) {
 	useTestCommandDeps(t, nil)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
@@ -109,7 +89,7 @@ func TestRunPinAllowsNonSemverCurrentTagForPatch(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "latest", "tool", "tool", installPath)})
 
 	cmd := &cobra.Command{}
-	addPinTestFlags(cmd)
+	addPinFlags(cmd)
 
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -152,7 +132,7 @@ func TestValidateTargetArgsMessages(t *testing.T) {
 	}
 	for _, tt := range tests {
 		cmd := &cobra.Command{}
-		addPinTestFlags(cmd)
+		addPinFlags(cmd)
 		if tt.owner != "" {
 			if err := cmd.Flags().Set("owner", tt.owner); err != nil {
 				t.Fatal(err)
@@ -190,7 +170,7 @@ func TestRunPinAndUnpinByOwnerAndRepo(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.2.3", "tool", "tool", installPath)})
 
 	pin := &cobra.Command{}
-	addPinTestFlags(pin)
+	addPinFlags(pin)
 	for flag, value := range map[string]string{"owner": "cli", "repo": "tool", "level": "minor"} {
 		if err := pin.Flags().Set(flag, value); err != nil {
 			t.Fatalf("set %s: %v", flag, err)
@@ -205,7 +185,7 @@ func TestRunPinAndUnpinByOwnerAndRepo(t *testing.T) {
 	}
 
 	unpin := &cobra.Command{}
-	addUnpinTestFlags(unpin)
+	addTargetFlags(unpin)
 	for flag, value := range map[string]string{"owner": "cli", "repo": "tool"} {
 		if err := unpin.Flags().Set(flag, value); err != nil {
 			t.Fatalf("set %s: %v", flag, err)
@@ -229,7 +209,7 @@ func TestRunPinRejectsNonSemverCurrentTagForMinor(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "latest", "tool", "tool", installPath)})
 
 	cmd := &cobra.Command{}
-	addPinTestFlags(cmd)
+	addPinFlags(cmd)
 	if err := cmd.Flags().Set("level", "minor"); err != nil {
 		t.Fatalf("set level: %v", err)
 	}
@@ -256,7 +236,7 @@ func TestRunUnpinClearsPinLevel(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{record})
 
 	cmd := &cobra.Command{}
-	addUnpinTestFlags(cmd)
+	addTargetFlags(cmd)
 
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -283,7 +263,7 @@ func TestRunUnpinAlreadyUnpinned(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.2.3", "tool", "tool", installPath)})
 
 	cmd := &cobra.Command{}
-	addUnpinTestFlags(cmd)
+	addTargetFlags(cmd)
 
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -305,7 +285,7 @@ func TestRunPinAndUnpinLabelPackageWithItsHost(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{public, ghe})
 
 	pin := &cobra.Command{}
-	addPinTestFlags(pin)
+	addPinFlags(pin)
 	var out bytes.Buffer
 	pin.SetOut(&out)
 	if err := runPin(pin, []string{"acme.ghe.com/cli/tool"}); err != nil {
@@ -321,7 +301,7 @@ func TestRunPinAndUnpinLabelPackageWithItsHost(t *testing.T) {
 	}
 
 	unpin := &cobra.Command{}
-	addUnpinTestFlags(unpin)
+	addTargetFlags(unpin)
 	for flag, value := range map[string]string{"owner": "cli", "repo": "tool", "host": "acme.ghe.com"} {
 		if err := unpin.Flags().Set(flag, value); err != nil {
 			t.Fatal(err)

@@ -695,33 +695,6 @@ func TestGenerateID(t *testing.T) {
 	}
 }
 
-func TestParsePinLevel(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		input   string
-		want    PinLevel
-		wantErr bool
-	}{
-		{input: "patch", want: PinPatch},
-		{input: "MINOR", want: PinMinor},
-		{input: "Major", want: PinMajor},
-		{input: "", wantErr: true},
-		{input: "latest", wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			t.Parallel()
-			got, err := ParsePinLevel(tt.input)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("ParsePinLevel(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
-			}
-			if got != tt.want {
-				t.Fatalf("ParsePinLevel(%q) = %q, want %q", tt.input, got, tt.want)
-			}
-		})
-	}
-}
-
 func ids(pkgs []Package) []string {
 	out := []string{}
 	for _, p := range pkgs {

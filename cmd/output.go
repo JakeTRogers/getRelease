@@ -1,0 +1,159 @@
+package cmd
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+
+	"github.com/JakeTRogers/getRelease/internal/history"
+)
+
+// option is one value an enum flag accepts.
+type option struct {
+	value       string
+	description string
+	// aliases are other spellings parsed as value; completion does not
+	// offer them.
+	aliases []string
+}
+
+// enum is the table of values a flag accepts. It is the one list its
+// validation, error message, usage and completion read; its first option is
+// the default.
+type enum struct {
+	// noun names the flag's value in errors, as in "invalid <noun>".
+	noun    string
+	options []option
+}
+
+const (
+	formatText = "text"
+	formatJSON = "json"
+)
+
+// outputFormats are the --format values of every command that prints text
+// or JSON.
+var outputFormats = enum{noun: "output format", options: []option{
+	{value: formatText, description: "human-readable output", aliases: []string{""}},
+	{value: formatJSON, description: "machine-readable JSON output"},
+}}
+
+// configShowFormats are config show's --format values. It has always
+// printed YAML, so text is an alias for yaml.
+var configShowFormats = enum{noun: "output format", options: []option{
+	{value: "yaml", description: "YAML output", aliases: []string{"", formatText}},
+	{value: formatJSON, description: "machine-readable JSON output"},
+}}
+
+// historyListSortKeys are history list's --sort values.
+var historyListSortKeys = enum{noun: "sort value", options: []option{
+	{value: historyListSortBinary, description: "sort by installed binary name"},
+	{value: historyListSortOwner, description: "sort by repository owner"},
+	{value: historyListSortRepo, description: "sort by repository name"},
+	{value: historyListSortInstalled, description: "sort by installed date, oldest first"},
+	{value: historyListSortUpdated, description: "sort by last update, oldest first"},
+}}
+
+// pinLevels are pin's --level values.
+var pinLevels = enum{noun: "pin level", options: []option{
+	{value: string(history.PinPatch), description: "lock to current exact release"},
+	{value: string(history.PinMinor), description: "allow patch updates within current minor"},
+	{value: string(history.PinMajor), description: "allow minor and patch updates within current major"},
+}}
+
+// values returns the values e accepts, without aliases.
+func (e enum) values() []string {
+	values := make([]string, len(e.options))
+	for i, o := range e.options {
+		values[i] = o.value
+	}
+	return values
+}
+
+// parse returns the value s names, ignoring case and surrounding space.
+func (e enum) parse(s string) (string, error) {
+	normalized := strings.ToLower(strings.TrimSpace(s))
+	for _, o := range e.options {
+		if normalized == o.value {
+			return o.value, nil
+		}
+		for _, alias := range o.aliases {
+			if normalized == alias {
+				return o.value, nil
+			}
+		}
+	}
+	values := e.values()
+	list := strings.Join(values[:len(values)-1], ", ") + " or " + values[len(values)-1]
+	return "", fmt.Errorf("invalid %s %q: use %s", e.noun, s, list)
+}
+
+// complete offers the values of e that start with toComplete. Use it as a
+// cobra completion function.
+func (e enum) complete(_ *cobra.Command, _ []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	var completions []cobra.Completion
+	for _, o := range e.options {
+		if matchesCompletion(o.value, toComplete) {
+			completions = append(completions, cobra.CompletionWithDesc(o.value, o.description))
+		}
+	}
+	return completions, cobra.ShellCompDirectiveNoFileComp
+}
+
+// enumFlag is a string flag that accepts only the values of its enum, stored
+// in their canonical spelling.
+type enumFlag struct {
+	enum  enum
+	value string
+}
+
+func (f *enumFlag) Set(s string) error {
+	value, err := f.enum.parse(s)
+	if err != nil {
+		return err
+	}
+	f.value = value
+	return nil
+}
+
+func (f *enumFlag) String() string { return f.value }
+
+// Type is "string" so the flag reads back with GetString.
+func (f *enumFlag) Type() string { return "string" }
+
+// addEnumFlag registers the flag name on cmd, defaulting to e's first value,
+// with e's validation and completion. usage is followed by e's values.
+func addEnumFlag(cmd *cobra.Command, name, usage string, e enum) {
+	cmd.Flags().Var(&enumFlag{enum: e, value: e.options[0].value}, name, usage+": "+strings.Join(e.values(), ", "))
+	mustRegisterFlagCompletion(cmd, name, e.complete)
+}
+
+// addFormatFlag registers --format on cmd with the formats it supports.
+func addFormatFlag(cmd *cobra.Command, formats enum) {
+	addEnumFlag(cmd, "format", "output format", formats)
+}
+
+// render writes v to w as JSON when format is json, and otherwise calls
+// text to write it as text. JSON is indented by two spaces and ends with a
+// newline.
+func render(w io.Writer, format string, v any, text func(io.Writer) error) error {
+	if format != formatJSON {
+		return text(w)
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return fmt.Errorf("writing JSON output: %w", err)
+	}
+	return nil
+}
+
+// newTable returns the writer every table is aligned with. Write rows of
+// tab-separated cells and Flush it.
+func newTable(w io.Writer) *tabwriter.Writer {
+	return tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+}

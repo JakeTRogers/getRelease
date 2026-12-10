@@ -53,21 +53,6 @@ func TestHistoryListEmptyJSON(t *testing.T) {
 	}
 }
 
-func TestHistoryListRejectsUnknownFormat(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-	resetHistoryListFlags(t)
-
-	if err := historyListCmd.Flags().Set("format", "xml"); err != nil {
-		t.Fatalf("set format: %v", err)
-	}
-	historyListCmd.SetOut(&bytes.Buffer{})
-
-	err := historyListCmd.RunE(historyListCmd, nil)
-	if err == nil || !strings.Contains(err.Error(), `unsupported output format "xml"`) {
-		t.Fatalf("history list error = %v, want unsupported format error", err)
-	}
-}
-
 func TestHistoryListJSON(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	resetHistoryListFlags(t)
@@ -267,24 +252,6 @@ func TestHistoryListSortJSON(t *testing.T) {
 	wantIDs := []string{"rec2", "rec3", "rec1"}
 	if !reflect.DeepEqual(gotIDs, wantIDs) {
 		t.Fatalf("history list json ids = %v, want %v", gotIDs, wantIDs)
-	}
-}
-
-func TestHistoryListSortInvalid(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-	resetHistoryListFlags(t)
-	writeHistoryRecords(t, historyListSortRecordsFixture(t))
-
-	if err := historyListCmd.Flags().Set("sort", "invalid"); err != nil {
-		t.Fatalf("set sort: %v", err)
-	}
-
-	var out bytes.Buffer
-	historyListCmd.SetOut(&out)
-
-	err := historyListCmd.RunE(historyListCmd, nil)
-	if err == nil || !strings.Contains(err.Error(), "invalid sort value") {
-		t.Fatalf("history list error = %v, want invalid sort value", err)
 	}
 }
 

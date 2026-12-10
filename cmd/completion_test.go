@@ -47,45 +47,6 @@ func TestCompleteReposFromPackages(t *testing.T) {
 	}
 }
 
-func TestCompleteConfigShowFormatValues(t *testing.T) {
-	t.Parallel()
-
-	got, directive := completeConfigShowFormatValues(&cobra.Command{}, nil, "")
-	if directive != cobra.ShellCompDirectiveNoFileComp {
-		t.Fatalf("completeConfigShowFormatValues() directive = %v, want %v", directive, cobra.ShellCompDirectiveNoFileComp)
-	}
-	want := []string{
-		"yaml\tYAML output",
-		"json\tmachine-readable JSON output",
-	}
-	if !reflect.DeepEqual([]string(got), want) {
-		t.Fatalf("completeConfigShowFormatValues() = %v, want %v", got, want)
-	}
-}
-
-func TestCompleteOutputFormatValues(t *testing.T) {
-	t.Parallel()
-
-	got, directive := completeOutputFormatValues(&cobra.Command{}, nil, "")
-	if directive != cobra.ShellCompDirectiveNoFileComp {
-		t.Fatalf("completeOutputFormatValues() directive = %v, want %v", directive, cobra.ShellCompDirectiveNoFileComp)
-	}
-
-	want := []string{
-		"text\thuman-readable output",
-		"json\tmachine-readable JSON output",
-	}
-	if !reflect.DeepEqual([]string(got), want) {
-		t.Fatalf("completeOutputFormatValues() = %v, want %v", got, want)
-	}
-
-	got, _ = completeOutputFormatValues(&cobra.Command{}, nil, "j")
-	want = []string{"json\tmachine-readable JSON output"}
-	if !reflect.DeepEqual([]string(got), want) {
-		t.Fatalf("completeOutputFormatValues() prefix = %v, want %v", got, want)
-	}
-}
-
 func TestHistoryRemoveCommandTargetCompletion(t *testing.T) {
 	useTestCommandDeps(t, nil)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
@@ -157,71 +118,6 @@ func TestConfigGetSetResetCommandKeyCompletion(t *testing.T) {
 	}
 }
 
-func TestCompleteHistoryListSortValues(t *testing.T) {
-	t.Parallel()
-
-	got, directive := completeHistoryListSortValues(&cobra.Command{}, nil, "")
-	if directive != cobra.ShellCompDirectiveNoFileComp {
-		t.Fatalf("completeHistoryListSortValues() directive = %v, want %v", directive, cobra.ShellCompDirectiveNoFileComp)
-	}
-
-	want := []string{
-		"binary\tsort by installed binary name",
-		"owner\tsort by repository owner",
-		"repo\tsort by repository name",
-		"installed\tsort by installed date, oldest first",
-		"updated\tsort by last update, oldest first",
-	}
-	if !reflect.DeepEqual([]string(got), want) {
-		t.Fatalf("completeHistoryListSortValues() = %v, want %v", got, want)
-	}
-
-	got, directive = completeHistoryListSortValues(&cobra.Command{}, nil, "re")
-	if directive != cobra.ShellCompDirectiveNoFileComp {
-		t.Fatalf("completeHistoryListSortValues() prefix directive = %v, want %v", directive, cobra.ShellCompDirectiveNoFileComp)
-	}
-
-	want = []string{"repo\tsort by repository name"}
-	if !reflect.DeepEqual([]string(got), want) {
-		t.Fatalf("completeHistoryListSortValues() prefix = %v, want %v", got, want)
-	}
-}
-
-func TestCompletePinLevels(t *testing.T) {
-	t.Parallel()
-
-	got, directive := completePinLevels(&cobra.Command{}, nil, "m")
-	if directive != cobra.ShellCompDirectiveNoFileComp {
-		t.Fatalf("completePinLevels() directive = %v, want %v", directive, cobra.ShellCompDirectiveNoFileComp)
-	}
-
-	want := []string{
-		"minor\tallow patch updates within current minor",
-		"major\tallow minor and patch updates within current major",
-	}
-	if !reflect.DeepEqual([]string(got), want) {
-		t.Fatalf("completePinLevels() = %v, want %v", got, want)
-	}
-}
-
-func TestCompletePinLevelsAllValues(t *testing.T) {
-	t.Parallel()
-
-	got, directive := completePinLevels(&cobra.Command{}, nil, "")
-	if directive != cobra.ShellCompDirectiveNoFileComp {
-		t.Fatalf("completePinLevels() directive = %v, want %v", directive, cobra.ShellCompDirectiveNoFileComp)
-	}
-
-	want := []string{
-		"patch\tlock to current exact release",
-		"minor\tallow patch updates within current minor",
-		"major\tallow minor and patch updates within current major",
-	}
-	if !reflect.DeepEqual([]string(got), want) {
-		t.Fatalf("completePinLevels() = %v, want %v", got, want)
-	}
-}
-
 func TestRootHasCompletionCommand(t *testing.T) {
 	t.Parallel()
 
@@ -249,7 +145,7 @@ func TestLoadHistoryRecordsForCompletionAndInstalledTargets(t *testing.T) {
 	}
 
 	cmd := &cobra.Command{}
-	cmd.Flags().Bool("all", false, "")
+	addUpgradeFlags(cmd)
 
 	got, directive := completeInstalledUpgradeTargets(cmd, nil, "")
 	if directive != cobra.ShellCompDirectiveNoFileComp {
@@ -269,8 +165,7 @@ func TestLoadHistoryRecordsForCompletionAndInstalledTargets(t *testing.T) {
 	}
 
 	byRepo := &cobra.Command{}
-	byRepo.Flags().String("owner", "", "")
-	byRepo.Flags().String("repo", "", "")
+	addUpgradeFlags(byRepo)
 	if err := byRepo.Flags().Set("owner", "cli"); err != nil {
 		t.Fatalf("set owner flag: %v", err)
 	}
@@ -289,9 +184,7 @@ func TestCompleteRepoArg(t *testing.T) {
 
 	newCmd := func() *cobra.Command {
 		cmd := &cobra.Command{}
-		cmd.Flags().String("owner", "", "")
-		cmd.Flags().String("repo", "", "")
-		cmd.Flags().String("url", "", "")
+		addInstallFlags(cmd)
 		return cmd
 	}
 
@@ -375,7 +268,7 @@ func TestInstalledTargetCompletionOffersEveryResolvableTarget(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{public, ghe, solo, gone})
 
 	cmd := &cobra.Command{}
-	addUpgradeTestFlags(cmd)
+	addUpgradeFlags(cmd)
 	got, _ := completeInstalledUpgradeTargets(cmd, nil, "")
 	want := []string{
 		"helper\tgithub.com/acme/tool",

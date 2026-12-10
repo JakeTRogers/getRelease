@@ -18,11 +18,12 @@ const (
 )
 
 // addTargetFlags registers --owner, --repo and --host, the flag form of a
-// Target, on cmd.
+// Target, on cmd, completing owners and repos from installed Packages.
 func addTargetFlags(cmd *cobra.Command) {
 	cmd.Flags().StringP("owner", "o", "", ownerTargetFlagUsage)
 	cmd.Flags().StringP("repo", "r", "", repoTargetFlagUsage)
 	cmd.Flags().String("host", "", hostTargetFlagUsage)
+	registerOwnerRepoHistoryCompletions(cmd, true)
 }
 
 // validateTargetArgs requires one Target, given either as a <target>

@@ -107,44 +107,6 @@ func disabledCooldown() resolve.Settings {
 	return resolve.Settings{Now: time.Now}
 }
 
-func addRootTestFlags(cmd *cobra.Command) {
-	cmd.Flags().String("owner", "", "")
-	cmd.Flags().String("repo", "", "")
-	cmd.Flags().String("url", "", "")
-	cmd.Flags().String("host", "", "")
-	cmd.Flags().String("tag", "", "")
-	cmd.Flags().Bool("download-only", false, "")
-	cmd.Flags().String("install-as", "", "")
-	cmd.Flags().String("format", "text", "")
-	cmd.Flags().Int("cooldown", 0, "")
-}
-
-func addListTestFlags(cmd *cobra.Command) {
-	cmd.Flags().String("owner", "", "")
-	cmd.Flags().String("repo", "", "")
-	cmd.Flags().String("url", "", "")
-	cmd.Flags().String("host", "", "")
-	cmd.Flags().String("tag", "", "")
-	cmd.Flags().Int("limit", 30, "")
-	cmd.Flags().String("format", "text", "")
-}
-
-func addUpgradeTestFlags(cmd *cobra.Command) {
-	cmd.Flags().Bool("all", false, "")
-	addTargetFlags(cmd)
-	cmd.Flags().Bool("dry-run", false, "")
-	cmd.Flags().Int("cooldown", 0, "")
-}
-
-func addPinTestFlags(cmd *cobra.Command) {
-	cmd.Flags().String("level", string(history.PinPatch), "")
-	addTargetFlags(cmd)
-}
-
-func addUnpinTestFlags(cmd *cobra.Command) {
-	addTargetFlags(cmd)
-}
-
 func writeDownloadedBinary(t *testing.T, destPath string) int64 {
 	t.Helper()
 

@@ -29,13 +29,17 @@ The target is an installed binary name, owner/repo, or host/owner/repo; --owner 
 }
 
 func init() {
-	addTargetFlags(upgradeCmd)
-	upgradeCmd.Flags().Bool("all", false, "upgrade all installed packages still present on disk")
-	upgradeCmd.Flags().Bool("dry-run", false, "show what would be upgraded")
-	upgradeCmd.Flags().Int("cooldown", 0, "minimum release age in days (overrides config; 0 disables)")
+	addUpgradeFlags(upgradeCmd)
 	upgradeCmd.ValidArgsFunction = completeInstalledUpgradeTargets
-	registerOwnerRepoHistoryCompletions(upgradeCmd, true)
 	rootCmd.AddCommand(upgradeCmd)
+}
+
+// addUpgradeFlags registers the upgrade command's flags on cmd.
+func addUpgradeFlags(cmd *cobra.Command) {
+	addTargetFlags(cmd)
+	cmd.Flags().Bool("all", false, "upgrade all installed packages still present on disk")
+	cmd.Flags().Bool("dry-run", false, "show what would be upgraded")
+	addCooldownFlag(cmd)
 }
 
 func validateUpgradeArgs(cmd *cobra.Command, args []string) error {

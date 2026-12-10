@@ -26,11 +26,6 @@ var relocateCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		dryRun, _ := cmd.Flags().GetBool("dry-run")
 		format, _ := cmd.Flags().GetString("format")
-		format, err := normalizeOutputFormat(format)
-		if err != nil {
-			return err
-		}
-
 		dir, err := config.ExpandPath(args[0])
 		if err != nil {
 			return fmt.Errorf("expanding %s: %w", args[0], err)
@@ -73,7 +68,7 @@ var relocateCmd = &cobra.Command{
 				result.Binaries = append(result.Binaries, entry)
 				needsAttention = needsAttention || entry.needsAttention()
 				blocked = blocked || entry.blocksInstallDir()
-				if format == "text" {
+				if format == formatText {
 					if err := writeRelocateEntry(out, entry); err != nil {
 						return err
 					}
@@ -89,11 +84,10 @@ var relocateCmd = &cobra.Command{
 			result.InstallDirUpdated = true
 		}
 
-		if format == "json" {
-			if err := outputJSON(cmd, result); err != nil {
-				return fmt.Errorf("writing relocate result: %w", err)
-			}
-		} else if err := writeRelocateSummary(out, result, blocked); err != nil {
+		err = render(out, format, result, func(w io.Writer) error {
+			return writeRelocateSummary(w, result, blocked)
+		})
+		if err != nil {
 			return err
 		}
 		if needsAttention {
@@ -366,6 +360,5 @@ func writeRelocateSummary(w io.Writer, r relocateResult, blocked bool) error {
 func init() {
 	rootCmd.AddCommand(relocateCmd)
 	relocateCmd.Flags().Bool("dry-run", false, "show what would be moved without changing anything")
-	relocateCmd.Flags().String("format", "text", "output format: text, json")
-	mustRegisterFlagCompletion(relocateCmd, "format", completeOutputFormatValues)
+	addFormatFlag(relocateCmd, outputFormats)
 }

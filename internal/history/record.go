@@ -137,15 +137,6 @@ func (b Binary) Installed() bool {
 	return err == nil
 }
 
-// ParsePinLevel parses a user-provided pin level.
-func ParsePinLevel(s string) (PinLevel, error) {
-	p := PinLevel(strings.ToLower(strings.TrimSpace(s)))
-	if p == PinNone || !isValidPinLevel(p) {
-		return PinNone, fmt.Errorf("invalid pin level %q", s)
-	}
-	return p, nil
-}
-
 func isValidPinLevel(p PinLevel) bool {
 	switch p {
 	case PinNone, PinPatch, PinMinor, PinMajor:

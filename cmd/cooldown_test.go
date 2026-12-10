@@ -38,7 +38,7 @@ func TestCooldownSettingsFlagPrecedence(t *testing.T) {
 
 			cmd := &cobra.Command{}
 			if tt.hasFlag {
-				cmd.Flags().Int("cooldown", 0, "")
+				addCooldownFlag(cmd)
 			}
 			if tt.flagValue != "" {
 				if err := cmd.Flags().Set("cooldown", tt.flagValue); err != nil {
@@ -111,7 +111,7 @@ func setupCooldownRootTest(t *testing.T, client releaseClient, cooldownDays int)
 	cfgViper.Set("cooldown", cooldownDays)
 
 	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
+	addInstallFlags(cmd)
 	if err := cmd.Flags().Set("owner", "cli"); err != nil {
 		t.Fatalf("set owner: %v", err)
 	}

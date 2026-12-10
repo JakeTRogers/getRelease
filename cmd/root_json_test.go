@@ -172,7 +172,7 @@ func TestRunRootJSONOutput(t *testing.T) {
 			}
 
 			cmd := &cobra.Command{}
-			addRootTestFlags(cmd)
+			addInstallFlags(cmd)
 			flags := map[string]string{"owner": "cli", "repo": "tool", "format": "json"}
 			for flag, value := range tt.flags {
 				flags[flag] = value

@@ -107,11 +107,7 @@ func TestResolveRepo(t *testing.T) {
 
 	for _, tt := range tests {
 		cmd := &cobra.Command{}
-		cmd.Flags().String("owner", "", "")
-		cmd.Flags().String("repo", "", "")
-		cmd.Flags().String("url", "", "")
-		cmd.Flags().String("host", "", "")
-		cmd.Flags().String("tag", "", "")
+		addInstallFlags(cmd)
 
 		for name, value := range map[string]string{"owner": tt.owner, "repo": tt.repo, "url": tt.url, "host": tt.host, "tag": tt.tag} {
 			if err := cmd.Flags().Set(name, value); err != nil {
@@ -152,11 +148,12 @@ func TestResolveRepoUsesHistoryHost(t *testing.T) {
 	}
 	newCmd := func(owner, repo, host string) *cobra.Command {
 		cmd := &cobra.Command{}
-		cmd.Flags().String("owner", owner, "")
-		cmd.Flags().String("repo", repo, "")
-		cmd.Flags().String("url", "", "")
-		cmd.Flags().String("host", host, "")
-		cmd.Flags().String("tag", "", "")
+		addInstallFlags(cmd)
+		for name, value := range map[string]string{"owner": owner, "repo": repo, "host": host} {
+			if err := cmd.Flags().Set(name, value); err != nil {
+				t.Fatalf("set %s: %v", name, err)
+			}
+		}
 		return cmd
 	}
 
@@ -266,7 +263,7 @@ func TestRunRootRepositoryArgumentWithTag(t *testing.T) {
 	setTestConfig(filepath.Join(t.TempDir(), "downloads"), filepath.Join(t.TempDir(), "bin"))
 
 	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
+	addInstallFlags(cmd)
 	if err := cmd.Flags().Set("download-only", "true"); err != nil {
 		t.Fatalf("set download-only: %v", err)
 	}
@@ -319,7 +316,7 @@ func TestRunRootKeepsSameRepoOnOtherHostInHistory(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{ghe})
 
 	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
+	addInstallFlags(cmd)
 	if err := cmd.Flags().Set("host", "github.com"); err != nil {
 		t.Fatalf("set host: %v", err)
 	}
@@ -371,7 +368,7 @@ func TestRunRootInstallsBinaryAndUpdatesHistory(t *testing.T) {
 	setTestConfig(workDir, installDir)
 
 	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
+	addInstallFlags(cmd)
 	if err := cmd.Flags().Set("owner", "cli"); err != nil {
 		t.Fatalf("set owner: %v", err)
 	}
@@ -460,7 +457,7 @@ func TestRunRootRecordsEnterpriseHostInHistory(t *testing.T) {
 	setTestConfig(filepath.Join(baseDir, "downloads"), installDir)
 
 	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
+	addInstallFlags(cmd)
 	if err := cmd.Flags().Set("owner", "cli"); err != nil {
 		t.Fatalf("set owner: %v", err)
 	}
@@ -561,7 +558,7 @@ func TestRunRootMixedCaseReinstallUpdatesExistingRecord(t *testing.T) {
 	})
 
 	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
+	addInstallFlags(cmd)
 	if err := cmd.Flags().Set("owner", "CLI"); err != nil {
 		t.Fatalf("set owner: %v", err)
 	}
@@ -617,7 +614,7 @@ func TestRunRootReportsBinariesNoLongerTracked(t *testing.T) {
 	})
 
 	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
+	addInstallFlags(cmd)
 	for flag, value := range map[string]string{"owner": "cli", "repo": "tool", "install-as": "tool2", "format": "json"} {
 		if err := cmd.Flags().Set(flag, value); err != nil {
 			t.Fatalf("set %s: %v", flag, err)
@@ -676,7 +673,7 @@ func TestRunRootCancelledSelectionReturnsError(t *testing.T) {
 	setTestConfig(filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
 
 	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
+	addInstallFlags(cmd)
 	if err := cmd.Flags().Set("owner", "cli"); err != nil {
 		t.Fatalf("set owner: %v", err)
 	}
@@ -712,7 +709,7 @@ func TestRunRootReportsAlternateTagSpelling(t *testing.T) {
 	setTestConfig(filepath.Join(baseDir, "downloads"), installDir)
 
 	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
+	addInstallFlags(cmd)
 	for flag, value := range map[string]string{"owner": "cli", "repo": "tool", "tag": "1.2.3"} {
 		if err := cmd.Flags().Set(flag, value); err != nil {
 			t.Fatalf("set %s: %v", flag, err)
@@ -755,7 +752,7 @@ func TestRunRootNormalizesPlatformOverrides(t *testing.T) {
 	cfgViper.Set("assetPreferences.arch", "aarch64")
 
 	cmd := &cobra.Command{}
-	addRootTestFlags(cmd)
+	addInstallFlags(cmd)
 	for flag, value := range map[string]string{"owner": "cli", "repo": "tool"} {
 		if err := cmd.Flags().Set(flag, value); err != nil {
 			t.Fatalf("set %s: %v", flag, err)
@@ -802,7 +799,7 @@ func TestRunRootStopsOnUnreadableHistoryBeforeDownloading(t *testing.T) {
 			}
 
 			cmd := &cobra.Command{}
-			addRootTestFlags(cmd)
+			addInstallFlags(cmd)
 			for flag, value := range tt.flags {
 				if err := cmd.Flags().Set(flag, value); err != nil {
 					t.Fatalf("set %s: %v", flag, err)

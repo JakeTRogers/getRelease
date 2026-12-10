@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -42,7 +43,7 @@ func TestRunUpgradeDryRun(t *testing.T) {
 	})
 
 	cmd := &cobra.Command{}
-	addUpgradeTestFlags(cmd)
+	addUpgradeFlags(cmd)
 	if err := cmd.Flags().Set("dry-run", "true"); err != nil {
 		t.Fatalf("set dry-run: %v", err)
 	}
@@ -86,7 +87,7 @@ func TestRunUpgradeDryRunUsesRecordedHost(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{rec})
 
 	cmd := &cobra.Command{}
-	addUpgradeTestFlags(cmd)
+	addUpgradeFlags(cmd)
 	if err := cmd.Flags().Set("dry-run", "true"); err != nil {
 		t.Fatalf("set dry-run: %v", err)
 	}
@@ -127,7 +128,7 @@ func TestRunUpgradeHostFlagSelectsHostPackage(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{public, ghe})
 
 	cmd := &cobra.Command{}
-	addUpgradeTestFlags(cmd)
+	addUpgradeFlags(cmd)
 	for flag, value := range map[string]string{"owner": "cli", "repo": "tool", "host": "acme.ghe.com", "dry-run": "true"} {
 		if err := cmd.Flags().Set(flag, value); err != nil {
 			t.Fatalf("set %s: %v", flag, err)
@@ -141,6 +142,64 @@ func TestRunUpgradeHostFlagSelectsHostPackage(t *testing.T) {
 	}
 	if gotHost != "acme.ghe.com" || !strings.Contains(out.String(), "Would upgrade acme.ghe.com/cli/tool from v1.5.0 to v2.0.0") {
 		t.Fatalf("runUpgrade() host %q, output %q; want the acme.ghe.com Package upgraded", gotHost, out.String())
+	}
+}
+
+// TestRunUpgradeStopsOnCorruptHistoryBeforeDownloading checks that upgrade
+// reads History before reaching GitHub, so a History file that cannot be
+// read stops it with nothing downloaded, installed or saved.
+func TestRunUpgradeStopsOnCorruptHistoryBeforeDownloading(t *testing.T) {
+	tests := []struct {
+		name  string
+		args  []string
+		flags map[string]string
+	}{
+		{name: "target", args: []string{"tool"}},
+		{name: "owner and repo flags", flags: map[string]string{"owner": "cli", "repo": "tool"}},
+		{name: "all", flags: map[string]string{"all": "true"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			baseDir := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
+			useTestCommandDeps(t, nil)
+			newGitHubClient = func(string) (releaseClient, error) {
+				t.Fatal("newGitHubClient() called, want the run stopped before reaching GitHub")
+				return nil, nil
+			}
+			setTestConfig(filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
+			historyPath := historyPathForTest(t)
+			if err := os.MkdirAll(filepath.Dir(historyPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			corrupt := []byte("{not json")
+			if err := os.WriteFile(historyPath, corrupt, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			cmd := &cobra.Command{}
+			addUpgradeFlags(cmd)
+			for flag, value := range tt.flags {
+				if err := cmd.Flags().Set(flag, value); err != nil {
+					t.Fatalf("set %s: %v", flag, err)
+				}
+			}
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+
+			err := runUpgrade(cmd, tt.args)
+			if _, ok := errors.AsType[*json.SyntaxError](err); !ok {
+				t.Fatalf("runUpgrade() error = %v, want the History parse failure", err)
+			}
+			for _, dir := range []string{"downloads", "bin"} {
+				if _, err := os.Stat(filepath.Join(baseDir, dir)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s exists (stat err: %v), want nothing written", dir, err)
+				}
+			}
+			if data, err := os.ReadFile(historyPath); err != nil || !bytes.Equal(data, corrupt) {
+				t.Errorf("History file = %q (%v), want it unchanged", data, err)
+			}
+		})
 	}
 }
 

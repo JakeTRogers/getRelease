@@ -28,17 +28,19 @@ var unpinCmd = &cobra.Command{
 }
 
 func init() {
-	pinCmd.Flags().String("level", string(history.PinPatch), "pin level: patch, minor, major")
-	addTargetFlags(pinCmd)
+	addPinFlags(pinCmd)
 	pinCmd.ValidArgsFunction = completeInstalledUpgradeTargets
-	registerOwnerRepoHistoryCompletions(pinCmd, true)
-	mustRegisterFlagCompletion(pinCmd, "level", completePinLevels)
 
 	addTargetFlags(unpinCmd)
 	unpinCmd.ValidArgsFunction = completeInstalledUpgradeTargets
-	registerOwnerRepoHistoryCompletions(unpinCmd, true)
 
 	rootCmd.AddCommand(pinCmd, unpinCmd)
+}
+
+// addPinFlags registers the pin command's flags on cmd.
+func addPinFlags(cmd *cobra.Command) {
+	addEnumFlag(cmd, "level", "pin level", pinLevels)
+	addTargetFlags(cmd)
 }
 
 // openTargetPackage opens History and resolves the Package the command's
@@ -61,10 +63,7 @@ func openTargetPackage(cmd *cobra.Command, args []string) (*history.History, his
 
 func runPin(cmd *cobra.Command, args []string) error {
 	levelValue, _ := cmd.Flags().GetString("level")
-	level, err := history.ParsePinLevel(levelValue)
-	if err != nil {
-		return err
-	}
+	level := history.PinLevel(levelValue)
 
 	h, pkg, err := openTargetPackage(cmd, args)
 	if err != nil {

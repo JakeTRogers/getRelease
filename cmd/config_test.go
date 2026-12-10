@@ -343,7 +343,6 @@ func TestConfigShowFormats(t *testing.T) {
 		{format: "yaml", wantPrefix: "assetpreferences:"},
 		{format: "text", wantPrefix: "assetpreferences:"}, // legacy alias for yaml
 		{format: "JSON", wantPrefix: "{"},
-		{format: "xml", wantErr: `unsupported output format "xml": use yaml or json`},
 	}
 	for _, tt := range tests {
 		if err := configShowCmd.Flags().Set("format", tt.format); err != nil {
