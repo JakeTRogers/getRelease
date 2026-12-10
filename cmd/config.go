@@ -20,6 +20,7 @@ import (
 
 	internalconfig "github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/platform"
+	"github.com/JakeTRogers/getRelease/internal/resolve"
 )
 
 // configCmd is the parent for configuration management subcommands.
@@ -222,10 +223,30 @@ func parseConfigValue(key, raw string) (any, error) {
 		}
 		return parsed, nil
 	case []string:
-		return parseStringSliceValue(raw)
+		values, err := parseStringSliceValue(raw)
+		if err != nil {
+			return nil, err
+		}
+		if key == "trustedOwners" {
+			if err := validateTrustedOwners(values); err != nil {
+				return nil, err
+			}
+		}
+		return values, nil
 	default:
 		return nil, fmt.Errorf("unsupported config key type: %s", key)
 	}
+}
+
+// validateTrustedOwners rejects the first malformed trustedOwners entry,
+// using the parser Release resolution applies at runtime.
+func validateTrustedOwners(entries []string) error {
+	for _, entry := range entries {
+		if _, err := resolve.ParseTrustedOwner(entry); err != nil {
+			return fmt.Errorf("invalid trustedOwners entry %q: %w", entry, err)
+		}
+	}
+	return nil
 }
 
 func parseStringSliceValue(raw string) ([]string, error) {

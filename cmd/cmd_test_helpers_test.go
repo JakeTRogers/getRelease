@@ -14,6 +14,7 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/internal/resolve"
 )
 
 type fakeReleaseClient struct {
@@ -101,8 +102,8 @@ func setTestConfig(downloadDir, installDir string) {
 
 // disabledCooldown returns cooldown settings with the cooldown off, for
 // tests exercising behavior unrelated to the cooldown feature.
-func disabledCooldown() cooldownSettings {
-	return cooldownSettings{source: "config", now: time.Now}
+func disabledCooldown() resolve.Settings {
+	return resolve.Settings{Now: time.Now}
 }
 
 func addRootTestFlags(cmd *cobra.Command) {

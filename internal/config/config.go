@@ -50,7 +50,8 @@ type AppConfig struct {
 	// TrustedOwners lists owners whose releases are exempt from Cooldown.
 	// Each entry is "owner" (an owner on github.com) or "host/owner" (an
 	// owner on that host, such as "acme.ghe.com/acme"). Hosts and owners
-	// match case-insensitively; malformed entries are ignored with a warning.
+	// match case-insensitively. `config set` rejects malformed entries; one
+	// already in the config file is ignored with a warning.
 	TrustedOwners []string `mapstructure:"trustedOwners" yaml:"trustedOwners"`
 	// AssetPreferences controls asset filtering and ranking.
 	AssetPreferences AssetPreferences `mapstructure:"assetPreferences" yaml:"assetPreferences"`

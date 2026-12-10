@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,297 +14,52 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/internal/resolve"
 )
 
-var cooldownTestNow = time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
-
-func testPolicy(days int) cooldownPolicy {
-	return cooldownPolicy{days: days, reason: "config", now: func() time.Time { return cooldownTestNow }}
-}
-
-func daysAgo(days int) time.Time {
-	return cooldownTestNow.Add(-time.Duration(days) * 24 * time.Hour)
-}
-
-func TestResolveCooldownSettings(t *testing.T) {
-	tests := []struct {
-		name       string
-		configDays int
-		flagValue  string
-		wantDays   int
-		wantSource string
-	}{
-		{name: "config value when flag unset", configDays: 10, wantDays: 10, wantSource: "config"},
-		{name: "explicit flag zero disables", configDays: 10, flagValue: "0", wantDays: 0, wantSource: "flag"},
-		{name: "flag overrides config", configDays: 10, flagValue: "3", wantDays: 3, wantSource: "flag"},
-		{name: "negative config clamps to zero", configDays: -5, wantDays: 0, wantSource: "config"},
-	}
-
-	for _, tt := range tests {
-		cmd := &cobra.Command{}
-		cmd.Flags().Int("cooldown", 0, "")
-		if tt.flagValue != "" {
-			if err := cmd.Flags().Set("cooldown", tt.flagValue); err != nil {
-				t.Fatalf("%s: set cooldown: %v", tt.name, err)
-			}
-		}
-
-		cfg := &config.AppConfig{Cooldown: tt.configDays, TrustedOwners: []string{"OwnerX"}}
-		got := resolveCooldownSettings(cmd, cfg)
-		if got.days != tt.wantDays || got.source != tt.wantSource {
-			t.Fatalf("%s: resolveCooldownSettings() = {days: %d, source: %q}, want {days: %d, source: %q}", tt.name, got.days, got.source, tt.wantDays, tt.wantSource)
-		}
-		if len(got.trustedOwners) != 1 {
-			t.Fatalf("%s: trustedOwners = %v, want config value carried through", tt.name, got.trustedOwners)
-		}
-	}
-}
-
-func TestResolveCooldownSettingsWithoutFlag(t *testing.T) {
-	cmd := &cobra.Command{}
-	cfg := &config.AppConfig{Cooldown: 7}
-	got := resolveCooldownSettings(cmd, cfg)
-	if got.days != 7 || got.source != "config" {
-		t.Fatalf("resolveCooldownSettings() = {days: %d, source: %q}, want config fallback on command without flag", got.days, got.source)
-	}
-}
-
-func TestCooldownPolicyFor(t *testing.T) {
+func TestCooldownSettingsFlagPrecedence(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		trusted []string
-		repo    hostOwner
-		want    bool
+		name      string
+		hasFlag   bool
+		flagValue string
+		wantDays  int
 	}{
-		{name: "bare entry on github.com", trusted: []string{"JakeTRogers"}, repo: hostOwner{host: "github.com", owner: "JakeTRogers"}, want: true},
-		{name: "bare entry with empty host", trusted: []string{"JakeTRogers"}, repo: hostOwner{owner: "jaketrogers"}, want: true},
-		{name: "bare entry not on ghe host", trusted: []string{"JakeTRogers"}, repo: hostOwner{host: "acme.ghe.com", owner: "JakeTRogers"}, want: false},
-		{name: "untrusted owner", trusted: []string{"JakeTRogers"}, repo: hostOwner{host: "github.com", owner: "stranger"}, want: false},
-		{name: "ghe entry on its host", trusted: []string{"acme.ghe.com/acme"}, repo: hostOwner{host: "acme.ghe.com", owner: "acme"}, want: true},
-		{name: "ghe entry matches host case-insensitively", trusted: []string{"acme.ghe.com/acme"}, repo: hostOwner{host: "ACME.ghe.com", owner: "ACME"}, want: true},
-		{name: "ghe entry not on github.com", trusted: []string{"acme.ghe.com/acme"}, repo: hostOwner{host: "github.com", owner: "acme"}, want: false},
-		{name: "ghe entry not on other ghe host", trusted: []string{"acme.ghe.com/acme"}, repo: hostOwner{host: "other.ghe.com", owner: "acme"}, want: false},
-		{name: "github.com entry", trusted: []string{"github.com/JakeTRogers"}, repo: hostOwner{owner: "JakeTRogers"}, want: true},
-		{name: "uppercase github.com entry", trusted: []string{"GITHUB.COM/jaketrogers"}, repo: hostOwner{host: "github.com", owner: "JakeTRogers"}, want: true},
-		{name: "www.github.com entry", trusted: []string{"www.github.com/JakeTRogers"}, repo: hostOwner{host: "github.com", owner: "JakeTRogers"}, want: true},
-		{name: "github.com entry not on ghe host", trusted: []string{"github.com/JakeTRogers"}, repo: hostOwner{host: "acme.ghe.com", owner: "JakeTRogers"}, want: false},
+		{name: "config value when flag unset", hasFlag: true, wantDays: 10},
+		{name: "explicit flag zero disables", hasFlag: true, flagValue: "0", wantDays: 0},
+		{name: "flag overrides config", hasFlag: true, flagValue: "3", wantDays: 3},
+		{name: "config value on command without flag", wantDays: 10},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			settings := resolveCooldownSettings(&cobra.Command{}, &config.AppConfig{Cooldown: 10, TrustedOwners: tt.trusted})
-			got := settings.policyFor(tt.repo)
-			if trusted := got.days == 0; trusted != tt.want {
-				t.Fatalf("policyFor(%+v) with trustedOwners %q days = %d, want trusted = %v", tt.repo, tt.trusted, got.days, tt.want)
+			cmd := &cobra.Command{}
+			if tt.hasFlag {
+				cmd.Flags().Int("cooldown", 0, "")
+			}
+			if tt.flagValue != "" {
+				if err := cmd.Flags().Set("cooldown", tt.flagValue); err != nil {
+					t.Fatalf("set cooldown: %v", err)
+				}
+			}
+
+			got := cooldownSettings(cmd, &config.AppConfig{Cooldown: 10, TrustedOwners: []string{"OwnerX"}})
+			if got.Days != tt.wantDays {
+				t.Fatalf("cooldownSettings() days = %d, want %d", got.Days, tt.wantDays)
+			}
+			if want := []resolve.TrustedOwner{{Host: "github.com", Owner: "OwnerX"}}; len(got.TrustedOwners) != 1 || got.TrustedOwners[0] != want[0] {
+				t.Fatalf("cooldownSettings() trusted owners = %+v, want %+v", got.TrustedOwners, want)
 			}
 		})
-	}
-}
-
-// captureWarnLogs routes the default slog logger to a buffer at warn level
-// for the rest of the test. It swaps a global, so callers must run serially.
-func captureWarnLogs(t *testing.T) *bytes.Buffer {
-	t.Helper()
-
-	oldLogger := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(oldLogger) })
-	var logs bytes.Buffer
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
-	return &logs
-}
-
-func TestResolveCooldownSettingsIgnoresInvalidTrustedOwners(t *testing.T) {
-	logs := captureWarnLogs(t)
-
-	invalid := []string{"a/b/c", "/owner", "acme.ghe.com/", "example.com/owner", "  "}
-	cmd := &cobra.Command{}
-	settings := resolveCooldownSettings(cmd, &config.AppConfig{Cooldown: 10, TrustedOwners: append(invalid, "cli")})
-
-	repos := []hostOwner{
-		{"github.com", "a"}, {"github.com", "b"}, {"github.com", "c"}, {"github.com", "owner"},
-		{"acme.ghe.com", ""}, {"acme.ghe.com", "acme"}, {"example.com", "owner"}, {"github.com", ""},
-	}
-	for _, repo := range repos {
-		if got := settings.policyFor(repo); got.days != 10 {
-			t.Fatalf("policyFor(%+v) days = %d, want 10: invalid entries must not exempt anything", repo, got.days)
-		}
-	}
-	if got := settings.policyFor(hostOwner{host: "github.com", owner: "cli"}); got.days != 0 {
-		t.Fatalf("policyFor(github.com, cli) days = %d, want 0: valid entry alongside invalid ones must still apply", got.days)
-	}
-	if got := strings.Count(logs.String(), "ignoring invalid trustedOwners entry"); got != len(invalid) {
-		t.Fatalf("logged %d invalid-entry warnings, want %d; logs:\n%s", got, len(invalid), logs.String())
-	}
-}
-
-func TestCooldownPolicyForInvalidHostWarnsAndEnforcesCooldown(t *testing.T) {
-	logs := captureWarnLogs(t)
-
-	settings := resolveCooldownSettings(&cobra.Command{}, &config.AppConfig{Cooldown: 10})
-	if got := settings.policyFor(hostOwner{host: "example.com", owner: "cli"}); got.days != 10 {
-		t.Fatalf("policyFor(example.com, cli) days = %d, want 10: an unverifiable host must keep the cooldown", got.days)
-	}
-	if !strings.Contains(logs.String(), "enforcing cooldown") || !strings.Contains(logs.String(), "host=example.com") {
-		t.Fatalf("logs = %q, want a warning naming host example.com", logs.String())
-	}
-}
-
-func TestCooldownCheckRelease(t *testing.T) {
-	policy := testPolicy(10)
-
-	if err := policy.checkRelease(&github.Release{TagName: "v1.0.0", PublishedAt: daysAgo(30)}); err != nil {
-		t.Fatalf("checkRelease(old release) error = %v, want nil", err)
-	}
-
-	err := policy.checkRelease(&github.Release{TagName: "v1.1.0", PublishedAt: daysAgo(2)})
-	if err == nil || !strings.Contains(err.Error(), "2 day(s) old") || !strings.Contains(err.Error(), "--cooldown 0") {
-		t.Fatalf("checkRelease(fresh release) error = %v, want age and override hint", err)
-	}
-
-	err = policy.checkRelease(&github.Release{TagName: "v1.2.0"})
-	if err == nil || !strings.Contains(err.Error(), "no published date") {
-		t.Fatalf("checkRelease(zero published) error = %v, want unverifiable-date error", err)
-	}
-
-	if err := testPolicy(0).checkRelease(&github.Release{TagName: "v1.1.0", PublishedAt: daysAgo(1)}); err != nil {
-		t.Fatalf("checkRelease(disabled policy) error = %v, want nil", err)
-	}
-
-	if err := policy.checkRelease(&github.Release{TagName: "v1.3.0", PublishedAt: cooldownTestNow.Add(48 * time.Hour)}); err == nil {
-		t.Fatal("checkRelease(future timestamp) error = nil, want blocked")
-	}
-}
-
-func TestCooldownCheckReleaseTrustedOwnersHint(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		repo hostOwner
-		want string
-	}{
-		{name: "github.com suggests bare owner", repo: hostOwner{owner: "cli"}, want: `add "cli" to trustedOwners`},
-		{name: "ghe host suggests host/owner entry", repo: hostOwner{host: "ACME.ghe.com", owner: "acme"}, want: `add "acme.ghe.com/acme" to trustedOwners`},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			settings := resolveCooldownSettings(&cobra.Command{}, &config.AppConfig{Cooldown: 10})
-			err := settings.policyFor(tt.repo).checkRelease(&github.Release{TagName: "v1.1.0", PublishedAt: time.Now().Add(-2 * 24 * time.Hour)})
-			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("checkRelease() error = %v, want hint %q", err, tt.want)
-			}
-		})
-	}
-}
-
-func TestCooldownCheckAsset(t *testing.T) {
-	policy := testPolicy(10)
-	rel := &github.Release{TagName: "v1.0.0", PublishedAt: daysAgo(60)}
-
-	tests := []struct {
-		name    string
-		asset   github.Asset
-		wantErr string
-	}{
-		{name: "asset updated recently after publish", asset: github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(1)}, wantErr: "tampering"},
-		{name: "asset updated long ago", asset: github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(50)}, wantErr: ""},
-		{name: "created-at fallback when updated missing", asset: github.Asset{Name: "tool.tar.gz", CreatedAt: daysAgo(1)}, wantErr: "tampering"},
-		{name: "no timestamps", asset: github.Asset{Name: "tool.tar.gz"}, wantErr: ""},
-		{name: "asset time before publish", asset: github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(70)}, wantErr: ""},
-	}
-
-	for _, tt := range tests {
-		err := policy.checkAsset(rel, tt.asset)
-		if tt.wantErr == "" {
-			if err != nil {
-				t.Fatalf("%s: checkAsset() error = %v, want nil", tt.name, err)
-			}
-			continue
-		}
-		if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-			t.Fatalf("%s: checkAsset() error = %v, want substring %q", tt.name, err, tt.wantErr)
-		}
-	}
-
-	if err := testPolicy(0).checkAsset(rel, github.Asset{Name: "tool.tar.gz", UpdatedAt: daysAgo(1)}); err != nil {
-		t.Fatalf("checkAsset(disabled policy) error = %v, want nil", err)
-	}
-}
-
-func TestFindCooldownFallback(t *testing.T) {
-	policy := testPolicy(10)
-
-	releases := []github.Release{
-		{TagName: "v1.4.0", PublishedAt: daysAgo(2)},
-		{TagName: "v1.4.0-rc1", PublishedAt: daysAgo(20), Prerelease: true},
-		{TagName: "v1.3.9", PublishedAt: daysAgo(20), Draft: true},
-		{TagName: "v1.3.5"},
-		{TagName: "v1.3.2", PublishedAt: daysAgo(15)},
-		{TagName: "v1.3.0", PublishedAt: daysAgo(40)},
-	}
-
-	got, err := findCooldownFallback(releases, "cli", "tool", policy)
-	if err != nil {
-		t.Fatalf("findCooldownFallback() error: %v", err)
-	}
-	if got.TagName != "v1.3.2" {
-		t.Fatalf("findCooldownFallback() = %s, want v1.3.2 (first eligible, skipping fresh/prerelease/draft/undated)", got.TagName)
-	}
-
-	noneEligible := []github.Release{{TagName: "v1.0.0", PublishedAt: daysAgo(1)}}
-	if _, err := findCooldownFallback(noneEligible, "cli", "tool", policy); err == nil || !strings.Contains(err.Error(), "satisfies the 10-day cooldown") {
-		t.Fatalf("findCooldownFallback(none eligible) error = %v, want no-eligible-release error", err)
-	}
-}
-
-func TestUpgradeFallbackIsNewer(t *testing.T) {
-	// Most-recent-first publish order, mixing semver and date-based tags.
-	releases := []github.Release{
-		{TagName: "build-2026-07-04"},
-		{TagName: "build-2026-07-03"},
-		{TagName: "v1.4.0"},
-		{TagName: "build-2026-06-20"},
-		{TagName: "v1.3.2"},
-	}
-
-	tests := []struct {
-		name       string
-		fallback   string
-		currentTag string
-		want       bool
-	}{
-		{name: "same tag", fallback: "v1.3.2", currentTag: "v1.3.2", want: false},
-		{name: "semver newer", fallback: "v1.4.0", currentTag: "v1.3.2", want: true},
-		{name: "semver older", fallback: "v1.3.2", currentTag: "v1.4.0", want: false},
-		{name: "semver older than installed prerelease", fallback: "v1.4.0", currentTag: "v1.5.0-rc.1", want: false},
-		{name: "semver release of installed prerelease", fallback: "v1.4.0", currentTag: "v1.4.0-rc.1", want: true},
-		{name: "larger numeric prerelease fallback", fallback: "v1.0.0-100000000000000000000", currentTag: "v1.0.0-90000000000000000000", want: true},
-		{name: "smaller numeric prerelease fallback", fallback: "v1.0.0-90000000000000000000", currentTag: "v1.0.0-100000000000000000000", want: false},
-		{name: "non-semver current published after fallback", fallback: "build-2026-06-20", currentTag: "build-2026-07-03", want: false},
-		{name: "non-semver fallback published after current", fallback: "build-2026-07-03", currentTag: "build-2026-06-20", want: true},
-		{name: "non-semver current not in recent releases", fallback: "build-2026-06-20", currentTag: "build-2025-01-01", want: true},
-		{name: "mixed semver current with non-semver fallback uses publish order", fallback: "build-2026-06-20", currentTag: "v1.4.0", want: false},
-	}
-
-	for _, tt := range tests {
-		got := upgradeFallbackIsNewer(releases, &github.Release{TagName: tt.fallback}, tt.currentTag)
-		if got != tt.want {
-			t.Fatalf("%s: upgradeFallbackIsNewer(%q over %q) = %v, want %v", tt.name, tt.fallback, tt.currentTag, got, tt.want)
-		}
 	}
 }
 
 // newCooldownRootFixture builds a fake client whose latest release v1.4.0 is 2
 // days old and whose list contains an eligible v1.3.2 released 30 days ago.
-// listCalls counts ListReleases invocations.
-func newCooldownRootFixture(t *testing.T, listCalls *int) *fakeReleaseClient {
+func newCooldownRootFixture(t *testing.T) *fakeReleaseClient {
 	t.Helper()
 
 	freshRelease := github.Release{
@@ -330,12 +84,11 @@ func newCooldownRootFixture(t *testing.T, listCalls *int) *fakeReleaseClient {
 			rel := freshRelease
 			return &rel, nil
 		},
-		getReleaseByTag: func(_, _, tag string) (*github.Release, error) {
+		getReleaseByTag: func(_, _, _ string) (*github.Release, error) {
 			rel := freshRelease
 			return &rel, nil
 		},
 		listReleases: func(_, _ string, _ int) ([]github.Release, error) {
-			*listCalls++
 			return []github.Release{freshRelease, oldRelease}, nil
 		},
 		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
@@ -369,9 +122,7 @@ func setupCooldownRootTest(t *testing.T, client releaseClient, cooldownDays int)
 }
 
 func TestRunRootCooldownFallsBackToOlderRelease(t *testing.T) {
-	var listCalls int
-	client := newCooldownRootFixture(t, &listCalls)
-	cmd := setupCooldownRootTest(t, client, 10)
+	cmd := setupCooldownRootTest(t, newCooldownRootFixture(t), 10)
 
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -386,100 +137,10 @@ func TestRunRootCooldownFallsBackToOlderRelease(t *testing.T) {
 	if !strings.HasPrefix(out.String(), wantHeading) {
 		t.Fatalf("runRoot() output = %q, want it to start with %q", out.String(), wantHeading)
 	}
-	if listCalls != 1 {
-		t.Fatalf("ListReleases calls = %d, want 1", listCalls)
-	}
 
 	records := loadHistoryRecords(t)
 	if len(records) != 1 || records[0].Tag != "v1.3.2" {
 		t.Fatalf("history records = %+v, want single v1.3.2 install", records)
-	}
-}
-
-func TestRunRootCooldownEligibleLatestSkipsListCall(t *testing.T) {
-	var listCalls int
-	client := newCooldownRootFixture(t, &listCalls)
-	client.getLatestRelease = func(_, _ string) (*github.Release, error) {
-		return &github.Release{
-			TagName:     "v1.3.2",
-			PublishedAt: time.Now().Add(-30 * 24 * time.Hour),
-			Assets: []github.Asset{{
-				Name:        "tool_linux_amd64",
-				DownloadURL: "https://example.invalid/tool_linux_amd64",
-			}},
-		}, nil
-	}
-	cmd := setupCooldownRootTest(t, client, 10)
-
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-
-	if err := runRoot(cmd, nil); err != nil {
-		t.Fatalf("runRoot() error: %v", err)
-	}
-	if listCalls != 0 {
-		t.Fatalf("ListReleases calls = %d, want 0 when latest is eligible", listCalls)
-	}
-}
-
-func TestRunRootCooldownBlocksExplicitTag(t *testing.T) {
-	var listCalls int
-	client := newCooldownRootFixture(t, &listCalls)
-	cmd := setupCooldownRootTest(t, client, 10)
-	if err := cmd.Flags().Set("tag", "v1.4.0"); err != nil {
-		t.Fatalf("set tag: %v", err)
-	}
-
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-
-	err := runRoot(cmd, nil)
-	if err == nil || !strings.Contains(err.Error(), "--cooldown 0") {
-		t.Fatalf("runRoot() error = %v, want cooldown block with override hint", err)
-	}
-	if listCalls != 0 {
-		t.Fatalf("ListReleases calls = %d, want 0 (no fallback for explicit tag)", listCalls)
-	}
-	if len(loadHistoryRecords(t)) != 0 {
-		t.Fatal("history records exist, want none after blocked install")
-	}
-}
-
-func TestRunRootCooldownFlagZeroInstallsFreshRelease(t *testing.T) {
-	var listCalls int
-	client := newCooldownRootFixture(t, &listCalls)
-	cmd := setupCooldownRootTest(t, client, 10)
-	if err := cmd.Flags().Set("cooldown", "0"); err != nil {
-		t.Fatalf("set cooldown: %v", err)
-	}
-
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-
-	if err := runRoot(cmd, nil); err != nil {
-		t.Fatalf("runRoot() error: %v", err)
-	}
-	records := loadHistoryRecords(t)
-	if len(records) != 1 || records[0].Tag != "v1.4.0" {
-		t.Fatalf("history records = %+v, want fresh v1.4.0 install with cooldown disabled", records)
-	}
-}
-
-func TestRunRootCooldownTrustedOwnerInstallsFreshRelease(t *testing.T) {
-	var listCalls int
-	client := newCooldownRootFixture(t, &listCalls)
-	cmd := setupCooldownRootTest(t, client, 10)
-	cfgViper.Set("trustedOwners", []string{"CLI"})
-
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-
-	if err := runRoot(cmd, nil); err != nil {
-		t.Fatalf("runRoot() error: %v", err)
-	}
-	records := loadHistoryRecords(t)
-	if len(records) != 1 || records[0].Tag != "v1.4.0" {
-		t.Fatalf("history records = %+v, want fresh v1.4.0 install for trusted owner", records)
 	}
 }
 
@@ -495,9 +156,7 @@ func TestRunRootCooldownTrustedOwnerScopedToHost(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var listCalls int
-			client := newCooldownRootFixture(t, &listCalls)
-			cmd := setupCooldownRootTest(t, client, 10)
+			cmd := setupCooldownRootTest(t, newCooldownRootFixture(t), 10)
 			cfgViper.Set("trustedOwners", tt.trusted)
 			for flag, value := range map[string]string{"host": "acme.ghe.com", "tag": "v1.4.0"} {
 				if err := cmd.Flags().Set(flag, value); err != nil {
@@ -525,8 +184,7 @@ func TestRunRootCooldownTrustedOwnerScopedToHost(t *testing.T) {
 }
 
 func TestRunRootCooldownBlocksReuploadedAsset(t *testing.T) {
-	var listCalls int
-	client := newCooldownRootFixture(t, &listCalls)
+	client := newCooldownRootFixture(t)
 	client.getLatestRelease = func(_, _ string) (*github.Release, error) {
 		return &github.Release{
 			TagName:     "v1.3.2",
@@ -539,9 +197,7 @@ func TestRunRootCooldownBlocksReuploadedAsset(t *testing.T) {
 		}, nil
 	}
 	cmd := setupCooldownRootTest(t, client, 10)
-
-	var out bytes.Buffer
-	cmd.SetOut(&out)
+	cmd.SetOut(&bytes.Buffer{})
 
 	err := runRoot(cmd, nil)
 	if err == nil || !strings.Contains(err.Error(), "tampering") || !strings.Contains(err.Error(), "tool_linux_amd64") {
@@ -553,9 +209,7 @@ func TestRunRootCooldownBlocksReuploadedAsset(t *testing.T) {
 }
 
 func TestRunRootCooldownFallbackJSONReport(t *testing.T) {
-	var listCalls int
-	client := newCooldownRootFixture(t, &listCalls)
-	cmd := setupCooldownRootTest(t, client, 10)
+	cmd := setupCooldownRootTest(t, newCooldownRootFixture(t), 10)
 	if err := cmd.Flags().Set("format", "json"); err != nil {
 		t.Fatalf("set format: %v", err)
 	}
@@ -582,148 +236,106 @@ func TestRunRootCooldownFallbackJSONReport(t *testing.T) {
 	}
 }
 
-func cooldownUpgradeSettings(days int) cooldownSettings {
-	return cooldownSettings{days: days, source: "config", now: time.Now}
-}
-
-func TestResolveUpgradeReleaseCooldownFallback(t *testing.T) {
-	client := &fakeReleaseClient{
+// staticReleaseClient serves the latest release and a release list.
+func staticReleaseClient(latest github.Release, list ...github.Release) *fakeReleaseClient {
+	return &fakeReleaseClient{
 		getLatestRelease: func(_, _ string) (*github.Release, error) {
-			return &github.Release{TagName: "v1.4.0", PublishedAt: time.Now().Add(-2 * 24 * time.Hour)}, nil
+			rel := latest
+			return &rel, nil
 		},
 		listReleases: func(_, _ string, _ int) ([]github.Release, error) {
-			return []github.Release{
-				{TagName: "v1.4.0", PublishedAt: time.Now().Add(-2 * 24 * time.Hour)},
-				{TagName: "v1.3.2", PublishedAt: time.Now().Add(-30 * 24 * time.Hour)},
-			}, nil
+			return list, nil
 		},
-	}
-	rec := &history.Record{Owner: "cli", Repo: "tool", Tag: "v1.2.0"}
-
-	cmd := &cobra.Command{}
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-
-	release, unchanged, err := resolveUpgradeRelease(cmd, client, rec, cooldownUpgradeSettings(10).policyFor(hostOwner{owner: "cli"}))
-	if err != nil {
-		t.Fatalf("resolveUpgradeRelease() error: %v", err)
-	}
-	if unchanged || release == nil || release.TagName != "v1.3.2" {
-		t.Fatalf("resolveUpgradeRelease() = (%+v, %v), want fallback v1.3.2", release, unchanged)
-	}
-	if !strings.Contains(out.String(), "falling back to v1.3.2") {
-		t.Fatalf("resolveUpgradeRelease() output = %q, want fallback message", out.String())
 	}
 }
 
-func TestResolveUpgradeReleaseCooldownAlreadyAtNewestEligible(t *testing.T) {
-	client := &fakeReleaseClient{
-		getLatestRelease: func(_, _ string) (*github.Release, error) {
-			return &github.Release{TagName: "v1.4.0", PublishedAt: time.Now().Add(-2 * 24 * time.Hour)}, nil
+func TestResolveUpgradeReleaseRendersDecision(t *testing.T) {
+	t.Parallel()
+
+	ago := func(days int) time.Time { return time.Now().Add(-time.Duration(days) * 24 * time.Hour) }
+	fresh := github.Release{TagName: "v1.4.0", PublishedAt: ago(2)}
+	old := github.Release{TagName: "v1.3.2", PublishedAt: ago(30)}
+
+	tests := []struct {
+		name       string
+		rec        history.Record
+		client     *fakeReleaseClient
+		wantTag    string
+		wantOutput string
+	}{
+		{
+			name:       "already latest",
+			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.3.2"},
+			client:     staticReleaseClient(old),
+			wantOutput: "Already at latest version (v1.3.2)\n",
 		},
-		listReleases: func(_, _ string, _ int) ([]github.Release, error) {
-			return []github.Release{
-				{TagName: "v1.4.0", PublishedAt: time.Now().Add(-2 * 24 * time.Hour)},
-				{TagName: "v1.3.2", PublishedAt: time.Now().Add(-30 * 24 * time.Hour)},
-			}, nil
+		{
+			name:       "installed newer than latest",
+			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v2.0.0-rc.1"},
+			client:     staticReleaseClient(old),
+			wantOutput: "Installed v2.0.0-rc.1 is newer than the latest release (v1.3.2); not downgrading\n",
 		},
-	}
-	rec := &history.Record{Owner: "cli", Repo: "tool", Tag: "v1.3.2"}
-
-	cmd := &cobra.Command{}
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-
-	release, unchanged, err := resolveUpgradeRelease(cmd, client, rec, cooldownUpgradeSettings(10).policyFor(hostOwner{owner: "cli"}))
-	if err != nil {
-		t.Fatalf("resolveUpgradeRelease() error: %v", err)
-	}
-	if !unchanged || release != nil {
-		t.Fatalf("resolveUpgradeRelease() = (%+v, %v), want unchanged", release, unchanged)
-	}
-	if !strings.Contains(out.String(), "already at newest eligible version (v1.3.2)") {
-		t.Fatalf("resolveUpgradeRelease() output = %q, want newest-eligible message", out.String())
-	}
-}
-
-func TestResolveUpgradeReleaseCooldownNonSemverNoDowngrade(t *testing.T) {
-	// The installed date-tagged release is itself still fresh (installed via
-	// an earlier override); the fallback must not downgrade past it.
-	client := &fakeReleaseClient{
-		getLatestRelease: func(_, _ string) (*github.Release, error) {
-			return &github.Release{TagName: "build-2026-07-04", PublishedAt: time.Now().Add(-1 * 24 * time.Hour)}, nil
+		{
+			name:       "fallback release",
+			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.2.0"},
+			client:     staticReleaseClient(fresh, fresh, old),
+			wantTag:    "v1.3.2",
+			wantOutput: "release v1.4.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.3.2\n",
 		},
-		listReleases: func(_, _ string, _ int) ([]github.Release, error) {
-			return []github.Release{
-				{TagName: "build-2026-07-04", PublishedAt: time.Now().Add(-1 * 24 * time.Hour)},
-				{TagName: "build-2026-07-03", PublishedAt: time.Now().Add(-2 * 24 * time.Hour)},
-				{TagName: "build-2026-06-20", PublishedAt: time.Now().Add(-15 * 24 * time.Hour)},
-			}, nil
+		{
+			name:       "already at newest eligible",
+			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.3.2"},
+			client:     staticReleaseClient(fresh, fresh, old),
+			wantOutput: "latest v1.4.0 is in the 10-day cooldown; already at newest eligible version (v1.3.2)\n",
 		},
-	}
-	rec := &history.Record{Owner: "cli", Repo: "tool", Tag: "build-2026-07-03"}
-
-	cmd := &cobra.Command{}
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-
-	release, unchanged, err := resolveUpgradeRelease(cmd, client, rec, cooldownUpgradeSettings(10).policyFor(hostOwner{owner: "cli"}))
-	if err != nil {
-		t.Fatalf("resolveUpgradeRelease() error: %v", err)
-	}
-	if !unchanged || release != nil {
-		t.Fatalf("resolveUpgradeRelease() = (%+v, %v), want unchanged instead of downgrade to build-2026-06-20", release, unchanged)
-	}
-	if !strings.Contains(out.String(), "already at newest eligible version (build-2026-07-03)") {
-		t.Fatalf("resolveUpgradeRelease() output = %q, want newest-eligible message", out.String())
-	}
-}
-
-func TestResolveUpgradeReleaseCooldownNothingEligible(t *testing.T) {
-	client := &fakeReleaseClient{
-		getLatestRelease: func(_, _ string) (*github.Release, error) {
-			return &github.Release{TagName: "v1.4.0", PublishedAt: time.Now().Add(-2 * 24 * time.Hour)}, nil
+		{
+			name:       "patch pin",
+			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "latest", PinLevel: history.PinPatch},
+			client:     &fakeReleaseClient{},
+			wantOutput: "Pin policy: patch (locked to exact release latest)\n",
 		},
-		listReleases: func(_, _ string, _ int) ([]github.Release, error) {
-			return []github.Release{{TagName: "v1.4.0", PublishedAt: time.Now().Add(-2 * 24 * time.Hour)}}, nil
+		{
+			name:       "minor pin blocked by cooldown",
+			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMinor},
+			client:     staticReleaseClient(github.Release{}, github.Release{TagName: "v1.2.5", PublishedAt: ago(1)}),
+			wantOutput: "Pin policy: minor (allows v1.2.x)\nno newer eligible release found (1 blocked by 10-day cooldown)\n",
+		},
+		{
+			name:       "major pin without newer release",
+			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMajor},
+			client:     staticReleaseClient(github.Release{}),
+			wantOutput: "Pin policy: major (allows v1.x)\nno newer eligible release found\n",
+		},
+		{
+			name:       "major pin upgrade",
+			rec:        history.Record{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMajor},
+			client:     staticReleaseClient(github.Release{}, old),
+			wantTag:    "v1.3.2",
+			wantOutput: "Pin policy: major (allows v1.x)\n",
 		},
 	}
-	rec := &history.Record{Owner: "cli", Repo: "tool", Tag: "v1.2.0"}
 
-	cmd := &cobra.Command{}
-	var out bytes.Buffer
-	cmd.SetOut(&out)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	_, _, err := resolveUpgradeRelease(cmd, client, rec, cooldownUpgradeSettings(10).policyFor(hostOwner{owner: "cli"}))
-	if err == nil || !strings.Contains(err.Error(), "satisfies the 10-day cooldown") {
-		t.Fatalf("resolveUpgradeRelease() error = %v, want no-eligible-release error", err)
-	}
-}
-
-func TestResolveUpgradeReleasePinMinorBlockedByCooldown(t *testing.T) {
-	client := &fakeReleaseClient{
-		listReleases: func(_, _ string, _ int) ([]github.Release, error) {
-			return []github.Release{
-				{TagName: "v1.2.5", PublishedAt: time.Now().Add(-1 * 24 * time.Hour)},
-				{TagName: "v1.2.3", PublishedAt: time.Now().Add(-30 * 24 * time.Hour)},
-			}, nil
-		},
-	}
-	rec := &history.Record{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMinor}
-
-	cmd := &cobra.Command{}
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-
-	release, unchanged, err := resolveUpgradeRelease(cmd, client, rec, cooldownUpgradeSettings(10).policyFor(hostOwner{owner: "cli"}))
-	if err != nil {
-		t.Fatalf("resolveUpgradeRelease() error: %v", err)
-	}
-	if !unchanged || release != nil {
-		t.Fatalf("resolveUpgradeRelease() = (%+v, %v), want unchanged", release, unchanged)
-	}
-	if !strings.Contains(out.String(), "no newer eligible release found (1 blocked by 10-day cooldown)") {
-		t.Fatalf("resolveUpgradeRelease() output = %q, want blocked-by-cooldown message", out.String())
+			var out bytes.Buffer
+			resolver := resolve.New(tt.client, resolve.Settings{Days: 10, Now: time.Now})
+			release, unchanged, err := resolveUpgradeRelease(&out, resolver, &tt.rec)
+			if err != nil {
+				t.Fatalf("resolveUpgradeRelease() error: %v", err)
+			}
+			gotTag := ""
+			if release != nil {
+				gotTag = release.TagName
+			}
+			if gotTag != tt.wantTag || unchanged != (tt.wantTag == "") {
+				t.Fatalf("resolveUpgradeRelease() = (%q, unchanged %v), want %q", gotTag, unchanged, tt.wantTag)
+			}
+			if out.String() != tt.wantOutput {
+				t.Fatalf("resolveUpgradeRelease() output = %q, want %q", out.String(), tt.wantOutput)
+			}
+		})
 	}
 }
 
@@ -761,15 +373,14 @@ func TestUpgradeRecordCooldownTrustedOwnerScopedToHost(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var listCalls int
-			cfg, cmd, out, store := setupCooldownUpgradeTest(t, newCooldownRootFixture(t, &listCalls), func() {
+			cfg, cmd, out, store := setupCooldownUpgradeTest(t, newCooldownRootFixture(t), func() {
 				cfgViper.Set("cooldown", 10)
 				cfgViper.Set("trustedOwners", []string{"cli"})
 			})
 			rec := newHistoryRecord("id-1", "cli", "tool", "v1.2.0", "tool_linux_amd64", "tool", "/usr/local/bin/tool")
 			rec.Host = tt.host
 
-			if _, err := upgradeRecord(cmd, store, cfg, &rec, true, resolveCooldownSettings(cmd, cfg)); err != nil {
+			if _, err := upgradeRecord(cmd, store, cfg, &rec, true, cooldownSettings(cmd, cfg)); err != nil {
 				t.Fatalf("upgradeRecord() error: %v", err)
 			}
 			if got := strings.Contains(out.String(), "falling back to v1.3.2"); got != tt.wantFallback {
@@ -797,7 +408,7 @@ func TestUpgradeRecordCooldownBlocksReuploadedAsset(t *testing.T) {
 	rec := newHistoryRecord("id-1", "cli", "tool", "v1.2.0", "tool_linux_amd64", "tool", "/usr/local/bin/tool")
 
 	// Dry-run must also refuse: the check runs before the dry-run branch.
-	_, err := upgradeRecord(cmd, store, cfg, &rec, true, cooldownUpgradeSettings(10))
+	_, err := upgradeRecord(cmd, store, cfg, &rec, true, resolve.Settings{Days: 10, Now: time.Now})
 	if err == nil || !strings.Contains(err.Error(), "tampering") {
 		t.Fatalf("upgradeRecord() error = %v, want asset tamper refusal", err)
 	}

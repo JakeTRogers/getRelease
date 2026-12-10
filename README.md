@@ -215,7 +215,7 @@ trustedOwners:
 getRelease config set trustedOwners '["JakeTRogers","acme.ghe.com/acme"]'
 ```
 
-Malformed entries (such as `a/b/c`, `/owner`, `host/`, or an unsupported host) are ignored with a warning. When the cooldown blocks a release, the error names the exact entry that would exempt its owner.
+`config set trustedOwners` rejects a malformed entry (such as `a/b/c`, `/owner`, `host/`, or an unsupported host) and leaves the config unchanged. A malformed entry already in the config file is ignored with a warning. When the cooldown blocks a release, the error names the exact entry that would exempt its owner.
 
 ## Authentication
 

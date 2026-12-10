@@ -244,6 +244,59 @@ func TestConfigSetPersistsOnlyTheKey(t *testing.T) {
 	}
 }
 
+func TestConfigSetTrustedOwners(t *testing.T) {
+	tests := []struct {
+		name     string
+		value    string
+		wantErr  string
+		wantFile string
+	}{
+		{name: "valid entries are saved", value: `["cli","acme.ghe.com/acme"]`, wantFile: "trustedOwners:\n    - cli\n    - acme.ghe.com/acme\n"},
+		{name: "too many segments rejected", value: "cli,a/b/c", wantErr: `invalid trustedOwners entry "a/b/c": want owner or host/owner`},
+		{name: "unsupported host rejected", value: "example.com/owner", wantErr: `invalid trustedOwners entry "example.com/owner": unsupported GitHub host`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "xdg-config"))
+			useTestCommandDeps(t, nil)
+			if err := internalconfig.Init(cfgViper); err != nil {
+				t.Fatalf("config.Init() error: %v", err)
+			}
+
+			configSetCmd.SetOut(&bytes.Buffer{})
+			err := configSetCmd.RunE(configSetCmd, []string{"trustedOwners", tt.value})
+
+			cfgPath, pathErr := internalconfig.ConfigFilePath()
+			if pathErr != nil {
+				t.Fatal(pathErr)
+			}
+			data, readErr := os.ReadFile(cfgPath)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("config set trustedOwners error = %v, want %q", err, tt.wantErr)
+				}
+				if code := reportError(&bytes.Buffer{}, err); code != 1 {
+					t.Fatalf("exit status = %d, want 1", code)
+				}
+				if readErr == nil {
+					t.Fatalf("config file = %q, want it left unwritten", data)
+				}
+				if got := cfgViper.GetStringSlice("trustedOwners"); len(got) != 0 {
+					t.Fatalf("trustedOwners in memory = %v, want unchanged", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("config set trustedOwners error: %v", err)
+			}
+			if readErr != nil || string(data) != tt.wantFile {
+				t.Fatalf("config file = %q (%v), want %q", data, readErr, tt.wantFile)
+			}
+		})
+	}
+}
+
 func TestConfigResetKeyRemovesItFromFile(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "xdg-config"))
 	useTestCommandDeps(t, nil)

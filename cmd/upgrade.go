@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/history"
 	"github.com/JakeTRogers/getRelease/internal/platform"
+	"github.com/JakeTRogers/getRelease/internal/resolve"
 	"github.com/JakeTRogers/getRelease/internal/selector"
 	"github.com/JakeTRogers/getRelease/internal/semver"
 )
@@ -122,7 +124,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("loading history: %w", err)
 	}
 
-	cds := resolveCooldownSettings(cmd, cfg)
+	cds := cooldownSettings(cmd, cfg)
 
 	if upgradeAll {
 		return runUpgradeAll(cmd, store, cfg, dryRun, cds)
@@ -137,7 +139,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	return err
 }
 
-func runUpgradeAll(cmd *cobra.Command, store *history.Store, cfg *config.AppConfig, dryRun bool, cds cooldownSettings) error {
+func runUpgradeAll(cmd *cobra.Command, store *history.Store, cfg *config.AppConfig, dryRun bool, cds resolve.Settings) error {
 	records := presentHistoryRecords(store.Records())
 	skippedMissing := len(store.Records()) - len(records)
 	if len(records) == 0 {
@@ -283,14 +285,13 @@ func packageLabel(rec history.Record) string {
 	return rec.Host + "/" + rec.Owner + "/" + rec.Repo
 }
 
-func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConfig, rec *history.Record, dryRun bool, cds cooldownSettings) (bool, error) {
+func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConfig, rec *history.Record, dryRun bool, cds resolve.Settings) (bool, error) {
 	if rec == nil {
 		return false, errors.New("internal: no history record resolved")
 	}
 
 	owner := rec.Owner
 	repo := rec.Repo
-	policy := cds.policyFor(hostOwner{host: rec.Host, owner: owner})
 
 	// Target the host the package was originally installed from (empty
 	// means github.com).
@@ -298,7 +299,8 @@ func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 	if err != nil {
 		return false, err
 	}
-	release, unchanged, err := resolveUpgradeRelease(cmd, client, rec, policy)
+	resolver := resolve.New(client, cds)
+	release, unchanged, err := resolveUpgradeRelease(cmd.OutOrStdout(), resolver, rec)
 	if err != nil {
 		return false, err
 	}
@@ -340,7 +342,7 @@ func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 		}
 	}
 
-	if err := policy.checkAsset(release, chosen); err != nil {
+	if err := resolver.CheckAsset(rec.Host, owner, release, chosen); err != nil {
 		return false, err
 	}
 
@@ -457,161 +459,59 @@ func upgradeRecord(cmd *cobra.Command, store *history.Store, cfg *config.AppConf
 	return true, nil
 }
 
-func resolveUpgradeRelease(cmd *cobra.Command, client releaseClient, rec *history.Record, policy cooldownPolicy) (*github.Release, bool, error) {
-	owner := rec.Owner
-	repo := rec.Repo
+// resolveUpgradeRelease resolves the Release to upgrade rec to and reports
+// the decision on w. It returns unchanged when rec stays at its Release.
+func resolveUpgradeRelease(w io.Writer, resolver resolve.Resolver, rec *history.Record) (release *github.Release, unchanged bool, err error) {
+	resolution, err := resolver.Upgrade(*rec)
+	if err != nil {
+		return nil, false, err
+	}
 
-	switch rec.PinLevel {
-	case history.PinNone:
-		release, err := client.GetLatestRelease(owner, repo)
-		if err != nil {
-			return nil, false, err
-		}
-
-		if release.TagName == rec.Tag {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Already at latest version (%s)\n", rec.Tag); err != nil {
-				return nil, false, fmt.Errorf("writing current-version message: %w", err)
-			}
-			return nil, true, nil
-		}
-		// The installed release can be newer than "latest", e.g. a
-		// prerelease installed with --tag; upgrading would downgrade it.
-		if c, ok := semver.CompareTags(release.TagName, rec.Tag); ok && c < 0 {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Installed %s is newer than the latest release (%s); not downgrading\n", rec.Tag, release.TagName); err != nil {
-				return nil, false, fmt.Errorf("writing newer-installed message: %w", err)
-			}
-			return nil, true, nil
-		}
-
-		if policy.enabled() && !policy.releaseEligible(release) {
-			releases, err := client.ListReleases(owner, repo, 100)
-			if err != nil {
-				return nil, false, err
-			}
-			fallback, err := findCooldownFallback(releases, owner, repo, policy)
-			if err != nil {
-				return nil, false, err
-			}
-			if !upgradeFallbackIsNewer(releases, fallback, rec.Tag) {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "latest %s is in the %d-day cooldown; already at newest eligible version (%s)\n", release.TagName, policy.days, rec.Tag); err != nil {
-					return nil, false, fmt.Errorf("writing cooldown unchanged message: %w", err)
-				}
-				return nil, true, nil
-			}
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "release %s is %d day(s) old, cooldown is %d days — falling back to %s\n", release.TagName, policy.ageDays(release.PublishedAt), policy.days, fallback.TagName); err != nil {
-				return nil, false, fmt.Errorf("writing cooldown fallback message: %w", err)
-			}
-			return fallback, false, nil
-		}
-
-		return release, false, nil
-
-	case history.PinPatch:
-		allowance := pinAllowanceDescription(rec.PinLevel, semver.Version{})
-		slog.Info("pin policy active", "owner", owner, "repo", repo, "level", rec.PinLevel, "tag", rec.Tag, "allowance", allowance)
-		if _, err := fmt.Fprintln(cmd.OutOrStdout(), pinPolicySummary(rec.PinLevel, rec.Tag, semver.Version{})); err != nil {
+	if rec.PinLevel != history.PinNone {
+		// Pin levels other than patch have already proved semver-parsable;
+		// a patch pin's summary does not use the version.
+		version, _ := semver.Parse(rec.Tag)
+		slog.Info("pin policy active", "owner", rec.Owner, "repo", rec.Repo, "level", rec.PinLevel, "tag", rec.Tag, "allowance", pinAllowanceDescription(rec.PinLevel, version))
+		if _, err := fmt.Fprintln(w, pinPolicySummary(rec.PinLevel, rec.Tag, version)); err != nil {
 			return nil, false, fmt.Errorf("writing pin policy message: %w", err)
+		}
+	}
+
+	if u := resolution.Unchanged; u != nil {
+		if msg := unchangedMessage(rec.Tag, u); msg != "" {
+			if _, err := fmt.Fprintln(w, msg); err != nil {
+				return nil, false, fmt.Errorf("writing unchanged upgrade message: %w", err)
+			}
 		}
 		return nil, true, nil
-
-	case history.PinMinor, history.PinMajor:
-		currentVersion, err := semver.Parse(rec.Tag)
-		if err != nil {
-			return nil, false, fmt.Errorf("parse pinned version %q for %s/%s: %w", rec.Tag, owner, repo, err)
-		}
-
-		allowance := pinAllowanceDescription(rec.PinLevel, currentVersion)
-		slog.Info("pin policy active", "owner", owner, "repo", repo, "level", rec.PinLevel, "tag", rec.Tag, "allowance", allowance)
-		if _, err := fmt.Fprintln(cmd.OutOrStdout(), pinPolicySummary(rec.PinLevel, rec.Tag, currentVersion)); err != nil {
-			return nil, false, fmt.Errorf("writing pin policy message: %w", err)
-		}
-
-		releases, err := client.ListReleases(owner, repo, 100)
-		if err != nil {
-			return nil, false, err
-		}
-
-		bestIndex := -1
-		var bestVersion semver.Version
-		blockedByCooldown := 0
-		for i := range releases {
-			release := releases[i]
-			if release.TagName == rec.Tag || release.Draft || release.Prerelease {
-				continue
-			}
-			if policy.enabled() && !policy.releaseEligible(&release) {
-				slog.Debug("skipping release inside cooldown", "owner", owner, "repo", repo, "tag", release.TagName, "cooldownDays", policy.days)
-				blockedByCooldown++
-				continue
-			}
-
-			version, err := semver.Parse(release.TagName)
-			if err != nil {
-				slog.Debug("skipping non-semver release tag", "owner", owner, "repo", repo, "tag", release.TagName, "err", err)
-				continue
-			}
-			if version.Compare(currentVersion) <= 0 {
-				continue
-			}
-
-			allowed := false
-			switch rec.PinLevel {
-			case history.PinMinor:
-				allowed = version.SameMinor(currentVersion)
-			case history.PinMajor:
-				allowed = version.SameMajor(currentVersion)
-			}
-			if !allowed {
-				continue
-			}
-
-			if bestIndex == -1 || version.Compare(bestVersion) > 0 {
-				bestIndex = i
-				bestVersion = version
-			}
-		}
-
-		if bestIndex == -1 {
-			msg := "no newer eligible release found"
-			if blockedByCooldown > 0 {
-				msg = fmt.Sprintf("no newer eligible release found (%d blocked by %d-day cooldown)", blockedByCooldown, policy.days)
-			}
-			if _, err := fmt.Fprintln(cmd.OutOrStdout(), msg); err != nil {
-				return nil, false, fmt.Errorf("writing unchanged pin message: %w", err)
-			}
-			return nil, true, nil
-		}
-
-		return &releases[bestIndex], false, nil
-
-	default:
-		return nil, false, fmt.Errorf("unsupported pin level %q for %s/%s", rec.PinLevel, owner, repo)
 	}
+
+	if skipped := resolution.Fallback; skipped != nil {
+		if _, err := fmt.Fprintln(w, fallbackMessage(skipped, resolution.Release.TagName)); err != nil {
+			return nil, false, fmt.Errorf("writing cooldown fallback message: %w", err)
+		}
+	}
+	return resolution.Release, false, nil
 }
 
-// upgradeFallbackIsNewer reports whether a cooldown fallback release is an
-// actual upgrade over the currently installed tag. Semver tags, including
-// prereleases, are compared by precedence; otherwise the release list's
-// publish order (most-recent-first) decides, so a non-semver fallback never
-// downgrades an installed release that was published after it.
-func upgradeFallbackIsNewer(releases []github.Release, fallback *github.Release, currentTag string) bool {
-	if fallback.TagName == currentTag {
-		return false
-	}
-	if c, ok := semver.CompareTags(fallback.TagName, currentTag); ok {
-		return c > 0
-	}
-	for i := range releases {
-		switch releases[i].TagName {
-		case currentTag:
-			return false
-		case fallback.TagName:
-			return true
+// unchangedMessage explains why a Package at currentTag is not upgraded, or
+// returns "" when the pin policy summary already says it.
+func unchangedMessage(currentTag string, u *resolve.Unchanged) string {
+	switch u.Reason {
+	case resolve.AlreadyLatest:
+		return fmt.Sprintf("Already at latest version (%s)", currentTag)
+	case resolve.NewerThanLatest:
+		return fmt.Sprintf("Installed %s is newer than the latest release (%s); not downgrading", currentTag, u.Latest)
+	case resolve.NewestEligible:
+		return fmt.Sprintf("latest %s is in the %d-day cooldown; already at newest eligible version (%s)", u.Latest, u.CooldownDays, currentTag)
+	case resolve.NoNewerAllowed:
+		if u.BlockedByCooldown > 0 {
+			return fmt.Sprintf("no newer eligible release found (%d blocked by %d-day cooldown)", u.BlockedByCooldown, u.CooldownDays)
 		}
+		return "no newer eligible release found"
+	default:
+		return ""
 	}
-	// The current tag is not among the recent releases; assume the fallback
-	// supersedes it.
-	return true
 }
 
 // buildArchiveUpgradeMappings maps each recorded binary to a file in the new

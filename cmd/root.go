@@ -22,6 +22,7 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/history"
 	"github.com/JakeTRogers/getRelease/internal/platform"
+	"github.com/JakeTRogers/getRelease/internal/resolve"
 	"github.com/JakeTRogers/getRelease/internal/selector"
 )
 
@@ -391,36 +392,22 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	policy := resolveCooldownSettings(cmd, cfg).policyFor(hostOwner{host: host, owner: owner})
-	var rel *github.Release
+	resolver := resolve.New(client, cooldownSettings(cmd, cfg))
+	var resolution resolve.Resolution
 	if tag != "" {
-		rel, err = client.GetReleaseByTag(owner, repo, tag)
-		if err != nil {
-			return err
-		}
-		if err := policy.checkRelease(rel); err != nil {
-			return err
-		}
+		resolution, err = resolver.Tag(host, owner, repo, tag)
 	} else {
-		rel, err = client.GetLatestRelease(owner, repo)
-		if err != nil {
-			return err
-		}
-		if policy.enabled() && !policy.releaseEligible(rel) {
-			releases, err := client.ListReleases(owner, repo, 100)
-			if err != nil {
-				return err
-			}
-			fallback, err := findCooldownFallback(releases, owner, repo, policy)
-			if err != nil {
-				return err
-			}
-			result.Cooldown = &cooldownReport{
-				Days:           policy.days,
-				SkippedTag:     rel.TagName,
-				SkippedAgeDays: policy.ageDays(rel.PublishedAt),
-			}
-			rel = fallback
+		resolution, err = resolver.Latest(host, owner, repo)
+	}
+	if err != nil {
+		return err
+	}
+	rel := resolution.Release
+	if skipped := resolution.Fallback; skipped != nil {
+		result.Cooldown = &cooldownReport{
+			Days:           skipped.CooldownDays,
+			SkippedTag:     skipped.Tag,
+			SkippedAgeDays: skipped.AgeDays,
 		}
 	}
 	owner, repo = canonicalRepoName(owner, repo, rel)
@@ -442,8 +429,8 @@ func runRoot(cmd *cobra.Command, args []string) error {
 				return fmt.Errorf("writing tag fallback message: %w", err)
 			}
 		}
-		if cd := result.Cooldown; cd != nil {
-			if _, err := fmt.Fprintf(out, "  release %s is %d day(s) old, cooldown is %d days — falling back to %s\n", cd.SkippedTag, cd.SkippedAgeDays, cd.Days, rel.TagName); err != nil {
+		if skipped := resolution.Fallback; skipped != nil {
+			if _, err := fmt.Fprintf(out, "  %s\n", fallbackMessage(skipped, rel.TagName)); err != nil {
 				return fmt.Errorf("writing cooldown fallback message: %w", err)
 			}
 		}
@@ -491,7 +478,7 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		}
 		selectedAsset = matches[idx]
 	}
-	if err := policy.checkAsset(rel, selectedAsset); err != nil {
+	if err := resolver.CheckAsset(host, owner, rel, selectedAsset); err != nil {
 		return err
 	}
 	result.Asset = selectedAsset
