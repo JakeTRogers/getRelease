@@ -1,3 +1,9 @@
+## v2.0.1 (2026-12-11)
+
+### Fix
+
+- **deps**: bump github.com/charmbracelet/huh from 1.0.0 to 1.0.1
+
 ## v2.0.0 (2026-12-11)
 
 ### BREAKING CHANGE
