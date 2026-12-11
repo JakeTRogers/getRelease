@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -254,7 +255,14 @@ func TestCopyInstaller_ReplacesRunningBinary(t *testing.T) {
 	}
 
 	dst := filepath.Join(t.TempDir(), "running")
-	if err := os.WriteFile(dst, sleepBin, 0o755); err != nil {
+	// A process that a parallel test forks during the write would inherit the
+	// open file, and Linux will not run a file that is open for writing. The
+	// lock keeps any process from being forked until the file is closed. See
+	// golang/go#22315.
+	syscall.ForkLock.RLock()
+	err = os.WriteFile(dst, sleepBin, 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	running := exec.Command(dst, "30")
