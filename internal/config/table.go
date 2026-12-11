@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/JakeTRogers/getRelease/v2/internal/install"
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 )
@@ -30,12 +31,13 @@ var (
 		rule:        expandedPath,
 	})
 
-	// InstallCommand is the command template that installs a Binary, with
-	// {source} and {target} replaced by the paths.
+	// InstallCommand says how a Binary is installed, as install.NewInstaller
+	// reads it: install.Auto, nothing for the built-in copy alone, or a
+	// command template with {source} and {target} replaced by the paths.
 	InstallCommand = declare(declaration[string]{
 		name:        "installCommand",
-		description: "command template for installing binaries",
-		fallback:    "sudo install -m 755 {source} {target}",
+		description: "command template for installing binaries (auto uses sudo only when needed, empty never does)",
+		fallback:    install.Auto,
 	})
 
 	// AutoExtract says whether --download-only extracts archives. Installs

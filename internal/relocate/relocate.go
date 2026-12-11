@@ -275,7 +275,7 @@ func (r running) move(res BinaryResult) BinaryResult {
 	if err != nil {
 		return res.stopped(Failed, fmt.Errorf("resolving %s: %w", res.From, err))
 	}
-	if err := r.Installer.Install(source, res.To); err != nil {
+	if err := install.ForInstalled(r.Installer).Install(source, res.To); err != nil {
 		return res.stopped(Failed, fmt.Errorf("installing %s: %w", res.To, err))
 	}
 	if err := checkIndependentCopy(res.To, old); err != nil {

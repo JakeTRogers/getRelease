@@ -1,6 +1,7 @@
 package install
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,10 @@ func TestNewInstaller(t *testing.T) {
 	inst := NewInstaller("")
 	if _, ok := inst.(*CopyInstaller); !ok {
 		t.Fatalf("expected CopyInstaller for empty command")
+	}
+
+	if inst, ok := NewInstaller("auto").(*AutoInstaller); !ok || inst.Sudo.GOOS != runtime.GOOS {
+		t.Fatalf("NewInstaller(auto) = %#v, want an AutoInstaller for this system", inst)
 	}
 
 	inst2 := NewInstaller("cp {source} {target}")
@@ -324,11 +329,12 @@ func TestValidatePath_DotDotAbsolute(t *testing.T) {
 	}
 }
 
-// installers are the two Installers, the command one with a command that
-// copies.
+// installers are the Installers, the command one with a command that copies and
+// the auto one with a sudo that fails.
 var installers = map[string]Installer{
 	"copy":    &CopyInstaller{},
 	"command": &CommandInstaller{Command: "cp {source} {target}"},
+	"auto":    &AutoInstaller{Sudo: (&fakeSudo{goos: "linux", err: errors.New("sudo ran")}).sudo()},
 }
 
 func writeSource(t *testing.T) string {

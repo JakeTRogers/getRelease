@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 )
 
@@ -16,14 +15,7 @@ import (
 func setupMissingInstallDir(t *testing.T) string {
 	t.Helper()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-	useTestCommandDeps(t, &fakeReleaseClient{
-		getLatestRelease: func(_, _ string) (*github.Release, error) {
-			return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64"}}}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			return writeDownloadedBinary(t, destPath), nil
-		},
-	})
+	useTestCommandDeps(t, latestV2Client(t))
 	binDir := filepath.Join(t.TempDir(), "local", "bin")
 	setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)
 	writeHistoryRecords(t, []history.Package{

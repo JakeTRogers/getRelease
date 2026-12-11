@@ -2,8 +2,11 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/install"
 )
 
 type fakeReleaseClient struct {
@@ -49,9 +53,24 @@ func (f *fakeReleaseClient) DownloadAsset(asset github.Asset, destPath string) (
 	return f.downloadAsset(asset, destPath)
 }
 
+// latestV2Client returns a client on which the latest Release of every
+// repository is v2.0.0, with the one Asset tool_linux_amd64. The Release has no
+// published date, so it only passes with the Cooldown disabled.
+func latestV2Client(t *testing.T) *fakeReleaseClient {
+	return &fakeReleaseClient{
+		getLatestRelease: func(_, _ string) (*github.Release, error) {
+			return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64"}}}, nil
+		},
+		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
+			return writeDownloadedBinary(t, destPath), nil
+		},
+	}
+}
+
 // useTestCommandDeps swaps the seams of deps.go for the test: prompts that
-// take their default, client as the GitHub client when it is not nil, and a
-// config file of the test's own with no environment over it.
+// take their default, client as the GitHub client when it is not nil, a config
+// file of the test's own with no environment over it, and no sudo on PATH. Use
+// useTestSudo for a test that is to have one.
 func useTestCommandDeps(t *testing.T, client releaseClient) {
 	t.Helper()
 
@@ -72,6 +91,14 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	confirmAction = func(_ string, defaultYes bool) (bool, error) {
 		return defaultYes, nil
 	}
+	useSudo(install.Sudo{
+		GOOS:     "linux",
+		LookPath: func(file string) (string, error) { return "", &exec.Error{Name: file, Err: exec.ErrNotFound} },
+		Exec: func(argv ...string) error {
+			t.Errorf("ran %q, want no sudo", argv)
+			return errors.New("no sudo in tests")
+		},
+	})
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	openConfig = func() (*config.Store, error) {
 		return config.Open(configPath, func(string) (string, bool) { return "", false })
@@ -84,6 +111,42 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		newBinaryInstaller = oldInstaller
 		openConfig = oldConfig
 	})
+}
+
+// useSudo makes sudo the one that the installers of the commands under test
+// run, in place of the system's.
+func useSudo(sudo install.Sudo) {
+	newBinaryInstaller = func(command string) install.Installer {
+		installer := install.NewInstaller(command)
+		if auto, ok := installer.(*install.AutoInstaller); ok {
+			auto.Sudo = sudo
+		}
+		return installer
+	}
+}
+
+// useTestSudo puts a sudo on PATH for the commands under test, after
+// useTestCommandDeps. It runs nothing: it copies the file that
+// `sudo install -m 755 <source> <target>` would, into a directory the test made
+// read-only. It returns the commands it was asked to run.
+func useTestSudo(t *testing.T) *[]string {
+	t.Helper()
+
+	ran := &[]string{}
+	useSudo(install.Sudo{
+		GOOS:     "linux",
+		LookPath: func(file string) (string, error) { return "/usr/bin/" + file, nil },
+		Exec: func(argv ...string) error {
+			*ran = append(*ran, strings.Join(argv, " "))
+			source, target := argv[len(argv)-2], argv[len(argv)-1]
+			dir := filepath.Dir(target)
+			if err := os.Chmod(dir, 0o755); err != nil {
+				return err
+			}
+			return errors.Join(install.NewInstaller("").Install(source, target), os.Chmod(dir, 0o555))
+		},
+	})
+	return ran
 }
 
 // testConfigStore opens the config the commands under test read.

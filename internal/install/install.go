@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"unicode"
@@ -79,24 +78,30 @@ func (ci *CommandInstaller) Install(source, target string) error {
 		return dirErr
 	}
 
-	slog.Debug("CommandInstaller executing", "argv", strings.Join(tokens, " "))
-	cmd := exec.Command(tokens[0], tokens[1:]...)
-	out, err := cmd.CombinedOutput()
+	err = execute(tokens...)
+	if err != nil && dirErr != nil {
+		err = fmt.Errorf("%w; %w", err, dirErr)
+	}
+	return err
+}
+
+// execute runs argv without a shell and waits for it to end. The error of a
+// command that fails holds the command and its output.
+func execute(argv ...string) error {
+	line := strings.Join(argv, " ")
+	slog.Debug("executing command", "argv", line)
+	out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+	output := strings.TrimSpace(string(out))
 	if err != nil {
-		outStr := strings.TrimSpace(string(out))
-		err = fmt.Errorf("execute command %q: %w (output: %s)", strings.Join(tokens, " "), err, outStr)
-		if dirErr != nil {
-			err = fmt.Errorf("%w; %w", err, dirErr)
-		}
-		return err
+		return fmt.Errorf("execute command %q: %w (output: %s)", line, err, output)
 	}
 
-	slog.Debug("CommandInstaller completed", "output", strings.TrimSpace(string(out)))
+	slog.Debug("command completed", "output", output)
 	return nil
 }
 
 // CopyInstaller copies the file from source to target and sets mode 0755.
-// This can be used as a fallback when a command-based installer is not desired.
+// It never uses sudo.
 type CopyInstaller struct{}
 
 // Install creates target's directory when it is missing, copies the source
@@ -136,6 +141,11 @@ func (ci *CopyInstaller) Install(source, target string) (err error) {
 	}()
 
 	if err := createDir(filepath.Dir(tgt)); err != nil {
+		// A directory the user may not even look for can be there all the
+		// same, so what they lack is the permission to write to it.
+		if _, statErr := os.Stat(filepath.Dir(tgt)); errors.Is(statErr, fs.ErrPermission) {
+			return writingTarget(err)
+		}
 		return err
 	}
 
@@ -143,7 +153,7 @@ func (ci *CopyInstaller) Install(source, target string) (err error) {
 	// one filesystem and is atomic.
 	tmp, err := os.CreateTemp(filepath.Dir(tgt), "."+filepath.Base(tgt)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
+		return fmt.Errorf("create temp file: %w", writingTarget(err))
 	}
 	tmpPath := tmp.Name()
 	defer func() {
@@ -164,17 +174,21 @@ func (ci *CopyInstaller) Install(source, target string) (err error) {
 		return fmt.Errorf("close temp file: %w", err)
 	}
 	if err := os.Rename(tmpPath, tgt); err != nil {
-		return fmt.Errorf("replace target: %w", err)
+		return fmt.Errorf("replace target: %w", writingTarget(err))
 	}
 
 	slog.Debug("CopyInstaller completed", "target", tgt)
 	return nil
 }
 
-// NewInstaller returns an Installer. If command is empty it returns a CopyInstaller,
-// otherwise it returns a CommandInstaller configured with the provided template.
+// NewInstaller returns the Installer for command: an AutoInstaller when it is
+// Auto, a CopyInstaller when it is empty, and otherwise a CommandInstaller with
+// command as its template.
 func NewInstaller(command string) Installer {
-	if strings.TrimSpace(command) == "" {
+	switch {
+	case IsAuto(command):
+		return &AutoInstaller{Sudo: SystemSudo()}
+	case strings.TrimSpace(command) == "":
 		return &CopyInstaller{}
 	}
 	return &CommandInstaller{Command: command}
@@ -205,7 +219,7 @@ func createDir(dir string) error {
 // createDirCommand returns the command the user can run to create dir,
 // parents included.
 func createDirCommand(dir string) string {
-	if runtime.GOOS == "windows" {
+	if !SystemSudo().Supported() {
 		return `mkdir "` + dir + `"`
 	}
 	return "sudo mkdir -p " + shell.Quote(dir)

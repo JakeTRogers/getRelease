@@ -187,7 +187,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
   "autoExtract": true,
   "cooldown": 10,
   "downloadDir": "{{DOWNLOADS}}",
-  "installCommand": "sudo install -m 755 {source} {target}",
+  "installCommand": "auto",
   "installDir": "{{INSTALL}}",
   "keepDownloads": false,
   "token": "\u003credacted\u003e",

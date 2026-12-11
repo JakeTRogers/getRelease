@@ -249,9 +249,13 @@ func (p Pipeline) Run(req Request) (Result, error) {
 		return result, err
 	}
 
+	installer := p.Installer
+	if req.Upgrade != nil {
+		installer = install.ForInstalled(installer)
+	}
 	for _, pl := range placements {
 		p.report(Step{Kind: StepInstalling, Binary: pl.binary})
-		if err := p.Installer.Install(pl.source, pl.binary.InstallPath); err != nil {
+		if err := installer.Install(pl.source, pl.binary.InstallPath); err != nil {
 			return result, fmt.Errorf("installing %s: %w", pl.binary.Name, err)
 		}
 		result.Binaries = append(result.Binaries, pl.binary)

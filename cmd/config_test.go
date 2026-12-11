@@ -122,6 +122,7 @@ func TestConfigGetFormatsValues(t *testing.T) {
 	}{
 		{key: "cooldown", want: "10\n"},
 		{key: "autoextract", want: "true\n"},
+		{key: "installCommand", want: "auto\n"},
 		{key: "TOKEN", want: "<redacted>\n"},
 		{key: "assetPreferences.formats", want: "- tar.gz\n- zip\n"},
 		{key: "assetPreferences.excludePatterns", want: "- '*.deb'\n- '*.rpm'\n- '*.apk'\n- '*.msi'\n- '*.pkg'\n- '*.pkg.tar.zst'\n"},
