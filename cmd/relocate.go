@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/relocate"
+	"github.com/JakeTRogers/getRelease/internal/shell"
 )
 
 var relocateCmd = &cobra.Command{
@@ -176,15 +176,7 @@ func removalHint(b relocate.BinaryResult) string {
 	if b.Status != relocate.RemoveFailed {
 		return ""
 	}
-	return "sudo rm " + shellQuote(b.From)
-}
-
-// shellQuote quotes s for a POSIX shell unless it is already safe.
-func shellQuote(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return "sudo rm " + shell.Quote(b.From)
 }
 
 func init() {
