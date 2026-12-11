@@ -57,25 +57,38 @@ f55f6e77  cli/cli       v2.106.0  -      gh        2026-12-11  2026-12-11
 - `INSTALLED` is when you first installed the package. `UPDATED` is when its record last changed: a reinstall, an upgrade or a pin.
 - `--sort` orders the list by `binary` (the default), `owner`, `repo`, `installed` or `updated`.
 
-### Uninstall a package
-
-Delete its binaries, then clean up history:
-
-```sh
-sudo rm /usr/local/bin/bat
-getRelease history prune
-```
-
-`history prune` forgets every package with no binary left on disk. Add `--dry-run` to see which ones first.
-
 ### Other history commands
 
 | Command | What it does |
 | --- | --- |
 | `getRelease history remove bat` | Forgets a package, and leaves its binaries on disk. Takes an ID from `history list` too |
+| `getRelease history prune` | Forgets every package with no binary left on disk. `--dry-run` shows which ones first |
 | `getRelease history clear` | Forgets every package, after asking. `--force` skips the question |
 | `getRelease history edit` | Opens the history file in `$VISUAL` or `$EDITOR` |
 | `getRelease history path` | Prints where the history file is |
+
+## Uninstall a package
+
+```sh
+getRelease uninstall bat --dry-run  # only show what would happen
+getRelease uninstall bat
+```
+
+This deletes the package's binaries, with `sudo` [if it has to](configuration.md#deleting-with-sudo), and then removes the package from history. It doesn't ask first, and a pin doesn't stop it.
+
+Name the package [as for `upgrade`](#upgrade). An ID from `history list` doesn't work here.
+
+It reports on each binary, as JSON with `--format json`. `--dry-run` deletes nothing, never runs `sudo`, and can't tell you whether `sudo` would be needed.
+
+| What it finds | What happens |
+| --- | --- |
+| A binary that's missing from disk, or has no recorded path | It's skipped |
+| A file that another package in history installed too | The file is kept, and the output names the other package |
+| A link | The link is deleted, even if it leads nowhere. The file it points at is left alone |
+| A binary that can't be deleted | `uninstall` deletes the others, prints the `sudo rm` command for this one, except on Windows, and exits with status 1. The package stays in history, so you can fix the problem and run it again to finish the job |
+| A recorded path that isn't absolute, doesn't end in a valid file name, or is a directory | The whole package is refused, with status 1. Nothing is deleted. Correct the path with `history edit`, or forget the package with `history remove` |
+
+If you aren't allowed to look in a binary's directory, only `sudo` can tell that the binary is already gone. So where getRelease doesn't run `sudo`, because `installCommand` is empty or your own, or `sudo` isn't on your `PATH`, `uninstall` keeps failing on that binary even after you've deleted it yourself. Once the file is gone, forget the package with `getRelease history remove`.
 
 ## Move everything to another directory
 

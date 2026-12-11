@@ -54,14 +54,14 @@ getRelease config set installDir '~/.local/bin'
 | **See** what I've installed | `getRelease history list` |
 | **Download** without installing | `getRelease sharkdp/fd --download-only` |
 | **Move** everything to another directory | `getRelease relocate ~/.local/bin` |
-| **Uninstall** a tool | `sudo rm /usr/local/bin/bat && getRelease history prune` |
+| **Uninstall** a tool | `getRelease uninstall bat` |
 
 ## Documentation
 
 - [Installing](docs/installing.md): naming a repository, how the file is picked, every command
 - [Configuration](docs/configuration.md): where things are installed, every setting, shell completion
 - [Cooldown](docs/cooldown.md): how it works, changing it, trusting an owner
-- [Upgrades and pinning](docs/upgrades.md): pin levels, history, moving to another directory
+- [Upgrades and pinning](docs/upgrades.md): pin levels, history, uninstalling, moving to another directory
 - [Scripting](docs/scripting.md): JSON output, exit codes
 - [Authentication](docs/authentication.md): rate limits, private repositories, GitHub Enterprise Cloud
 - [Contributing](CONTRIBUTING.md): tests, hooks, redrawing the demo

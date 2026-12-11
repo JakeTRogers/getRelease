@@ -747,6 +747,97 @@ func TestMoveBinary(t *testing.T) {
 	}
 }
 
+func TestOthersAt(t *testing.T) {
+	t.Parallel()
+	at := func(owner, repo, host string, paths ...string) Package {
+		p := Package{Owner: owner, Repo: repo, Host: host}
+		for _, path := range paths {
+			p.Binaries = append(p.Binaries, Binary{Name: "tool", InstallPath: path})
+		}
+		return p
+	}
+	h := openHistory(t,
+		at("acme", "tool", "", "/bin/tool", "/bin/own"),
+		at("ops", "fork", "", "/bin/other", "/bin/./tool"),
+		at("acme", "tool", "acme.ghe.com", "/bin/tool"),
+		at("ops", "unrecorded", "", ""),
+	)
+	tests := []struct {
+		name string
+		path string
+		of   Package
+		want []string
+	}{
+		{name: "other Packages that record the path", path: "/bin/tool", of: at("acme", "tool", ""), want: []string{"ops/fork", "acme.ghe.com/acme/tool"}},
+		{name: "the same Package in another case", path: "/bin/own", of: at("Acme", "Tool", "GitHub.com")},
+		{name: "another Host in another case", path: "/bin/tool", of: at("ACME", "tool", "Acme.GHE.com"), want: []string{"acme/tool", "ops/fork"}},
+		{name: "no Package at the path", path: "/bin/none", of: at("acme", "tool", "")},
+		{name: "no path", path: "", of: at("acme", "tool", "")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, p := range h.OthersAt(tt.path, tt.of) {
+				got = append(got, p.Label())
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("OthersAt(%q) = %q, want %q", tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestOthersAtFollowsLinksInTheDirectory checks that two paths are the same
+// when they name one directory entry, and not when one entry links to the
+// other.
+func TestOthersAtFollowsLinksInTheDirectory(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	bin, alias := filepath.Join(root, "bin"), filepath.Join(root, "bin-alias")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "tool"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, to := range map[string]string{alias: bin, filepath.Join(bin, "link"): "tool"} {
+		if err := os.Symlink(to, link); err != nil {
+			t.Skipf("cannot create a link: %v", err)
+		}
+	}
+	at := func(repo, path string) Package {
+		return Package{Owner: "acme", Repo: repo, Binaries: []Binary{{Name: "tool", InstallPath: path}}}
+	}
+	h := openHistory(t,
+		at("direct", filepath.Join(bin, "tool")),
+		at("aliased", filepath.Join(alias, "tool")),
+		at("linked", filepath.Join(bin, "link")),
+	)
+	tests := []struct {
+		name string
+		path string
+		of   string
+		want []string
+	}{
+		{name: "another Package through a linked directory", path: filepath.Join(bin, "tool"), of: "direct", want: []string{"acme/aliased"}},
+		{name: "from the linked directory", path: filepath.Join(alias, "tool"), of: "aliased", want: []string{"acme/direct"}},
+		{name: "a link to another Package's Binary", path: filepath.Join(bin, "link"), of: "linked"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, p := range h.OthersAt(tt.path, Package{Owner: "acme", Repo: tt.of}) {
+				got = append(got, p.Label())
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("OthersAt(%q) = %q, want %q", tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLabel(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

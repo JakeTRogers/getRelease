@@ -35,7 +35,7 @@ If your command links to the downloaded file instead of copying it, also [keep t
 
 ### Deleting with sudo
 
-[`relocate`](upgrades.md#move-everything-to-another-directory) deletes the old copy of each binary it moves. It tries without `sudo` first. If you aren't allowed to delete the file:
+[`uninstall`](upgrades.md#uninstall-a-package) deletes a package's binaries, and [`relocate`](upgrades.md#move-everything-to-another-directory) deletes the old copy of each binary it moves. Both try without `sudo` first. If you aren't allowed to delete the file:
 
 - With `auto`, getRelease runs `sudo rm -f` on it, except on Windows or when `sudo` isn't on your `PATH`.
 - With an empty `installCommand`, or one of your own, it never does.
@@ -47,7 +47,7 @@ If the file still can't be deleted, getRelease prints the `sudo rm` command so y
 | Key | Default | What it does |
 | --- | --- | --- |
 | `installDir` | See [above](#where-binaries-go) | Where binaries are installed |
-| `installCommand` | `auto` | How they're [put in place](#when-sudo-is-used) |
+| `installCommand` | `auto` | How they're [put in place](#when-sudo-is-used), and whether they may be [deleted with `sudo`](#deleting-with-sudo) |
 | `downloadDir` | `~/install` | Where assets are downloaded |
 | `keepDownloads` | `false` | Keeps downloads after a successful install or upgrade |
 | `autoExtract` | `true` | Unpacks archives fetched with `--download-only`. Installs and upgrades always unpack them |
@@ -105,7 +105,7 @@ export GETRELEASE_ASSETPREFERENCES_FORMATS='["tar.gz","zip"]'
 
 ## Fix a value of the wrong type
 
-`cooldown: soon` in `config.yaml`, or `GETRELEASE_COOLDOWN=soon`, is an error that names the key or the variable. It stops every command that reads the settings: installs, `upgrade`, `list`, `relocate`, `config show` and `config get`.
+`cooldown: soon` in `config.yaml`, or `GETRELEASE_COOLDOWN=soon`, is an error that names the key or the variable. It stops every command that reads the settings: installs, `upgrade`, `list`, `uninstall`, `relocate`, `config show` and `config get`.
 
 - For `config.yaml`, run `getRelease config set <key> <value>` or `getRelease config reset <key>`. Both still work.
 - For a variable, correct it or unset it in your environment.
@@ -145,6 +145,6 @@ Completion knows your history:
 | Press Tab after | To complete |
 | --- | --- |
 | `getRelease`, `getRelease list` | Every `owner/repo` in history, next to the subcommands |
-| `getRelease upgrade`, `pin`, `unpin` | Packages whose binaries are still on disk |
+| `getRelease upgrade`, `pin`, `unpin`, `uninstall` | Packages whose binaries are still on disk |
 | `--owner` (`-o`), `--repo` (`-r`) | Owners in history, and that owner's repositories |
 | `getRelease pin --level` | `patch`, `minor` and `major` |

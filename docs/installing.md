@@ -92,6 +92,7 @@ Use `--limit` to see more or fewer releases.
 | `getRelease pin` | [Limit](upgrades.md#pin-a-package) how far a package may be upgraded |
 | `getRelease unpin` | Lift that limit |
 | `getRelease history` | [See and tidy](upgrades.md#history) the record of what's installed |
+| `getRelease uninstall` | [Delete](upgrades.md#uninstall-a-package) a package's binaries and forget the package |
 | `getRelease relocate` | [Move](upgrades.md#move-everything-to-another-directory) every installed binary to another directory |
 | `getRelease config` | [See and change](configuration.md) settings |
 | `getRelease completion` | Print a [shell completion](configuration.md#shell-completion) script |

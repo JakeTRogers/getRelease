@@ -20,7 +20,7 @@ The target is an installed binary name, owner/repo, or host/owner/repo; --owner 
 
 func init() {
 	addUpgradeFlags(upgradeCmd)
-	upgradeCmd.ValidArgsFunction = completeInstalledUpgradeTargets
+	upgradeCmd.ValidArgsFunction = completeInstalledTargets
 	rootCmd.AddCommand(upgradeCmd)
 }
 

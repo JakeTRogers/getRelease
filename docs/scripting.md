@@ -26,6 +26,7 @@ Add `--format json` to any of these:
 | `getRelease owner/repo`, `getRelease upgrade` | An array of [outcomes](#outcomes) |
 | `getRelease list` | An array of releases, or of assets when you name a tag, with the fields GitHub gives them |
 | `getRelease history list` | An array of packages, as history records them |
+| `getRelease uninstall` | [What happened](#uninstall) to each binary and to the package |
 | `getRelease relocate` | [What happened](#relocation) to each binary |
 | `getRelease config show` | Every setting |
 
@@ -126,6 +127,21 @@ If an install or an upgrade fails, the array is still printed, with the failure 
 ]
 ```
 
+## Uninstall
+
+`uninstall` prints one object:
+
+| Field | What it holds |
+| --- | --- |
+| `dryRun` | `true` with `--dry-run` |
+| `package` | The package: `owner/repo`, after the host when it isn't github.com |
+| `removedFromHistory` | Whether the package was removed from history |
+| `binaries` | One entry for each binary, with its `binary`, `path` and `status`. When it couldn't be deleted, `error` says why, and `hint` is a command that deletes it, except on Windows. Once it's deleted, run `uninstall` again to remove the package from history |
+
+`status` is `deleted`, `would-delete` (with `--dry-run`), `missing`, `kept` or `failed`. A `kept` binary is a file that other packages installed too, and `keptFor` lists them.
+
+If a binary is `failed`, the exit status is 1. No JSON is printed if the [whole package is refused](upgrades.md#uninstall-a-package).
+
 ## Relocation
 
 `relocate` prints one object:
@@ -135,6 +151,6 @@ If an install or an upgrade fails, the array is still printed, with the failure 
 | `dryRun` | `true` with `--dry-run` |
 | `installDir` | The new directory |
 | `installDirUpdated` | Whether the `installDir` setting was changed to it |
-| `binaries` | One entry for each binary, with its `package`, `binary`, `from`, `to` and `status`. When there's a problem, `error` says what it is, and `hint` is a command that finishes the job |
+| `binaries` | One entry for each binary, with its `package`, `binary`, `from`, `to` and `status`. When the status is `invalid`, `failed` or `remove-failed`, `error` says why. When it's `remove-failed`, `hint` is a command that finishes the job, except on Windows |
 
 `status` is `moved`, `would-move` (with `--dry-run`), `in-place`, `missing`, `conflict`, `invalid`, `failed` or `remove-failed`. [When something is in the way](upgrades.md#when-something-is-in-the-way) explains the last four.

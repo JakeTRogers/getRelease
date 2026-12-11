@@ -28,10 +28,10 @@ var unpinCmd = &cobra.Command{
 
 func init() {
 	addPinFlags(pinCmd)
-	pinCmd.ValidArgsFunction = completeInstalledUpgradeTargets
+	pinCmd.ValidArgsFunction = completeInstalledTargets
 
 	addTargetFlags(unpinCmd)
-	unpinCmd.ValidArgsFunction = completeInstalledUpgradeTargets
+	unpinCmd.ValidArgsFunction = completeInstalledTargets
 
 	rootCmd.AddCommand(pinCmd, unpinCmd)
 }
