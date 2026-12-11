@@ -22,6 +22,7 @@ project_name: getRelease
 
 archives:
   - files:
+      - LICENSE
       - README.md
       - docs/*
     # this name template makes the OS and Arch compatible with the results of uname.
