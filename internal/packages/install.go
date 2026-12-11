@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/internal/history"
 	"github.com/JakeTRogers/getRelease/internal/pipeline"
 	"github.com/JakeTRogers/getRelease/internal/resolve"
 )
@@ -18,36 +19,47 @@ type InstallOptions struct {
 	InstallAs string
 }
 
-// Install installs the repository ref names from the Release tagged ref.Tag,
-// or from the latest Release when ref names no tag, and records it as a
-// Package. ref.Host is the repository's Host; empty means github.com.
+// Install installs the repository ref names and records it as a Package.
+// ref.Host is the repository's Host; empty means github.com.
+//
+// The Release is the one tagged ref.Tag. When ref names no tag it is the
+// latest Release, unless the repository already has a Package with a Pin
+// level: then it is the newest Release that Pin level allows. Install always
+// installs, so a Package already at that Release gets it again, and the
+// Outcome is Installed rather than Unchanged. A requested tag is not limited
+// by the Pin level, which the Package keeps either way.
 func (m *Manager) Install(ref github.RepoRef, opts InstallOptions) (Outcome, error) {
-	o := Outcome{Host: effectiveHost(ref.Host), Owner: ref.Owner, Repo: ref.Repo, RequestedTag: ref.Tag}
-	if pkg, ok := m.recorded(o.Host, ref.Owner, ref.Repo); ok {
-		o.From = pkg.Tag
-	}
+	o := Outcome{Host: history.EffectiveHost(ref.Host), Owner: ref.Owner, Repo: ref.Repo, RequestedTag: ref.Tag}
+	// The zero Package, which has no Pin level, stands for a repository with
+	// no Package in History.
+	pkg, _ := m.packageOf(o.Host, ref.Owner, ref.Repo)
+	o.From = pkg.Tag
 	m.emit(Event{Kind: EventStarted, Host: o.Host, Owner: o.Owner, Repo: o.Repo, From: o.From, RequestedTag: o.RequestedTag})
-	err := m.install(&o, ref, opts)
+	err := m.install(&o, ref, pkg, opts)
 	return m.finish(o, err)
 }
 
-// install does the work of Install, filling in o as it goes.
-func (m *Manager) install(o *Outcome, ref github.RepoRef, opts InstallOptions) error {
+// install does the work of Install, filling in o as it goes. pkg is the
+// Package that ref's repository has in History, if any.
+func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg history.Package, opts InstallOptions) error {
 	client, resolver, err := m.source(ref.Host)
 	if err != nil {
 		return err
 	}
 	var resolution resolve.Resolution
-	if ref.Tag != "" {
+	switch {
+	case ref.Tag != "":
 		resolution, err = resolver.Tag(ref.Host, ref.Owner, ref.Repo, ref.Tag)
-	} else {
+	case pkg.PinLevel != history.PinNone:
+		resolution, err = m.withinPin(resolver, pkg)
+	default:
 		resolution, err = resolver.Latest(ref.Host, ref.Owner, ref.Repo)
 	}
 	if err != nil {
 		return err
 	}
 	o.Owner, o.Repo = canonicalRepoName(ref.Owner, ref.Repo, resolution.Release)
-	m.resolved(o, resolution)
+	m.reportRelease(o, resolution)
 
 	req := pipeline.Request{
 		Client:    client,
@@ -64,6 +76,21 @@ func (m *Manager) install(o *Outcome, ref github.RepoRef, opts InstallOptions) e
 		req.Until, o.Kind = pipeline.Downloaded, Downloaded
 	}
 	return m.run(o, req)
+}
+
+// withinPin resolves the Release that an Install naming no tag puts over pkg,
+// which has a Pin level: the newest one the Pin level allows. An Install
+// always installs, so when that is the Release pkg is at, it is that Release
+// again, which like any Release must pass the Cooldown.
+func (m *Manager) withinPin(resolver resolve.Resolver, pkg history.Package) (resolve.Resolution, error) {
+	if err := m.reportPinLevel(pkg); err != nil {
+		return resolve.Resolution{}, err
+	}
+	resolution, err := resolver.Upgrade(pkg)
+	if err != nil || resolution.Unchanged == nil {
+		return resolution, err
+	}
+	return resolver.Tag(pkg.Host, pkg.Owner, pkg.Repo, pkg.Tag)
 }
 
 // canonicalRepoName returns GitHub's spelling of owner/repo, taken from the

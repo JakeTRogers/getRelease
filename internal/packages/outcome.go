@@ -109,5 +109,5 @@ type Outcome struct {
 // Label names the Outcome's Package for people: owner/repo, prefixed with
 // its Host when that is not github.com.
 func (o Outcome) Label() string {
-	return history.Package{Host: o.Host, Owner: o.Owner, Repo: o.Repo}.Label()
+	return history.PackageLabel(o.Host, o.Owner, o.Repo)
 }

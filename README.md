@@ -120,6 +120,10 @@ getRelease unpin timeBuddy
 
 When a pinned package has no eligible newer release inside its allowed range, `upgrade` and `upgrade --all` report it as unchanged instead of failed.
 
+A pin level also limits an install that names no tag. On a pinned package, `getRelease owner/repo` installs the newest release the pin level allows, under the cooldown as usual, instead of the latest release. Unlike `upgrade`, it always installs: when the package is already at that release, as with a `patch` pin, that release is installed again.
+
+An install of a requested tag (`owner/repo@tag` or `--tag`) is not limited by the pin level. The package keeps its pin level, which is measured from the release just installed.
+
 For scripts, `--format json` prints what an install or an upgrade did as a JSON array of outcomes. `getRelease owner/repo` and `upgrade <target>` print an array of one. `upgrade --all` prints one outcome per package in history, in history order, including packages with no binary left on disk, and `[]` when history is empty. Install and upgrade use the same shape. Each outcome has `outcome`, `host`, `owner`, `repo` and `label`; the other fields appear only when they apply:
 
 - `outcome`: `installed`, `upgraded`, `downloaded` (with `--download-only`), `would-upgrade` (with `upgrade --dry-run`), `unchanged`, or `failed`

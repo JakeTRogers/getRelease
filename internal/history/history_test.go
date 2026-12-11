@@ -670,19 +670,27 @@ func TestMoveBinary(t *testing.T) {
 func TestLabel(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		host string
-		want string
+		host     string
+		want     string
+		wantHost string
 	}{
-		{host: "", want: "acme/tool"},
-		{host: "github.com", want: "acme/tool"},
-		{host: "GitHub.com", want: "acme/tool"},
-		{host: "Acme.GHE.com", want: "acme.ghe.com/acme/tool"},
+		{host: "", want: "acme/tool", wantHost: "github.com"},
+		{host: "github.com", want: "acme/tool", wantHost: "github.com"},
+		{host: "GitHub.com", want: "acme/tool", wantHost: "github.com"},
+		{host: "Acme.GHE.com", want: "acme.ghe.com/acme/tool", wantHost: "acme.ghe.com"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.host, func(t *testing.T) {
 			t.Parallel()
 			if got := (Package{Host: tt.host, Owner: "acme", Repo: "tool"}).Label(); got != tt.want {
 				t.Errorf("Label = %q, want %q", got, tt.want)
+			}
+			// A repository that has no Package yet is named the same way.
+			if got := PackageLabel(tt.host, "acme", "tool"); got != tt.want {
+				t.Errorf("PackageLabel = %q, want %q", got, tt.want)
+			}
+			if got := EffectiveHost(tt.host); got != tt.wantHost {
+				t.Errorf("EffectiveHost = %q, want %q", got, tt.wantHost)
 			}
 		})
 	}

@@ -33,8 +33,9 @@ target directory.
 Specify a repository as owner/repo, optionally followed by @tag, as
 host/owner/repo for a *.ghe.com host, as a repository URL, or with the
 --owner and --repo or --url flags. By default, the latest release is
-installed. The asset matching the current OS and architecture is
-selected automatically, with a prompt when several match equally well.`,
+installed, or for a pinned package the newest release its pin level
+allows. The asset matching the current OS and architecture is selected
+automatically, with a prompt when several match equally well.`,
 	Example: `  # Install the latest release
   getRelease sharkdp/bat
   getRelease --owner sharkdp --repo bat
@@ -174,7 +175,7 @@ func unknownCommandError(cmd *cobra.Command, arg string) error {
 // always set: it is taken from the argument or --url when they name one, or
 // from the --host flag; otherwise it comes from the repository's Package in
 // h, and defaults to github.com for repositories not installed before or
-// when h is nil. The Tag is empty when the latest release is wanted.
+// when h is nil. The Tag is empty when the user named none.
 func resolveRepo(cmd *cobra.Command, args []string, h *history.History) (github.RepoRef, error) {
 	urlFlag, _ := cmd.Flags().GetString("url")
 	tag, _ := cmd.Flags().GetString("tag")

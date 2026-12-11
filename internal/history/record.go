@@ -16,20 +16,32 @@ import (
 // EffectiveHost returns the Host the Package comes from: github.com for the
 // empty Host, otherwise the Host in its normalized spelling.
 func (p Package) EffectiveHost() string {
-	host, err := github.NormalizeHost(p.Host)
+	return EffectiveHost(p.Host)
+}
+
+// EffectiveHost returns the Host that host names: github.com for the empty
+// Host, otherwise the Host in its normalized spelling.
+func EffectiveHost(host string) string {
+	normalized, err := github.NormalizeHost(host)
 	if err != nil {
-		return strings.ToLower(strings.TrimSpace(p.Host))
+		return strings.ToLower(strings.TrimSpace(host))
 	}
-	return host
+	return normalized
 }
 
 // Label names the Package for people: owner/repo, prefixed with its Host
 // when that is not github.com.
 func (p Package) Label() string {
-	if host := p.EffectiveHost(); host != github.DefaultHost {
-		return host + "/" + p.Owner + "/" + p.Repo
+	return PackageLabel(p.Host, p.Owner, p.Repo)
+}
+
+// PackageLabel names the Package owner/repo on host as Package.Label does,
+// for a repository whose Package is not at hand or not yet recorded.
+func PackageLabel(host, owner, repo string) string {
+	if host = EffectiveHost(host); host != github.DefaultHost {
+		return host + "/" + owner + "/" + repo
 	}
-	return p.Owner + "/" + p.Repo
+	return owner + "/" + repo
 }
 
 // BinaryNames returns the display name of each of the Package's Binaries,
@@ -58,7 +70,7 @@ func (p Package) Installed() bool {
 // is reports whether p is the Package owner/repo on host. GitHub compares
 // owner and repository names ignoring case; an empty host means github.com.
 func (p Package) is(host, owner, repo string) bool {
-	return strings.EqualFold(p.EffectiveHost(), Package{Host: host}.EffectiveHost()) && p.isRepo(owner, repo)
+	return strings.EqualFold(p.EffectiveHost(), EffectiveHost(host)) && p.isRepo(owner, repo)
 }
 
 // isRepo reports whether p is owner/repo on any Host.

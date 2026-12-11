@@ -154,15 +154,16 @@ func (m *Manager) source(host string) (Client, resolve.Resolver, error) {
 	return client, resolve.New(client, m.policy), nil
 }
 
-// recorded returns the Package owner/repo on host in History, if it has one.
-func (m *Manager) recorded(host, owner, repo string) (history.Package, bool) {
+// packageOf returns the Package that owner/repo on host has in History, if
+// it has one.
+func (m *Manager) packageOf(host, owner, repo string) (history.Package, bool) {
 	pkg, err := m.history.Resolve(history.Target{Host: host, Owner: owner, Repo: repo})
 	return pkg, err == nil
 }
 
-// resolved notes in o the Release that Release resolution chose, and reports
-// it.
-func (m *Manager) resolved(o *Outcome, resolution resolve.Resolution) {
+// reportRelease notes in o the Release that Release resolution chose, and
+// reports it.
+func (m *Manager) reportRelease(o *Outcome, resolution resolve.Resolution) {
 	o.Release = resolution.Release
 	if s := resolution.Fallback; s != nil {
 		skipped := Skipped(*s)
@@ -212,10 +213,4 @@ func (m *Manager) emit(e Event) {
 	if m.events != nil {
 		m.events(e)
 	}
-}
-
-// effectiveHost returns host in its normalized spelling, github.com when it
-// is empty.
-func effectiveHost(host string) string {
-	return history.Package{Host: host}.EffectiveHost()
 }

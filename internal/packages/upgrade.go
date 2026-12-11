@@ -58,7 +58,7 @@ func (m *Manager) startUpgrade(pkg history.Package) Outcome {
 
 // upgrade does the work of Upgrade, filling in o as it goes.
 func (m *Manager) upgrade(o *Outcome, pkg history.Package, opts UpgradeOptions) error {
-	if err := m.pinned(pkg); err != nil {
+	if err := m.reportPinLevel(pkg); err != nil {
 		return err
 	}
 	// The client is for the Host the Package was installed from.
@@ -74,7 +74,7 @@ func (m *Manager) upgrade(o *Outcome, pkg history.Package, opts UpgradeOptions) 
 		unchanged(o, u)
 		return nil
 	}
-	m.resolved(o, resolution)
+	m.reportRelease(o, resolution)
 
 	req := pipeline.Request{
 		Client:  client,
@@ -93,9 +93,10 @@ func (m *Manager) upgrade(o *Outcome, pkg history.Package, opts UpgradeOptions) 
 	return m.run(o, req)
 }
 
-// pinned reports the Pin level of pkg, when it has one, with the range it
-// allows. It fails when the Pin level has no range from pkg's Release.
-func (m *Manager) pinned(pkg history.Package) error {
+// reportPinLevel reports the Pin level of pkg, when it has one, with the
+// range it allows. It fails when the Pin level has no range from pkg's
+// Release.
+func (m *Manager) reportPinLevel(pkg history.Package) error {
 	if pkg.PinLevel == history.PinNone {
 		return nil
 	}

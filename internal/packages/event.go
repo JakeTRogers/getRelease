@@ -79,7 +79,7 @@ type Event struct {
 // Label names the repository an EventStarted is about, as Outcome.Label
 // does.
 func (e Event) Label() string {
-	return history.Package{Host: e.Host, Owner: e.Owner, Repo: e.Repo}.Label()
+	return history.PackageLabel(e.Host, e.Owner, e.Repo)
 }
 
 // stepEvent translates a step of the install pipeline into an Event.

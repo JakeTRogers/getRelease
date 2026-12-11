@@ -399,6 +399,222 @@ func TestInstall(t *testing.T) {
 	}
 }
 
+func TestInstallHonoursThePinLevel(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// seed is the cli/tool Package in History beforehand; a zero seed
+		// leaves History empty.
+		seed seed
+		// releases are cli/tool's Releases, most recent first.
+		releases []github.Release
+		cooldown int
+		ref      github.RepoRef
+		want     Kind
+		wantTag  string
+		// wantPinRange is the range of the Pin level event; empty means no
+		// such event.
+		wantPinRange string
+		// wantPin is the Package's Pin level afterwards.
+		wantPin history.PinLevel
+		wantErr string
+	}{
+		{
+			name:         "minor pin takes the newest patch Release",
+			seed:         seed{owner: "cli", repo: "tool", tag: "v1.2.0", pin: history.PinMinor},
+			releases:     []github.Release{release("tool", "v2.0.0", 20), release("tool", "v1.3.0", 30), release("tool", "v1.2.4", 40), release("tool", "v1.2.0", 90)},
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v1.2.4",
+			wantPinRange: "within v1.2.x",
+			wantPin:      history.PinMinor,
+		},
+		{
+			name:         "patch pin reinstalls the installed Release",
+			seed:         seed{owner: "cli", repo: "tool", tag: "v1.2.0", pin: history.PinPatch},
+			releases:     []github.Release{release("tool", "v1.2.4", 40), release("tool", "v1.2.0", 90)},
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v1.2.0",
+			wantPinRange: "locked to v1.2.0",
+			wantPin:      history.PinPatch,
+		},
+		{
+			name:         "major pin takes the newest minor Release",
+			seed:         seed{owner: "cli", repo: "tool", tag: "v1.2.0", pin: history.PinMajor},
+			releases:     []github.Release{release("tool", "v2.0.0", 20), release("tool", "v1.3.0", 30), release("tool", "v1.2.4", 40), release("tool", "v1.2.0", 90)},
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v1.3.0",
+			wantPinRange: "within v1.x",
+			wantPin:      history.PinMajor,
+		},
+		{
+			name:         "minor pin with nothing newer in range reinstalls the installed Release",
+			seed:         seed{owner: "cli", repo: "tool", tag: "v1.2.4", pin: history.PinMinor},
+			releases:     []github.Release{release("tool", "v2.0.0", 20), release("tool", "v1.3.0", 30), release("tool", "v1.2.4", 40)},
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v1.2.4",
+			wantPinRange: "within v1.2.x",
+			wantPin:      history.PinMinor,
+		},
+		{
+			name:         "minor pin passes over a patch Release inside the Cooldown",
+			seed:         seed{owner: "cli", repo: "tool", tag: "v1.2.0", pin: history.PinMinor},
+			releases:     []github.Release{release("tool", "v1.2.5", 2), release("tool", "v1.2.4", 40), release("tool", "v1.2.0", 90)},
+			cooldown:     10,
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v1.2.4",
+			wantPinRange: "within v1.2.x",
+			wantPin:      history.PinMinor,
+		},
+		{
+			name:         "minor pin whose only newer Release is inside the Cooldown reinstalls",
+			seed:         seed{owner: "cli", repo: "tool", tag: "v1.2.4", pin: history.PinMinor},
+			releases:     []github.Release{release("tool", "v1.2.5", 2), release("tool", "v1.2.4", 40)},
+			cooldown:     10,
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v1.2.4",
+			wantPinRange: "within v1.2.x",
+			wantPin:      history.PinMinor,
+		},
+		{
+			name:         "patch pin on a Release inside the Cooldown fails",
+			seed:         seed{owner: "cli", repo: "tool", tag: "v1.2.0", pin: history.PinPatch},
+			releases:     []github.Release{release("tool", "v1.2.0", 2)},
+			cooldown:     10,
+			ref:          toolRef,
+			want:         Failed,
+			wantPinRange: "locked to v1.2.0",
+			wantPin:      history.PinPatch,
+			wantErr:      "release v1.2.0 is 2 day(s) old; cooldown is 10 days",
+		},
+		{
+			name:     "requested tag is not limited by the Pin level, which the Package keeps",
+			seed:     seed{owner: "cli", repo: "tool", tag: "v1.2.0", pin: history.PinMinor},
+			releases: []github.Release{release("tool", "v2.0.0", 20), release("tool", "v1.2.4", 40), release("tool", "v1.2.0", 90)},
+			ref:      github.RepoRef{Host: "github.com", Owner: "cli", Repo: "tool", Tag: "v2.0.0"},
+			want:     Installed,
+			wantTag:  "v2.0.0",
+			wantPin:  history.PinMinor,
+		},
+		{
+			name:     "requested tag older than a patch pin's Release",
+			seed:     seed{owner: "cli", repo: "tool", tag: "v1.2.4", pin: history.PinPatch},
+			releases: []github.Release{release("tool", "v1.2.4", 40), release("tool", "v1.2.0", 90)},
+			ref:      github.RepoRef{Host: "github.com", Owner: "cli", Repo: "tool", Tag: "v1.2.0"},
+			want:     Installed,
+			wantTag:  "v1.2.0",
+			wantPin:  history.PinPatch,
+		},
+		{
+			name:     "repository with no Package installs the latest Release",
+			releases: []github.Release{release("tool", "v2.0.0", 20), release("tool", "v1.2.4", 40)},
+			ref:      toolRef,
+			want:     Installed,
+			wantTag:  "v2.0.0",
+		},
+		{
+			name:     "Package with no Pin level installs the latest Release",
+			seed:     seed{owner: "cli", repo: "tool", tag: "v1.2.0"},
+			releases: []github.Release{release("tool", "v2.0.0", 20), release("tool", "v1.2.4", 40), release("tool", "v1.2.0", 90)},
+			ref:      toolRef,
+			want:     Installed,
+			wantTag:  "v2.0.0",
+		},
+		{
+			name:         "pinned Package found under another capitalization",
+			seed:         seed{owner: "cli", repo: "tool", tag: "v1.2.0", pin: history.PinMinor},
+			releases:     []github.Release{release("tool", "v2.0.0", 20), release("tool", "v1.2.4", 40), release("tool", "v1.2.0", 90)},
+			ref:          github.RepoRef{Owner: "CLI", Repo: "Tool"},
+			want:         Installed,
+			wantTag:      "v1.2.4",
+			wantPinRange: "within v1.2.x",
+			wantPin:      history.PinMinor,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			f.cfg.Cooldown = tt.cooldown
+			f.serve("cli/tool", tt.releases...)
+			if tt.seed.tag != "" {
+				f.installed(tt.seed)
+			}
+
+			got, err := f.manager().Install(tt.ref, InstallOptions{})
+			if err != nil {
+				t.Fatalf("Install() error: %v", err)
+			}
+			if got.Kind != tt.want || tagOf(got.Release) != tt.wantTag {
+				t.Fatalf("Install() Outcome = %s of %q (%v), want %s of %q", got.Kind, tagOf(got.Release), got.Err, tt.want, tt.wantTag)
+			}
+			if tt.wantErr != "" && (got.Err == nil || !strings.Contains(got.Err.Error(), tt.wantErr)) {
+				t.Errorf("Outcome Err = %v, want it to contain %q", got.Err, tt.wantErr)
+			}
+			if got.From != tt.seed.tag {
+				t.Errorf("Outcome From = %q, want %q", got.From, tt.seed.tag)
+			}
+			if e, _ := f.event(EventPinLevel); e.PinRange != tt.wantPinRange || e.PinLevel != tt.seed.pin && tt.wantPinRange != "" {
+				t.Errorf("Pin level event = %s %q, want %s %q", e.PinLevel, e.PinRange, tt.seed.pin, tt.wantPinRange)
+			}
+
+			pkgs := f.recorded()
+			if len(pkgs) != 1 {
+				t.Fatalf("History holds %d Packages, want 1", len(pkgs))
+			}
+			wantRecorded := tt.wantTag
+			if tt.want == Failed {
+				wantRecorded = tt.seed.tag
+			}
+			if pkgs[0].Tag != wantRecorded || pkgs[0].PinLevel != tt.wantPin {
+				t.Errorf("recorded Package at %q pinned %q, want %q pinned %q", pkgs[0].Tag, pkgs[0].PinLevel, wantRecorded, tt.wantPin)
+			}
+			if tt.want == Installed {
+				if data, err := os.ReadFile(filepath.Join(f.binDir, "tool")); err != nil || string(data) != script {
+					t.Errorf("installed Binary = %q (%v), want the Release's Asset on disk", data, err)
+				}
+				if !pkgs[0].UpdatedAt.Equal(testNow) {
+					t.Errorf("recorded Package updated %v, want %v: an Install always installs", pkgs[0].UpdatedAt, testNow)
+				}
+			}
+		})
+	}
+}
+
+func TestInstallFailsWhenThePinLevelHasNoRangeFromTheInstalledRelease(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.serve("cli/tool", release("tool", "v1.2.4", 40), release("tool", "nightly", 50), release("tool", "v1.2.0", 90))
+	f.installed(seed{owner: "cli", repo: "tool", tag: "v1.2.0", pin: history.PinMinor})
+	m := f.manager()
+
+	// A requested tag moves the Package off semantic versions and keeps its
+	// Pin level.
+	nightly := github.RepoRef{Host: "github.com", Owner: "cli", Repo: "tool", Tag: "nightly"}
+	if got, err := m.Install(nightly, InstallOptions{}); err != nil || got.Kind != Installed {
+		t.Fatalf("Install(nightly) = %s (%v), %v; want installed", got.Kind, got.Err, err)
+	}
+
+	got, err := m.Install(toolRef, InstallOptions{})
+	if err != nil {
+		t.Fatalf("Install() error: %v", err)
+	}
+	if got.Kind != Failed || got.Err == nil || !strings.Contains(got.Err.Error(), `"nightly" is not valid semver and cannot be pinned to minor`) {
+		t.Errorf("Install() Outcome = %s (%v), want failed: a minor Pin level has no range from nightly", got.Kind, got.Err)
+	}
+	if pkg := f.recorded()[0]; pkg.Tag != "nightly" || pkg.PinLevel != history.PinMinor {
+		t.Errorf("recorded Package at %q pinned %q, want it left at nightly pinned minor", pkg.Tag, pkg.PinLevel)
+	}
+}
+
 func TestInstallRecordsGitHubsSpellingOfTheRepository(t *testing.T) {
 	t.Parallel()
 
