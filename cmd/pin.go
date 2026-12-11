@@ -75,14 +75,14 @@ func runPin(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Pinned %s at %s\n", pkg.Label(), pinLevelSummary(level, allowed)); err != nil {
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Pinned %s at %s\n", pkg.Label(), pinLevelSummary(level, allowed.String())); err != nil {
 		return fmt.Errorf("writing pin confirmation: %w", err)
 	}
 	return nil
 }
 
 // pinLevelSummary names a Pin level with the range it allows, as
-// history.PinLevel.Range describes it: "minor (within v1.4.x)".
+// a history.PinRange describes it: "minor (within v1.4.x)".
 func pinLevelSummary(level history.PinLevel, allowed string) string {
 	return fmt.Sprintf("%s (%s)", level, allowed)
 }

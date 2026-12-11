@@ -8,15 +8,13 @@ import (
 
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/install"
+	"github.com/JakeTRogers/getRelease/internal/packages"
 	"github.com/JakeTRogers/getRelease/internal/selector"
 )
 
-type releaseClient interface {
-	GetLatestRelease(owner, repo string) (*github.Release, error)
-	GetReleaseByTag(owner, repo, tag string) (*github.Release, error)
-	ListReleases(owner, repo string, limit int) ([]github.Release, error)
-	DownloadAsset(asset github.Asset, destPath string) (int64, error)
-}
+// releaseClient is the GitHub client for one Host that the commands use: the
+// one the packages module installs and upgrades with.
+type releaseClient = packages.Client
 
 var newGitHubClient = func(host string) (releaseClient, error) {
 	normalized, err := github.NormalizeHost(host)

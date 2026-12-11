@@ -64,7 +64,7 @@ type Event struct {
 	RequestedTag string
 	PinLevel     history.PinLevel
 	// PinRange describes the Releases PinLevel allows from the Package's
-	// current Release, as history.PinLevel.Range does: "within v1.4.x".
+	// current Release, as a history.PinRange does: "within v1.4.x".
 	PinRange    string
 	Release     *github.Release
 	Skipped     *Skipped

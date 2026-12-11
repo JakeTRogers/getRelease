@@ -16,41 +16,11 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/pipeline"
-	"github.com/JakeTRogers/getRelease/internal/platform"
-	"github.com/JakeTRogers/getRelease/internal/resolve"
+	"github.com/JakeTRogers/getRelease/internal/packages"
 	"github.com/JakeTRogers/getRelease/internal/selector"
 )
 
 var cfgViper = viper.New()
-
-type rootCommandResult struct {
-	Owner           string          `json:"owner"`
-	Repo            string          `json:"repo"`
-	RequestedTag    string          `json:"requestedTag,omitempty"`
-	ReleaseTag      string          `json:"releaseTag"`
-	ReleaseName     string          `json:"releaseName,omitempty"`
-	Asset           github.Asset    `json:"asset"`
-	DownloadPath    string          `json:"downloadPath"`
-	DownloadSize    int64           `json:"downloadSize"`
-	Extracted       bool            `json:"extracted"`
-	ExtractDir      string          `json:"extractDir,omitempty"`
-	DownloadOnly    bool            `json:"downloadOnly"`
-	DownloadRemoved bool            `json:"downloadRemoved"`
-	Binaries        []string        `json:"binaries,omitempty"`
-	Installed       []string        `json:"installed,omitempty"`
-	HistoryPath     string          `json:"historyPath,omitempty"`
-	Untracked       []string        `json:"untracked,omitempty"`
-	Cooldown        *cooldownReport `json:"cooldown,omitempty"`
-}
-
-// cooldownReport records that the latest release was skipped because it was
-// inside the cooldown window and a fallback release was installed instead.
-type cooldownReport struct {
-	Days           int    `json:"days"`
-	SkippedTag     string `json:"skippedTag"`
-	SkippedAgeDays int    `json:"skippedAgeDays"`
-}
 
 // rootCmd represents the base command when called without any subcommands.
 var rootCmd = &cobra.Command{
@@ -282,18 +252,6 @@ func historyHostFor(h *history.History, owner, repo string) (string, error) {
 	return host, nil
 }
 
-// canonicalRepoName returns GitHub's spelling of owner/repo, taken from the
-// release's web URL, so history records the same name however the user
-// capitalized it. The requested names are kept when the URL is missing or
-// names a different repository, as after a rename redirect.
-func canonicalRepoName(owner, repo string, rel *github.Release) (string, string) {
-	urlOwner, urlRepo, _, err := github.ParseRepoURL(rel.HTMLURL)
-	if err != nil || !strings.EqualFold(urlOwner, owner) || !strings.EqualFold(urlRepo, repo) {
-		return owner, repo
-	}
-	return urlOwner, urlRepo
-}
-
 // anyFlagChanged reports whether any flag was set on the command line.
 func anyFlagChanged(cmd *cobra.Command) bool {
 	changed := false
@@ -303,8 +261,8 @@ func anyFlagChanged(cmd *cobra.Command) bool {
 	return changed
 }
 
-// runRoot installs a Release: it reads the flags, resolves the Release, runs
-// the install pipeline and renders its Result as text or JSON.
+// runRoot installs a repository: it reads the flags, names the repository
+// on its Host, hands it to the packages module and reports the Outcome.
 func runRoot(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 && !anyFlagChanged(cmd) {
 		// Bare invocation: show how to use the tool rather than an error.
@@ -325,178 +283,17 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	owner, repo, host, tag := ref.Owner, ref.Repo, ref.Host, ref.Tag
-	slog.Info("resolved repository", "owner", owner, "repo", repo, "host", host, "tag", tag)
+	slog.Info("resolved repository", "owner", ref.Owner, "repo", ref.Repo, "host", ref.Host, "tag", ref.Tag)
 
 	cfg, err := config.Load(cfgViper)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-	osName, arch := platformFor(cfg)
 
-	client, err := newGitHubClient(host)
+	report := newReporter(cmd, format, installHeading)
+	outcome, err := newManager(cmd, cfg, h, report.event).Install(ref, packages.InstallOptions{DownloadOnly: downloadOnly, InstallAs: installAs})
 	if err != nil {
 		return err
 	}
-	cooldown := cooldownPolicy(cmd, cfg)
-	resolver := resolve.New(client, cooldown)
-	var resolution resolve.Resolution
-	if tag != "" {
-		resolution, err = resolver.Tag(host, owner, repo, tag)
-	} else {
-		resolution, err = resolver.Latest(host, owner, repo)
-	}
-	if err != nil {
-		return err
-	}
-	rel := resolution.Release
-	owner, repo = canonicalRepoName(owner, repo, rel)
-
-	out := cmd.OutOrStdout()
-	textOutput := format == formatText
-	if textOutput {
-		if err := writeReleaseHeading(out, owner, repo, tag, resolution); err != nil {
-			return err
-		}
-	}
-
-	req := pipeline.Request{
-		Client:    client,
-		Host:      host,
-		Owner:     owner,
-		Repo:      repo,
-		Release:   rel,
-		OS:        osName,
-		Arch:      arch,
-		InstallAs: installAs,
-	}
-	if downloadOnly {
-		req.Until = pipeline.Downloaded
-	}
-	p := newPipeline(cfg, h, cooldown)
-	progress := &progressPrinter{w: out}
-	if textOutput {
-		p.Progress = progress.step
-	}
-	result, err := p.Run(req)
-	if err != nil {
-		return err
-	}
-	if progress.err != nil {
-		return progress.err
-	}
-
-	report := newRootResult(owner, repo, tag, resolution, result, downloadOnly)
-	if !downloadOnly {
-		report.HistoryPath = h.Path()
-	}
-	err = render(out, format, report, func(w io.Writer) error {
-		return writeInstallResult(w, report, result, githubReleasePageURL(host, owner, repo, rel))
-	})
-	if err != nil || downloadOnly {
-		return err
-	}
-	return writeUntrackedNotes(cmd.ErrOrStderr(), result.Recorded)
-}
-
-// writeInstallResult writes the outcome of an install as text: where the
-// download went, or the History update and where the release notes are.
-func writeInstallResult(w io.Writer, report rootCommandResult, result pipeline.Result, notesURL string) error {
-	if report.DownloadOnly {
-		if _, err := fmt.Fprintf(w, "Downloaded to %s\n", result.DownloadPath); err != nil {
-			return fmt.Errorf("writing download-only result: %w", err)
-		}
-		return nil
-	}
-	if _, err := fmt.Fprintf(w, "\nHistory updated: %s %s -> %s\n", result.Recorded.Package.Label(), report.ReleaseTag, strings.Join(report.Installed, ", ")); err != nil {
-		return fmt.Errorf("writing history update message: %w", err)
-	}
-	if _, err := fmt.Fprintf(w, "Review the release notes: %s\n", notesURL); err != nil {
-		return fmt.Errorf("writing release notes message: %w", err)
-	}
-	return nil
-}
-
-// platformFor returns the OS and architecture Assets must match: the
-// configured overrides, or the running platform.
-func platformFor(cfg *config.AppConfig) (osName, arch string) {
-	detected := platform.Detect()
-	osName, arch = detected.OS, detected.Arch
-	if cfg.AssetPreferences.OS != "" {
-		osName = platform.NormalizeOS(cfg.AssetPreferences.OS)
-	}
-	if cfg.AssetPreferences.Arch != "" {
-		arch = platform.NormalizeArch(cfg.AssetPreferences.Arch)
-	}
-	return osName, arch
-}
-
-// writeReleaseHeading names the Release about to be installed and, when it
-// is not the one asked for, why.
-func writeReleaseHeading(w io.Writer, owner, repo, tag string, resolution resolve.Resolution) error {
-	rel := resolution.Release
-	lines := []string{fmt.Sprintf("Fetching %s release for %s/%s...", cmp.Or(tag, "latest"), owner, repo)}
-	if tag != "" && rel.TagName != tag {
-		lines = append(lines, fmt.Sprintf("  tag %s not found, using %s", tag, rel.TagName))
-	}
-	if skipped := resolution.Fallback; skipped != nil {
-		lines = append(lines, "  "+fallbackMessage(skipped, rel.TagName))
-	}
-	lines = append(lines, fmt.Sprintf("  Release: %s (%s)", rel.DisplayName(), rel.TagName), "")
-	for _, line := range lines {
-		if _, err := fmt.Fprintln(w, line); err != nil {
-			return fmt.Errorf("writing release heading: %w", err)
-		}
-	}
-	return nil
-}
-
-// newRootResult builds the JSON report of an install from its Result.
-func newRootResult(owner, repo, tag string, resolution resolve.Resolution, r pipeline.Result, downloadOnly bool) rootCommandResult {
-	report := rootCommandResult{
-		Owner:           owner,
-		Repo:            repo,
-		RequestedTag:    tag,
-		ReleaseTag:      resolution.Release.TagName,
-		ReleaseName:     resolution.Release.DisplayName(),
-		Asset:           r.Asset,
-		DownloadPath:    r.DownloadPath,
-		DownloadSize:    r.DownloadSize,
-		Extracted:       r.ExtractDir != "",
-		ExtractDir:      r.ExtractDir,
-		DownloadOnly:    downloadOnly,
-		DownloadRemoved: r.DownloadRemoved,
-		Untracked:       r.Recorded.Untracked,
-	}
-	for _, bin := range r.Binaries {
-		report.Binaries = append(report.Binaries, bin.Name)
-		report.Installed = append(report.Installed, bin.InstallPath)
-	}
-	report.Cooldown = newCooldownReport(resolution.Fallback)
-	return report
-}
-
-// newCooldownReport reports the Release a Fallback release replaced, or
-// returns nil when skipped is nil.
-func newCooldownReport(skipped *resolve.Skipped) *cooldownReport {
-	if skipped == nil {
-		return nil
-	}
-	return &cooldownReport{
-		Days:           skipped.CooldownDays,
-		SkippedTag:     skipped.Tag,
-		SkippedAgeDays: skipped.AgeDays,
-	}
-}
-
-// writeUntrackedNotes tells the user about binaries from the previous install
-// that are no longer tracked. History holds one record per Package, so a
-// reinstall that installs different binaries stops tracking the old ones.
-func writeUntrackedNotes(w io.Writer, recorded history.Recorded) error {
-	for _, path := range recorded.Untracked {
-		if _, err := fmt.Fprintf(w, "Note: %s from the previous %s install (%s) is no longer tracked; it was left in place\n", path, recorded.Package.Label(), recorded.Previous.Tag); err != nil {
-			return fmt.Errorf("writing untracked binary note: %w", err)
-		}
-	}
-	return nil
+	return report.finish([]packages.Outcome{outcome})
 }

@@ -103,7 +103,7 @@ func (m *Manager) pinned(pkg history.Package) error {
 	if err != nil {
 		return err
 	}
-	m.emit(Event{Kind: EventPinLevel, PinLevel: pkg.PinLevel, PinRange: allowed})
+	m.emit(Event{Kind: EventPinLevel, PinLevel: pkg.PinLevel, PinRange: allowed.String()})
 	return nil
 }
 

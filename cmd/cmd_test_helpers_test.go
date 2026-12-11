@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -15,7 +13,6 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/resolve"
 )
 
 type fakeReleaseClient struct {
@@ -101,12 +98,6 @@ func setTestConfig(downloadDir, installDir string) {
 	cfgViper.Set("assetPreferences.excludePatterns", []string{})
 }
 
-// disabledCooldown returns cooldown settings with the cooldown off, for
-// tests exercising behavior unrelated to the cooldown feature.
-func disabledCooldown() resolve.Policy {
-	return resolve.Policy{Now: time.Now}
-}
-
 func writeDownloadedBinary(t *testing.T, destPath string) int64 {
 	t.Helper()
 
@@ -135,18 +126,6 @@ func writeHistoryRecords(t *testing.T, records []history.Package) string {
 	path := historyPathForTest(t)
 	writeHistoryFile(t, path, records)
 	return path
-}
-
-// openTestHistory writes records to a History file at path and opens it.
-func openTestHistory(t *testing.T, path string, records ...history.Package) *history.History {
-	t.Helper()
-
-	writeHistoryFile(t, path, records)
-	h, err := history.Open(path)
-	if err != nil {
-		t.Fatalf("open history: %v", err)
-	}
-	return h
 }
 
 func writeHistoryFile(t *testing.T, path string, records []history.Package) {
@@ -219,34 +198,4 @@ func setCommandFlag(t *testing.T, cmd *cobra.Command, name, value string) {
 		}
 		flag.Changed = false
 	})
-}
-
-// writeTarGz writes a .tar.gz archive at destPath containing files, each with
-// mode 0755, and returns its size.
-func writeTarGz(t *testing.T, destPath string, files map[string][]byte) int64 {
-	t.Helper()
-	f, err := os.Create(destPath)
-	if err != nil {
-		t.Fatalf("create archive: %v", err)
-	}
-	gz := gzip.NewWriter(f)
-	tw := tar.NewWriter(gz)
-	for name, content := range files {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(content))}); err != nil {
-			t.Fatalf("write tar header: %v", err)
-		}
-		if _, err := tw.Write(content); err != nil {
-			t.Fatalf("write tar entry: %v", err)
-		}
-	}
-	for _, closer := range []interface{ Close() error }{tw, gz, f} {
-		if err := closer.Close(); err != nil {
-			t.Fatalf("close archive: %v", err)
-		}
-	}
-	info, err := os.Stat(destPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return info.Size()
 }

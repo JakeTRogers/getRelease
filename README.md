@@ -96,6 +96,8 @@ Upgrade every installed package that still exists on disk:
 getRelease upgrade --all
 ```
 
+`upgrade --all` reports on every package in history. One whose binaries are all gone from disk is left unchanged. `upgrade <target>` restores it only when there is a newer release to move to; `getRelease owner/repo` always installs it again. A package that fails does not stop the others.
+
 Pin an installed package to its current minor line:
 
 ```bash
@@ -118,32 +120,52 @@ getRelease unpin timeBuddy
 
 When a pinned package has no eligible newer release inside its allowed range, `upgrade` and `upgrade --all` report it as unchanged instead of failed.
 
-For scripts, `upgrade --format json` prints a JSON array with one element per package considered, for both `upgrade <target>` and `upgrade --all`. With `--all`, packages missing from disk are skipped and not listed; when there is nothing to consider the output is `[]`. Each element has:
+For scripts, `--format json` prints what an install or an upgrade did as a JSON array of outcomes. `getRelease owner/repo` and `upgrade <target>` print an array of one. `upgrade --all` prints one outcome per package in history, in history order, including packages with no binary left on disk, and `[]` when history is empty. Install and upgrade use the same shape. Each outcome has `outcome`, `host`, `owner`, `repo` and `label`; the other fields appear only when they apply:
 
+- `outcome`: `installed`, `upgraded`, `downloaded` (with `--download-only`), `would-upgrade` (with `upgrade --dry-run`), `unchanged`, or `failed`
 - `host`, `owner`, `repo` and `label` (the name text output uses, prefixed with the host when it is not github.com)
-- `from` and `to`: the tag before and after; `to` equals `from` when unchanged, and is absent when the upgrade failed before a release was chosen
-- `outcome`: `upgraded`, `would-upgrade` (with `--dry-run`), `unchanged`, or `failed`
-- `reason`, when unchanged: `already-newest`, `pinned`, `blocked-by-cooldown`, or `would-downgrade` (the installed release is newer than the latest)
+- `from`: the tag the package was at before; absent when the repository was not installed
+- `to` and `releaseName`: the tag and name of the release installed, upgraded to, downloaded, or that a dry run would upgrade to; absent when unchanged, and when it failed before a release was chosen
+- `requestedTag`: the tag an install asked for
+- `reason`, when unchanged: `already-newest`, `pinned` (the pin level allows nothing newer), `blocked-by-cooldown`, `would-downgrade` (the installed release is newer than the latest), or `no-binary-on-disk` (with `--all`, none of the package's binaries is on disk)
 - `blockedByCooldown`, when the reason is `blocked-by-cooldown`: how many newer releases the cooldown kept out
 - `error`, when failed
 - `cooldown`, when a fallback release was used: `days`, the `skippedTag` that was too young, and its age in `skippedAgeDays`
-- `binaries`, when upgraded: each binary's `name`, `installedAs` and `installPath`
+- `asset`: the asset chosen from the release, as GitHub describes it
+- `downloadPath`, `downloadSize` and `extractDir`: where the asset was downloaded and extracted; `downloadRemoved` is `true` once they were deleted after the install
+- `binaries`, when installed or upgraded: each binary's `name`, `installedAs` and `installPath`
+- `untracked`: install paths of binaries a previous install left on disk that history no longer tracks
 
 ```json
 [
   {
+    "outcome": "upgraded",
     "host": "github.com",
     "owner": "JakeTRogers",
     "repo": "timeBuddy",
     "label": "JakeTRogers/timeBuddy",
     "from": "v1.0.0",
     "to": "v1.5.0",
-    "outcome": "upgraded",
+    "releaseName": "timeBuddy 1.5.0",
     "cooldown": {
       "days": 10,
       "skippedTag": "v2.0.0",
       "skippedAgeDays": 1
     },
+    "asset": {
+      "name": "timeBuddy_linux_amd64.tar.gz",
+      "browser_download_url": "https://github.com/JakeTRogers/timeBuddy/releases/download/v1.5.0/timeBuddy_linux_amd64.tar.gz",
+      "url": "https://api.github.com/repos/JakeTRogers/timeBuddy/releases/assets/1",
+      "size": 1048576,
+      "content_type": "application/gzip",
+      "download_count": 42,
+      "created_at": "2026-05-01T12:00:00Z",
+      "updated_at": "2026-05-01T12:00:00Z"
+    },
+    "downloadPath": "/home/me/install/timeBuddy-20260601T120000-123456789/timeBuddy_linux_amd64.tar.gz",
+    "downloadSize": 1048576,
+    "extractDir": "/home/me/install/timeBuddy-20260601T120000-123456789/extracted",
+    "downloadRemoved": true,
     "binaries": [
       {
         "name": "timeBuddy",
@@ -151,11 +173,20 @@ For scripts, `upgrade --format json` prints a JSON array with one element per pa
         "installPath": "/home/me/.local/bin/timeBuddy"
       }
     ]
+  },
+  {
+    "outcome": "unchanged",
+    "host": "github.com",
+    "owner": "sharkdp",
+    "repo": "bat",
+    "label": "sharkdp/bat",
+    "from": "v0.25.0",
+    "reason": "pinned"
   }
 ]
 ```
 
-A failed package still exits with status 1 after the array is printed, and a cancelled prompt exits with status 2 and prints nothing.
+A failed install or upgrade still exits with status 1 after the array is printed, with its outcome in the array. A cancelled prompt exits with status 2 and prints no JSON.
 
 Inspect tracked installs:
 

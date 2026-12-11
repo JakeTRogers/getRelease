@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/JakeTRogers/getRelease/internal/semver"
 )
 
 var (
@@ -458,8 +460,45 @@ func TestPinLevelRange(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := tt.level.Range(tt.tag)
-			if (err != nil) != tt.wantErr || got != tt.want {
+			if (err != nil) != tt.wantErr || (err == nil && got.String() != tt.want) {
 				t.Fatalf("PinLevel(%q).Range(%q) = %q, %v; want %q, error %v", tt.level, tt.tag, got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPinRangeAllows(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		level PinLevel
+		// allowed and refused are the versions a Package at v1.4.2 may and
+		// may not move to.
+		allowed []string
+		refused []string
+	}{
+		{name: "patch allows nothing", level: PinPatch, refused: []string{"v1.4.3", "v1.5.0", "v2.0.0", "v1.4.2"}},
+		{name: "minor allows newer patch releases", level: PinMinor, allowed: []string{"v1.4.3", "v1.4.10"}, refused: []string{"v1.5.0", "v2.0.0", "v1.4.2", "v1.4.1"}},
+		{name: "major allows newer minor and patch releases", level: PinMajor, allowed: []string{"v1.4.3", "v1.5.0"}, refused: []string{"v2.0.0", "v1.4.2", "v1.3.9", "v0.9.0"}},
+		{name: "no Pin level allows any Release", level: PinNone, allowed: []string{"v1.4.3", "v2.0.0", "v1.4.2", "v0.9.0"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r, err := tt.level.Range("v1.4.2")
+			if err != nil {
+				t.Fatalf("Range error: %v", err)
+			}
+			for want, tags := range map[bool][]string{true: tt.allowed, false: tt.refused} {
+				for _, tag := range tags {
+					version, err := semver.Parse(tag)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := r.Allows(version); got != want {
+						t.Errorf("Allows(%s) = %v, want %v", tag, got, want)
+					}
+				}
 			}
 		})
 	}
