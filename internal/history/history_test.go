@@ -436,6 +436,58 @@ func TestSetPin(t *testing.T) {
 	}
 }
 
+func TestPinLevelRange(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		level   PinLevel
+		tag     string
+		want    string
+		wantErr bool
+	}{
+		{name: "patch locks to the tag", level: PinPatch, tag: "v1.4.2", want: "locked to v1.4.2"},
+		{name: "patch accepts any tag", level: PinPatch, tag: "nightly", want: "locked to nightly"},
+		{name: "minor allows the minor line", level: PinMinor, tag: "v1.4.2", want: "within v1.4.x"},
+		{name: "major allows the major line", level: PinMajor, tag: "1.4.2", want: "within v1.x"},
+		{name: "no Pin level allows any Release", level: PinNone, tag: "nightly", want: "any release"},
+		{name: "minor needs a semver tag", level: PinMinor, tag: "nightly", wantErr: true},
+		{name: "major needs a semver tag", level: PinMajor, tag: "v1.4.2-rc.1", wantErr: true},
+		{name: "unknown level", level: PinLevel("latest"), tag: "v1.4.2", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tt.level.Range(tt.tag)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Fatalf("PinLevel(%q).Range(%q) = %q, %v; want %q, error %v", tt.level, tt.tag, got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPinLevelsSayWhatEachAllows(t *testing.T) {
+	t.Parallel()
+	want := []struct {
+		level   PinLevel
+		summary string
+	}{
+		{PinPatch, "lock to the current exact release"},
+		{PinMinor, "allow patch updates within the current minor"},
+		{PinMajor, "allow minor and patch updates within the current major"},
+	}
+
+	levels := PinLevels()
+
+	if len(levels) != len(want) {
+		t.Fatalf("PinLevels() = %q, want %d levels", levels, len(want))
+	}
+	for i, w := range want {
+		if levels[i] != w.level || levels[i].Summary() != w.summary {
+			t.Errorf("PinLevels()[%d] = %q, which says %q; want %q, %q", i, levels[i], levels[i].Summary(), w.level, w.summary)
+		}
+	}
+}
+
 func TestSetPinUnknownPackage(t *testing.T) {
 	t.Parallel()
 	h := openHistory(t)

@@ -6,7 +6,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/semver"
 )
 
 var pinCmd = &cobra.Command{
@@ -72,14 +71,20 @@ func runPin(cmd *cobra.Command, args []string) error {
 	if err := h.SetPin(pkg, level); err != nil {
 		return err
 	}
-
-	// SetPin has checked that minor and major pins have a semver tag; a
-	// patch pin's description does not use the version.
-	version, _ := semver.Parse(pkg.Tag)
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Pinned %s at %s (current %s; %s)\n", pkg.Label(), level, pkg.Tag, pinAllowanceDescription(level, version)); err != nil {
+	allowed, err := level.Range(pkg.Tag)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Pinned %s at %s\n", pkg.Label(), pinLevelSummary(level, allowed)); err != nil {
 		return fmt.Errorf("writing pin confirmation: %w", err)
 	}
 	return nil
+}
+
+// pinLevelSummary names a Pin level with the range it allows, as
+// history.PinLevel.Range describes it: "minor (within v1.4.x)".
+func pinLevelSummary(level history.PinLevel, allowed string) string {
+	return fmt.Sprintf("%s (%s)", level, allowed)
 }
 
 func runUnpin(cmd *cobra.Command, args []string) error {
@@ -103,30 +108,4 @@ func runUnpin(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("writing unpin confirmation: %w", err)
 	}
 	return nil
-}
-
-func pinAllowanceDescription(level history.PinLevel, version semver.Version) string {
-	switch level {
-	case history.PinPatch:
-		return "locked to exact release"
-	case history.PinMinor:
-		return fmt.Sprintf("allowing updates within v%d.%d.x", version.Major, version.Minor)
-	case history.PinMajor:
-		return fmt.Sprintf("allowing updates within v%d.x", version.Major)
-	default:
-		return "tracking latest release"
-	}
-}
-
-func pinPolicySummary(level history.PinLevel, tag string, version semver.Version) string {
-	switch level {
-	case history.PinPatch:
-		return fmt.Sprintf("Pin policy: patch (locked to exact release %s)", tag)
-	case history.PinMinor:
-		return fmt.Sprintf("Pin policy: minor (allows v%d.%d.x)", version.Major, version.Minor)
-	case history.PinMajor:
-		return fmt.Sprintf("Pin policy: major (allows v%d.x)", version.Major)
-	default:
-		return ""
-	}
 }

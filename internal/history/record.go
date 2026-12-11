@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/internal/semver"
 )
 
 // EffectiveHost returns the Host the Package comes from: github.com for the
@@ -84,6 +85,83 @@ const (
 	// PinMajor allows minor and patch updates within the current major release.
 	PinMajor PinLevel = "major"
 )
+
+// pinLevels is the one description of what each Pin level allows, from the
+// level that allows least. summary says it for a Package at any Release, and
+// within for a Package at the Release tagged tag.
+var pinLevels = []struct {
+	level   PinLevel
+	summary string
+	// semver reports that the level measures its range from a semantic
+	// version, so the tag must be one: within is given it as from.
+	semver bool
+	within func(tag string, from semver.Version) string
+}{
+	{
+		level:   PinPatch,
+		summary: "lock to the current exact release",
+		within:  func(tag string, _ semver.Version) string { return "locked to " + tag },
+	},
+	{
+		level:   PinMinor,
+		summary: "allow patch updates within the current minor",
+		semver:  true,
+		within: func(_ string, from semver.Version) string {
+			return fmt.Sprintf("within v%d.%d.x", from.Major, from.Minor)
+		},
+	},
+	{
+		level:   PinMajor,
+		summary: "allow minor and patch updates within the current major",
+		semver:  true,
+		within:  func(_ string, from semver.Version) string { return fmt.Sprintf("within v%d.x", from.Major) },
+	},
+}
+
+// PinLevels returns the Pin levels a Package can be pinned at, from the one
+// that allows least.
+func PinLevels() []PinLevel {
+	levels := make([]PinLevel, len(pinLevels))
+	for i, described := range pinLevels {
+		levels[i] = described.level
+	}
+	return levels
+}
+
+// Summary says what l allows a Package at any Release, as Range says it for
+// a Package at one tag: "allow patch updates within the current minor".
+func (l PinLevel) Summary() string {
+	for _, described := range pinLevels {
+		if described.level == l {
+			return described.summary
+		}
+	}
+	return ""
+}
+
+// Range describes the Releases l lets a Package at tag move to, as a phrase
+// that follows the Pin level's name: "locked to v1.4.2", "within v1.4.x" or
+// "within v1.x". It is the one check that a minor or major Pin level has a
+// semantic version to measure from; a patch Pin level accepts any tag.
+func (l PinLevel) Range(tag string) (string, error) {
+	if l == PinNone {
+		return "any release", nil
+	}
+	for _, described := range pinLevels {
+		if described.level != l {
+			continue
+		}
+		var from semver.Version
+		if described.semver {
+			var err error
+			if from, err = semver.Parse(tag); err != nil {
+				return "", fmt.Errorf("current tag %q is not valid semver and cannot be pinned to %s: %w", tag, l, err)
+			}
+		}
+		return described.within(tag, from), nil
+	}
+	return "", fmt.Errorf("invalid pin level %q", l)
+}
 
 // Package is one installed GitHub repository as recorded in History,
 // identified by its Host plus owner/repo.

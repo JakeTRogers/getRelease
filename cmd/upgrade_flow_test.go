@@ -256,7 +256,7 @@ func TestRunUpgradeAllDryRunSummary(t *testing.T) {
 	if !strings.Contains(out.String(), "==> cli/current\n") {
 		t.Fatalf("runUpgradeAll() output = %q, want clickable releases header", out.String())
 	}
-	if !strings.Contains(out.String(), "Pin policy: patch (locked to exact release v1.0.0)") {
+	if !strings.Contains(out.String(), "Pin level: patch (locked to v1.0.0)") {
 		t.Fatalf("runUpgradeAll() output = %q, want patch pin policy", out.String())
 	}
 	if !strings.Contains(errOut.String(), "Failed upgrading cli/failing: boom") {

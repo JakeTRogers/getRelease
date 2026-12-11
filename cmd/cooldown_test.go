@@ -228,26 +228,26 @@ func TestResolveUpgradeReleaseRendersDecision(t *testing.T) {
 			name:       "patch pin",
 			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "latest", PinLevel: history.PinPatch},
 			client:     &fakeReleaseClient{},
-			wantOutput: "Pin policy: patch (locked to exact release latest)\n",
+			wantOutput: "Pin level: patch (locked to latest)\n",
 		},
 		{
 			name:       "minor pin blocked by cooldown",
 			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMinor},
 			client:     staticReleaseClient(github.Release{}, github.Release{TagName: "v1.2.5", PublishedAt: ago(1)}),
-			wantOutput: "Pin policy: minor (allows v1.2.x)\nno newer eligible release found (1 blocked by 10-day cooldown)\n",
+			wantOutput: "Pin level: minor (within v1.2.x)\nno newer eligible release found (1 blocked by 10-day cooldown)\n",
 		},
 		{
 			name:       "major pin without newer release",
 			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMajor},
 			client:     staticReleaseClient(github.Release{}),
-			wantOutput: "Pin policy: major (allows v1.x)\nno newer eligible release found\n",
+			wantOutput: "Pin level: major (within v1.x)\nno newer eligible release found\n",
 		},
 		{
 			name:       "major pin upgrade",
 			rec:        history.Package{Owner: "cli", Repo: "tool", Tag: "v1.2.3", PinLevel: history.PinMajor},
 			client:     staticReleaseClient(github.Release{}, old),
 			wantTag:    "v1.3.2",
-			wantOutput: "Pin policy: major (allows v1.x)\n",
+			wantOutput: "Pin level: major (within v1.x)\n",
 		},
 	}
 

@@ -58,12 +58,15 @@ var historyListSortKeys = enum{noun: "sort value", options: []option{
 	{value: historyListSortUpdated, description: "sort by last update, oldest first"},
 }}
 
-// pinLevels are pin's --level values.
-var pinLevels = enum{noun: "pin level", options: []option{
-	{value: string(history.PinPatch), description: "lock to current exact release"},
-	{value: string(history.PinMinor), description: "allow patch updates within current minor"},
-	{value: string(history.PinMajor), description: "allow minor and patch updates within current major"},
-}}
+// pinLevels are pin's --level values: the Pin levels History knows, each
+// described as History describes it.
+var pinLevels = func() enum {
+	e := enum{noun: "pin level"}
+	for _, level := range history.PinLevels() {
+		e.options = append(e.options, option{value: string(level), description: level.Summary()})
+	}
+	return e
+}()
 
 // values returns the values e accepts, without aliases.
 func (e enum) values() []string {

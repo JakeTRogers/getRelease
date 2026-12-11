@@ -14,7 +14,6 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/pipeline"
 	"github.com/JakeTRogers/getRelease/internal/resolve"
 	"github.com/JakeTRogers/getRelease/internal/selector"
-	"github.com/JakeTRogers/getRelease/internal/semver"
 )
 
 var upgradeCmd = &cobra.Command{
@@ -323,12 +322,13 @@ func resolveUpgradeRelease(w io.Writer, resolver resolve.Resolver, rec history.P
 	}
 
 	if rec.PinLevel != history.PinNone {
-		// Pin levels other than patch have already proved semver-parsable;
-		// a patch pin's summary does not use the version.
-		version, _ := semver.Parse(rec.Tag)
-		slog.Info("pin policy active", "owner", rec.Owner, "repo", rec.Repo, "level", rec.PinLevel, "tag", rec.Tag, "allowance", pinAllowanceDescription(rec.PinLevel, version))
-		if _, err := fmt.Fprintln(w, pinPolicySummary(rec.PinLevel, rec.Tag, version)); err != nil {
-			return resolution, fmt.Errorf("writing pin policy message: %w", err)
+		allowed, err := rec.PinLevel.Range(rec.Tag)
+		if err != nil {
+			return resolution, err
+		}
+		slog.Info("Pin level in force", "owner", rec.Owner, "repo", rec.Repo, "level", rec.PinLevel, "tag", rec.Tag, "allows", allowed)
+		if _, err := fmt.Fprintln(w, "Pin level: "+pinLevelSummary(rec.PinLevel, allowed)); err != nil {
+			return resolution, fmt.Errorf("writing Pin level message: %w", err)
 		}
 	}
 

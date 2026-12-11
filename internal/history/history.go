@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/semver"
 )
 
 // historyFile is the top-level JSON structure.
@@ -218,7 +217,7 @@ type Install struct {
 	Arch     string
 }
 
-// Recorded is the outcome of RecordInstall. It describes what RecordInstall
+// Recorded is what RecordInstall returns. It describes what RecordInstall
 // wrote, so it accounts for what other runs changed since this History was
 // read.
 type Recorded struct {
@@ -344,10 +343,8 @@ func (h *History) SetPin(p Package, level PinLevel) error {
 	if err != nil {
 		return err
 	}
-	if level == PinMinor || level == PinMajor {
-		if _, err := semver.Parse(h.packages[i].Tag); err != nil {
-			return fmt.Errorf("current tag %q is not valid semver and cannot be pinned to %s: %w", h.packages[i].Tag, level, err)
-		}
+	if _, err := level.Range(h.packages[i].Tag); err != nil {
+		return err
 	}
 	host, owner, repo, now := p.Host, p.Owner, p.Repo, h.now()
 	return h.commit(func(pkgs []Package) []Package {

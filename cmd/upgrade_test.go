@@ -151,7 +151,7 @@ func TestUpgradeRecordPinnedWithoutEligibleReleaseIsUnchanged(t *testing.T) {
 	if outcome.Outcome != outcomeUnchanged {
 		t.Fatalf("upgradePackage() outcome = %q, want unchanged", outcome.Outcome)
 	}
-	if !strings.Contains(out.String(), "Pin policy: minor (allows v1.2.x)") {
+	if !strings.Contains(out.String(), "Pin level: minor (within v1.2.x)") {
 		t.Fatalf("upgradePackage() output = %q, want policy line", out.String())
 	}
 	if !strings.Contains(out.String(), "no newer eligible release found") {
@@ -179,7 +179,7 @@ func TestUpgradeRecordPinnedReleaseSelection(t *testing.T) {
 				{TagName: "v1.2.10-rc1"},
 			},
 			wantTag:        "v1.2.9",
-			wantPolicyLine: "Pin policy: minor (allows v1.2.x)",
+			wantPolicyLine: "Pin level: minor (within v1.2.x)",
 		},
 		{
 			name:  "major selects highest eligible minor",
@@ -192,7 +192,7 @@ func TestUpgradeRecordPinnedReleaseSelection(t *testing.T) {
 				{TagName: "v1.8.9", Prerelease: true},
 			},
 			wantTag:        "v1.9.1",
-			wantPolicyLine: "Pin policy: major (allows v1.x)",
+			wantPolicyLine: "Pin level: major (within v1.x)",
 		},
 	}
 
@@ -273,7 +273,7 @@ func TestUpgradeRecordPatchPinIsUnchanged(t *testing.T) {
 	if outcome.Outcome != outcomeUnchanged {
 		t.Fatalf("upgradePackage() outcome = %q, want unchanged", outcome.Outcome)
 	}
-	if !strings.Contains(out.String(), "Pin policy: patch (locked to exact release v1.2.3)") {
+	if !strings.Contains(out.String(), "Pin level: patch (locked to v1.2.3)") {
 		t.Fatalf("upgradePackage() output = %q, want patch policy", out.String())
 	}
 }

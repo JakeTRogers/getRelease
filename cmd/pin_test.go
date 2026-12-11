@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,35 +12,16 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/history"
 )
 
-func TestRunPinSetsPinLevelAndPrintsAllowance(t *testing.T) {
+func TestRunPinSetsPinLevelAndPrintsItsRange(t *testing.T) {
 	tests := []struct {
-		name           string
-		level          string
-		wantLevel      history.PinLevel
-		wantAllowance  string
-		wantLevelLabel string
+		name      string
+		level     string
+		wantLevel history.PinLevel
+		want      string
 	}{
-		{
-			name:           "default patch",
-			level:          "",
-			wantLevel:      history.PinPatch,
-			wantAllowance:  "locked to exact release",
-			wantLevelLabel: "patch",
-		},
-		{
-			name:           "minor",
-			level:          "minor",
-			wantLevel:      history.PinMinor,
-			wantAllowance:  "allowing updates within v1.2.x",
-			wantLevelLabel: "minor",
-		},
-		{
-			name:           "major",
-			level:          "major",
-			wantLevel:      history.PinMajor,
-			wantAllowance:  "allowing updates within v1.x",
-			wantLevelLabel: "major",
-		},
+		{name: "default patch", level: "", wantLevel: history.PinPatch, want: "Pinned cli/tool at patch (locked to v1.2.3)\n"},
+		{name: "minor", level: "minor", wantLevel: history.PinMinor, want: "Pinned cli/tool at minor (within v1.2.x)\n"},
+		{name: "major", level: "major", wantLevel: history.PinMajor, want: "Pinned cli/tool at major (within v1.x)\n"},
 	}
 
 	for _, tt := range tests {
@@ -70,11 +52,8 @@ func TestRunPinSetsPinLevelAndPrintsAllowance(t *testing.T) {
 			if len(records) != 1 || records[0].PinLevel != tt.wantLevel {
 				t.Fatalf("history records = %+v, want pin level %q", records, tt.wantLevel)
 			}
-			if !strings.Contains(out.String(), "Pinned cli/tool at "+tt.wantLevelLabel) {
-				t.Fatalf("runPin() output = %q, want pin level label", out.String())
-			}
-			if !strings.Contains(out.String(), tt.wantAllowance) {
-				t.Fatalf("runPin() output = %q, want allowance %q", out.String(), tt.wantAllowance)
+			if out.String() != tt.want {
+				t.Fatalf("runPin() output = %q, want %q", out.String(), tt.want)
 			}
 		})
 	}
@@ -102,11 +81,8 @@ func TestRunPinAllowsNonSemverCurrentTagForPatch(t *testing.T) {
 	if len(records) != 1 || records[0].PinLevel != history.PinPatch {
 		t.Fatalf("history records = %+v, want patch-pinned record", records)
 	}
-	if !strings.Contains(out.String(), "Pinned cli/tool at patch") {
-		t.Fatalf("runPin() output = %q, want patch pin confirmation", out.String())
-	}
-	if !strings.Contains(out.String(), "locked to exact release") {
-		t.Fatalf("runPin() output = %q, want patch allowance", out.String())
+	if want := "Pinned cli/tool at patch (locked to latest)\n"; out.String() != want {
+		t.Fatalf("runPin() output = %q, want %q", out.String(), want)
 	}
 }
 
@@ -314,5 +290,20 @@ func TestRunPinAndUnpinLabelPackageWithItsHost(t *testing.T) {
 	}
 	if want := "Removed pin from acme.ghe.com/cli/tool"; !strings.Contains(out.String(), want) {
 		t.Fatalf("runUnpin() output = %q, want %q", out.String(), want)
+	}
+}
+
+func TestPinLevelCompletionDescribesEachLevelAsHistoryDoes(t *testing.T) {
+	t.Parallel()
+
+	got, _ := pinLevels.complete(nil, nil, "")
+
+	want := []cobra.Completion{
+		cobra.CompletionWithDesc("patch", "lock to the current exact release"),
+		cobra.CompletionWithDesc("minor", "allow patch updates within the current minor"),
+		cobra.CompletionWithDesc("major", "allow minor and patch updates within the current major"),
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("--level completion = %q, want %q", got, want)
 	}
 }
