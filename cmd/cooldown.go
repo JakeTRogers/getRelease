@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -12,13 +13,18 @@ import (
 // cooldownPolicy builds the Cooldown policy from the config, with the
 // --cooldown flag taking precedence when it was set.
 func cooldownPolicy(cmd *cobra.Command, cfg *config.AppConfig) resolve.Policy {
-	var override *int
+	return resolve.NewPolicy(cooldownDays(cmd, cfg), cfg.TrustedOwners, time.Now)
+}
+
+// cooldownDays returns the Cooldown in days: the --cooldown flag when it was
+// set, and the configured value otherwise.
+func cooldownDays(cmd *cobra.Command, cfg *config.AppConfig) int {
 	if flag := cmd.Flags().Lookup("cooldown"); flag != nil && flag.Changed {
 		if days, err := cmd.Flags().GetInt("cooldown"); err == nil {
-			override = &days
+			return days
 		}
 	}
-	return resolve.NewPolicy(cfg.Cooldown, cfg.TrustedOwners, override)
+	return cfg.Cooldown
 }
 
 // fallbackMessage tells the user a Fallback release replaced the too-young
