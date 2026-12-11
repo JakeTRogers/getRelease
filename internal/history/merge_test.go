@@ -43,30 +43,28 @@ func repos(pkgs []Package) []string {
 	return out
 }
 
-func TestSaveKeepsConcurrentInstallsOfDifferentPackages(t *testing.T) {
+func TestConcurrentInstallsOfDifferentPackagesBothPersist(t *testing.T) {
 	t.Parallel()
 	existing := Package{ID: "rec0", Owner: "acme", Repo: "old", Tag: "v1.0.0"}
 
 	tests := []struct {
-		name      string
-		saveOrder []int
+		name string
+		// writeOrder is the order in which the two History values, both
+		// opened before either writes, record their install.
+		writeOrder []int
 	}{
-		{name: "first opened saves first", saveOrder: []int{0, 1}},
-		{name: "second opened saves first", saveOrder: []int{1, 0}},
+		{name: "first opened writes first", writeOrder: []int{0, 1}},
+		{name: "second opened writes first", writeOrder: []int{1, 0}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			path := writeHistory(t, existing)
 			hs := openSame(t, path, 2)
-			for i, repo := range []string{"tool", "other"} {
-				if _, err := hs[i].RecordInstall(Install{Owner: "acme", Repo: repo, Tag: "v1.0.0"}); err != nil {
-					t.Fatalf("RecordInstall %s: %v", repo, err)
-				}
-			}
-			for _, i := range tt.saveOrder {
-				if err := hs[i].Save(); err != nil {
-					t.Fatalf("Save %d: %v", i, err)
+			repo := []string{"tool", "other"}
+			for _, i := range tt.writeOrder {
+				if _, err := hs[i].RecordInstall(Install{Owner: "acme", Repo: repo[i], Tag: "v1.0.0"}); err != nil {
+					t.Fatalf("RecordInstall %s: %v", repo[i], err)
 				}
 			}
 			want := []string{"acme/old", "acme/other", "acme/tool"}
@@ -77,7 +75,7 @@ func TestSaveKeepsConcurrentInstallsOfDifferentPackages(t *testing.T) {
 	}
 }
 
-func TestSaveSamePackageLastSaveWins(t *testing.T) {
+func TestSamePackageLastWriteWins(t *testing.T) {
 	t.Parallel()
 	tool := Package{ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.2.0", InstalledAt: firstInstall, UpdatedAt: firstInstall}
 	pin := func(h *History) error { return h.SetPin(tool, PinMinor) }
@@ -91,7 +89,8 @@ func TestSaveSamePackageLastSaveWins(t *testing.T) {
 
 	tests := []struct {
 		name string
-		// first saves before last.
+		// first and last each run on their own History value, both opened
+		// before either writes; first writes before last.
 		first, last func(h *History) error
 		want        []Package
 	}{
@@ -111,7 +110,7 @@ func TestSaveSamePackageLastSaveWins(t *testing.T) {
 			want: []Package{{ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.4.0", InstalledAt: firstInstall, UpdatedAt: testNow}},
 		},
 		{
-			name:  "upgrade keeps a Pin level saved meanwhile",
+			name:  "upgrade keeps a Pin level set meanwhile",
 			first: pin, last: upgrade("v1.3.0"),
 			want: []Package{{ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.3.0", PinLevel: PinMinor, InstalledAt: firstInstall, UpdatedAt: testNow}},
 		},
@@ -131,11 +130,6 @@ func TestSaveSamePackageLastSaveWins(t *testing.T) {
 					t.Fatalf("change %d: %v", i, err)
 				}
 			}
-			for i, h := range hs {
-				if err := h.Save(); err != nil {
-					t.Fatalf("Save %d: %v", i, err)
-				}
-			}
 			got := saved(t, path)
 			if len(got) != len(tt.want) {
 				t.Fatalf("saved Packages = %+v, want %+v", got, tt.want)
@@ -153,32 +147,35 @@ func TestSaveSamePackageLastSaveWins(t *testing.T) {
 	}
 }
 
-func TestSaveKeepsPackagesAnotherRunChanged(t *testing.T) {
+func TestChangeKeepsPackagesAnotherRunChanged(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name string
-		// change runs in the History that saves last; the other History
-		// installs acme/other and, given a path, reinstalls acme/gone there.
-		change func(t *testing.T, h *History)
+		// change runs in the History that writes last; the other History,
+		// opened at the same time, has by then installed acme/other and
+		// reinstalled acme/gone.
+		change func(h *History) error
 		want   []string
 	}{
 		{
 			name:   "clear keeps a Package recorded meanwhile",
-			change: func(_ *testing.T, h *History) { h.Clear() },
+			change: func(h *History) error { return h.Clear() },
 			want:   []string{"acme/other"},
 		},
 		{
-			name:   "prune keeps a Package reinstalled meanwhile",
-			change: func(_ *testing.T, h *History) { h.Prune(false) },
-			want:   []string{"acme/gone", "acme/kept", "acme/other"},
+			name: "prune keeps a Package reinstalled meanwhile",
+			change: func(h *History) error {
+				_, err := h.Prune(false)
+				return err
+			},
+			want: []string{"acme/gone", "acme/kept", "acme/other"},
 		},
 		{
 			name: "moving a Binary keeps a Package recorded meanwhile",
-			change: func(t *testing.T, h *History) {
-				if _, err := h.MoveBinary("/old/kept", "/new/kept"); err != nil {
-					t.Fatalf("MoveBinary: %v", err)
-				}
+			change: func(h *History) error {
+				_, err := h.MoveBinary("/missing/gone", "/new/gone")
+				return err
 			},
 			want: []string{"acme/gone", "acme/kept", "acme/other"},
 		},
@@ -198,25 +195,20 @@ func TestSaveKeepsPackagesAnotherRunChanged(t *testing.T) {
 			if _, err := hs[0].RecordInstall(Install{Owner: "acme", Repo: "gone", Binaries: []Binary{{Name: "gone", InstallPath: installedFile(t, "gone")}}}); err != nil {
 				t.Fatal(err)
 			}
-			if err := hs[0].Save(); err != nil {
-				t.Fatalf("Save: %v", err)
-			}
-			// MoveBinary saves for itself, so it runs after the other Save.
-			tt.change(t, hs[1])
-			if err := hs[1].Save(); err != nil {
-				t.Fatalf("Save: %v", err)
+			if err := tt.change(hs[1]); err != nil {
+				t.Fatalf("change: %v", err)
 			}
 			if got := repos(saved(t, path)); !slices.Equal(got, tt.want) {
 				t.Errorf("saved Packages = %v, want %v", got, tt.want)
 			}
 			if got := repos(hs[1].Packages()); !slices.Equal(got, tt.want) {
-				t.Errorf("Packages after Save = %v, want what was saved, %v", got, tt.want)
+				t.Errorf("Packages after the change = %v, want what was written, %v", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestConcurrentSavesKeepEveryPackage(t *testing.T) {
+func TestConcurrentRunsKeepEveryPackage(t *testing.T) {
 	t.Parallel()
 	const runs = 8
 	path := writeHistory(t)
@@ -230,11 +222,8 @@ func TestConcurrentSavesKeepEveryPackage(t *testing.T) {
 				errs <- err
 				return
 			}
-			if _, err := h.RecordInstall(Install{Owner: "acme", Repo: fmt.Sprintf("tool%d", i)}); err != nil {
-				errs <- err
-				return
-			}
-			errs <- h.Save()
+			_, err = h.RecordInstall(Install{Owner: "acme", Repo: fmt.Sprintf("tool%d", i)})
+			errs <- err
 		})
 	}
 	wg.Wait()

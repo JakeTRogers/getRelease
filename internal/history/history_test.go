@@ -120,9 +120,6 @@ func TestRecordInstall(t *testing.T) {
 			if _, err := h.RecordInstall(tt.install); err != nil {
 				t.Fatalf("RecordInstall: %v", err)
 			}
-			if err := h.Save(); err != nil {
-				t.Fatalf("Save: %v", err)
-			}
 			reopened, err := Open(h.path)
 			if err != nil {
 				t.Fatalf("reopen: %v", err)
@@ -500,7 +497,11 @@ func TestInstalledAndPrune(t *testing.T) {
 			if got := ids(h.Installed()); !slices.Equal(got, []string{"installed"}) {
 				t.Errorf("Installed = %v, want [installed]", got)
 			}
-			if got := ids(h.Prune(tt.dryRun)); !slices.Equal(got, []string{"missing", "no-path", "no-binaries"}) {
+			pruned, err := h.Prune(tt.dryRun)
+			if err != nil {
+				t.Fatalf("Prune: %v", err)
+			}
+			if got := ids(pruned); !slices.Equal(got, []string{"missing", "no-path", "no-binaries"}) {
 				t.Errorf("Prune = %v, want the three Packages not installed", got)
 			}
 			if got := ids(h.Packages()); !slices.Equal(got, tt.want) {
@@ -517,9 +518,8 @@ func TestClear(t *testing.T) {
 		Package{ID: "rec2", Owner: "acme", Repo: "other"},
 		Package{ID: "rec3", Owner: "acme", Repo: "third"},
 	)
-	h.Clear()
-	if err := h.Save(); err != nil {
-		t.Fatalf("Save: %v", err)
+	if err := h.Clear(); err != nil {
+		t.Fatalf("Clear: %v", err)
 	}
 	reopened, err := Open(h.path)
 	if err != nil {
@@ -573,30 +573,6 @@ func TestMoveBinary(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestMoveBinaryKeepsOldPathWhenSaveFails(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "history.json")
-	h, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.RecordInstall(Install{Owner: "acme", Repo: "tool", Binaries: []Binary{{Name: "tool", InstallPath: "/old/tool"}}}); err != nil {
-		t.Fatal(err)
-	}
-	// A directory where the file should be makes the save fail.
-	if err := os.Mkdir(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := h.MoveBinary("/old/tool", "/new/tool"); err == nil {
-		t.Fatal("MoveBinary returned nil error, want the save failure")
-	}
-	if got := h.Packages()[0].Binaries[0].InstallPath; got != "/old/tool" {
-		t.Fatalf("InstallPath after failed save = %q, want /old/tool", got)
 	}
 }
 

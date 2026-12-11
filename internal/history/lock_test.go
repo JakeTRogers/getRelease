@@ -46,7 +46,7 @@ func ageLockFile(t *testing.T, lockPath string) {
 	}
 }
 
-func TestSaveLock(t *testing.T) {
+func TestChangeTakesTheLock(t *testing.T) {
 	t.Parallel()
 	timeout := defaultLockTiming.timeout
 
@@ -59,7 +59,7 @@ func TestSaveLock(t *testing.T) {
 		held         bool
 		releaseAfter int
 		wantErr      bool
-		// wantWaited is how long Save waited on the fake clock.
+		// wantWaited is how long the change waited on the fake clock.
 		wantWaited time.Duration
 	}{
 		{name: "no lock file is taken at once"},
@@ -98,17 +98,14 @@ func TestSaveLock(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := h.RecordInstall(Install{Owner: "acme", Repo: "tool"}); err != nil {
-				t.Fatal(err)
-			}
 
-			err = h.Save()
+			_, err = h.RecordInstall(Install{Owner: "acme", Repo: "tool"})
 			if waited := clock.t.Sub(testNow); waited != tt.wantWaited {
-				t.Errorf("Save waited %v, want %v", waited, tt.wantWaited)
+				t.Errorf("RecordInstall waited %v, want %v", waited, tt.wantWaited)
 			}
 			if tt.wantErr {
 				if !errors.Is(err, ErrLocked) {
-					t.Fatalf("Save error = %v, want %v", err, ErrLocked)
+					t.Fatalf("RecordInstall error = %v, want %v", err, ErrLocked)
 				}
 				if got := repos(saved(t, path)); len(got) != 1 {
 					t.Errorf("saved Packages = %v, want the file unchanged", got)
@@ -116,7 +113,7 @@ func TestSaveLock(t *testing.T) {
 				return
 			}
 			if err != nil {
-				t.Fatalf("Save: %v", err)
+				t.Fatalf("RecordInstall: %v", err)
 			}
 			if got := repos(saved(t, path)); len(got) != 2 {
 				t.Errorf("saved Packages = %v, want acme/old and acme/tool", got)

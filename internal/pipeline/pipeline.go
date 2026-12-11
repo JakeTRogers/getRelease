@@ -60,10 +60,10 @@ type Chooser interface {
 	Binaries(found []string) ([]string, error)
 }
 
-// History is where Run records an install: the History module's write side.
+// History is where Run records an Install. RecordInstall returns once the
+// Install is persisted.
 type History interface {
 	RecordInstall(in history.Install) (history.Recorded, error)
-	Save() error
 }
 
 // Pipeline holds what stays the same for every Package installed in one
@@ -315,8 +315,8 @@ func (p Pipeline) chooseAsset(req Request) (github.Asset, AssetChoice, error) {
 	return candidates[i], Prompted, nil
 }
 
-// record records the install in History and saves it. A failure leaves the
-// work directory in place, since the installed Binaries are not tracked.
+// record records the Install in History. A failure leaves the work
+// directory in place, since the installed Binaries are not tracked.
 func (p Pipeline) record(req Request, asset github.Asset, result *Result) error {
 	in := history.Install{
 		Host:     req.Host,
@@ -330,10 +330,7 @@ func (p Pipeline) record(req Request, asset github.Asset, result *Result) error 
 	}
 	recorded, err := p.History.RecordInstall(in)
 	if err != nil {
-		return fmt.Errorf("adding history record: %w; the download is kept in %s", err, result.WorkDir)
-	}
-	if err := p.History.Save(); err != nil {
-		return fmt.Errorf("saving history: %w; the download is kept in %s", err, result.WorkDir)
+		return fmt.Errorf("recording the install: %w; the download is kept in %s", err, result.WorkDir)
 	}
 	result.Recorded = recorded
 	return nil

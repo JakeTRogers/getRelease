@@ -1,11 +1,8 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -240,9 +237,6 @@ var historyRemoveCmd = &cobra.Command{
 		if err := h.Remove(pkg); err != nil {
 			return err
 		}
-		if err := h.Save(); err != nil {
-			return fmt.Errorf("saving history: %w", err)
-		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed history record %s (%s)\n", pkg.ID, pkg.Label()); err != nil {
 			return fmt.Errorf("writing remove confirmation: %w", err)
 		}
@@ -279,9 +273,8 @@ var historyClearCmd = &cobra.Command{
 			return nil
 		}
 
-		h.Clear()
-		if err := h.Save(); err != nil {
-			return fmt.Errorf("clearing history: %w", err)
+		if err := h.Clear(); err != nil {
+			return err
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Cleared %d history records.\n", n); err != nil {
 			return fmt.Errorf("writing clear confirmation: %w", err)
@@ -301,7 +294,10 @@ var historyPruneCmd = &cobra.Command{
 			return err
 		}
 
-		pruned := h.Prune(dryRun)
+		pruned, err := h.Prune(dryRun)
+		if err != nil {
+			return err
+		}
 		if dryRun {
 			return writePruneDryRun(cmd.OutOrStdout(), pruned)
 		}
@@ -310,9 +306,6 @@ var historyPruneCmd = &cobra.Command{
 				return fmt.Errorf("writing prune empty message: %w", err)
 			}
 			return nil
-		}
-		if err := h.Save(); err != nil {
-			return fmt.Errorf("saving history: %w", err)
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed %d history record(s).\n", len(pruned)); err != nil {
 			return fmt.Errorf("writing prune summary: %w", err)
@@ -360,16 +353,10 @@ var historyEditCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("resolve history path: %w", err)
 		}
-		// Create a valid empty history rather than an empty file, which
+		// Start from a valid empty History rather than an empty file, which
 		// would fail to load if the editor exits without saving.
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			h, err := history.Open(path)
-			if err != nil {
-				return fmt.Errorf("create history file: %w", err)
-			}
-			if err := h.Save(); err != nil {
-				return fmt.Errorf("create history file: %w", err)
-			}
+		if err := history.EnsureFile(path); err != nil {
+			return fmt.Errorf("create history file: %w", err)
 		}
 		return openInEditor(path)
 	},

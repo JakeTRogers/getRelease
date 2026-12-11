@@ -72,9 +72,6 @@ func runPin(cmd *cobra.Command, args []string) error {
 	if err := h.SetPin(pkg, level); err != nil {
 		return err
 	}
-	if err := h.Save(); err != nil {
-		return fmt.Errorf("saving history: %w", err)
-	}
 
 	// SetPin has checked that minor and major pins have a semver tag; a
 	// patch pin's description does not use the version.
@@ -100,9 +97,6 @@ func runUnpin(cmd *cobra.Command, args []string) error {
 
 	if err := h.SetPin(pkg, history.PinNone); err != nil {
 		return err
-	}
-	if err := h.Save(); err != nil {
-		return fmt.Errorf("saving history: %w", err)
 	}
 
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed pin from %s; future upgrades will track the latest release\n", pkg.Label()); err != nil {

@@ -104,8 +104,8 @@ func newWorkDir(downloadDir, repo string, now time.Time) (string, error) {
 }
 
 // removeWorkDir deletes a work directory once its Binaries are installed and
-// History is saved, and reports whether it succeeded. A failure only warns:
-// the install itself succeeded, and the leftover files are harmless.
+// the Install is recorded, and reports whether it succeeded. A failure only
+// warns: the install itself succeeded, and the leftover files are harmless.
 func removeWorkDir(workDir string) bool {
 	if err := os.RemoveAll(workDir); err != nil {
 		slog.Warn("leaving download directory in place", "dir", workDir, "err", err)

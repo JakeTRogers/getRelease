@@ -7,18 +7,18 @@ import (
 	"time"
 )
 
-// ErrLocked reports that Save could not get the History lock in time
-// because another run holds it.
+// ErrLocked reports that a change to History could not get the History lock
+// in time because another run holds it.
 var ErrLocked = errors.New("history is locked by another getRelease run")
 
 // errLockHeld reports that tryLock found the lock held by another run.
 var errLockHeld = errors.New("lock held")
 
-// lockTiming says how Save waits for the History lock.
+// lockTiming says how a change to History waits for the History lock.
 type lockTiming struct {
-	// timeout is how long Save waits for the lock.
+	// timeout is how long a change waits for the lock.
 	timeout time.Duration
-	// poll is how long Save sleeps between attempts.
+	// poll is how long a change sleeps between attempts.
 	poll time.Duration
 	// sleep waits for d.
 	sleep func(d time.Duration)
@@ -30,7 +30,7 @@ var defaultLockTiming = lockTiming{
 	sleep:   time.Sleep,
 }
 
-// withLockTiming sets how Save waits for the History lock.
+// withLockTiming sets how a change to History waits for the History lock.
 func withLockTiming(l lockTiming) Option {
 	return func(h *History) { h.lock = l }
 }
