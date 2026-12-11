@@ -71,17 +71,17 @@ var (
 		rule:        rule[int]{set: rejectNegative},
 	})
 
-	// TrustedOwners names the Trusted owners. Each entry is "owner" (an owner
-	// on github.com) or "host/owner" (an owner on that Host, such as
-	// "acme.ghe.com/acme"). Hosts and owners match case-insensitively.
-	// `config set` rejects a malformed entry; one already in the config file
-	// or the environment is ignored with a warning.
-	TrustedOwners = declare(declaration[[]string]{
+	// TrustedOwners names the Trusted owners, and is read as them. Each entry
+	// is "owner" (an owner on github.com) or "host/owner" (an owner on that
+	// Host, such as "acme.ghe.com/acme"). Hosts and owners match
+	// case-insensitively. `config set` rejects a malformed entry; one already
+	// in the config file or the environment is ignored with a warning.
+	TrustedOwners = declareAs(declaration[[]string]{
 		name:        "trustedOwners",
 		description: "owners exempt from cooldown: owner (github.com only) or host/owner (case-insensitive)",
 		fallback:    []string{},
-		rule:        rule[[]string]{set: rejectMalformedOwner, load: dropMalformedOwners},
-	})
+		rule:        rule[[]string]{set: rejectMalformedOwner},
+	}, wellFormedOwners)
 
 	// OS overrides the detected operating system an Asset must match. It is
 	// always Go's name for it: an alias such as macos is rewritten.
@@ -118,12 +118,12 @@ var (
 // expandedPath is the rule of a key that names a directory. The value is
 // stored as it was given, and loaded with ~ expanded to the home directory.
 var expandedPath = rule[string]{
-	load: func(dir string) (string, []string, error) {
+	load: func(dir string) (string, error) {
 		expanded, err := ExpandPath(dir)
 		if err != nil {
-			return "", nil, fmt.Errorf("expanding %s: %w", dir, err)
+			return "", fmt.Errorf("expanding %s: %w", dir, err)
 		}
-		return expanded, nil, nil
+		return expanded, nil
 	},
 }
 
@@ -133,7 +133,7 @@ var expandedPath = rule[string]{
 func spelled(spell func(string) string) rule[string] {
 	return rule[string]{
 		set:  func(value string) (string, error) { return spell(value), nil },
-		load: func(value string) (string, []string, error) { return spell(value), nil, nil },
+		load: func(value string) (string, error) { return spell(value), nil },
 	}
 }
 
@@ -146,7 +146,7 @@ func rejectNegative(n int) (int, error) {
 }
 
 // rejectMalformedOwner rejects trustedOwners entries when one of them is
-// malformed, by the parser Release resolution reads them with.
+// malformed, by the parser wellFormedOwners reads them with.
 func rejectMalformedOwner(entries []string) ([]string, error) {
 	for _, entry := range entries {
 		if _, err := resolve.ParseTrustedOwner(entry); err != nil {
@@ -156,18 +156,20 @@ func rejectMalformedOwner(entries []string) ([]string, error) {
 	return entries, nil
 }
 
-// dropMalformedOwners returns the trustedOwners entries without the
-// malformed ones, with a warning for each of those.
-func dropMalformedOwners(entries []string) (kept, warnings []string, err error) {
-	kept = []string{}
+// wellFormedOwners reads trustedOwners entries as the Trusted owners they
+// name. A malformed entry names none: it is left out of the owners and of
+// the entries kept, with a warning.
+func wellFormedOwners(entries []string) (kept []string, owners []resolve.TrustedOwner, warnings []string) {
+	kept, owners = []string{}, []resolve.TrustedOwner{}
 	for _, entry := range entries {
-		if _, err := resolve.ParseTrustedOwner(entry); err != nil {
+		owner, err := resolve.ParseTrustedOwner(entry)
+		if err != nil {
 			warnings = append(warnings, "ignoring "+err.Error())
 			continue
 		}
-		kept = append(kept, entry)
+		kept, owners = append(kept, entry), append(owners, owner)
 	}
-	return kept, warnings, nil
+	return kept, owners, warnings
 }
 
 // defaultDownloadDir returns the default of DownloadDir.

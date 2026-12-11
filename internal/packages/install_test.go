@@ -11,6 +11,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/internal/resolve"
 	"github.com/JakeTRogers/getRelease/internal/selector"
 )
 
@@ -244,9 +245,9 @@ func TestInstall(t *testing.T) {
 			},
 		},
 		{
-			name: "configured platform in any spelling",
+			name: "configured platform",
 			setup: func(f *fixture) {
-				f.cfg.OS, f.cfg.Arch = "Linux", "aarch64"
+				f.cfg.OS, f.cfg.Arch = "linux", "arm64"
 				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_linux_amd64"}, {Name: "tool_linux_arm64"}}})
 			},
 			ref:          toolRef,
@@ -281,7 +282,7 @@ func TestInstall(t *testing.T) {
 		{
 			name: "Trusted owner skips the Cooldown",
 			setup: func(f *fixture) {
-				f.cfg.Cooldown, f.cfg.TrustedOwners = 10, []string{"cli"}
+				f.cfg.Cooldown, f.cfg.TrustedOwners = 10, []resolve.TrustedOwner{{Host: "github.com", Owner: "cli"}}
 				f.serve("cli/tool", release("tool", "v1.4.0", 2), release("tool", "v1.3.2", 30))
 			},
 			ref:          toolRef,

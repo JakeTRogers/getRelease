@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 
+	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/install"
 	"github.com/JakeTRogers/getRelease/internal/packages"
@@ -15,7 +17,41 @@ import (
 // one the packages module installs and upgrades with.
 type releaseClient = packages.Client
 
-var newGitHubClient = func(host string) (releaseClient, error) {
+// openConfig opens the config: the config file at its default location,
+// under the GETRELEASE_* environment variables.
+var openConfig = func() (*config.Store, error) {
+	path, err := config.ConfigFilePath()
+	if err != nil {
+		return nil, fmt.Errorf("resolving config file path: %w", err)
+	}
+	return config.Open(path, os.LookupEnv)
+}
+
+// loadConfig opens the config and returns its effective values.
+func loadConfig() (*config.Config, error) {
+	store, err := openConfig()
+	if err != nil {
+		return nil, err
+	}
+	return effectiveConfig(store)
+}
+
+// effectiveConfig returns the effective values of store, logging what it
+// ignored of them as warnings.
+func effectiveConfig(store *config.Store) (*config.Config, error) {
+	cfg, err := store.Load()
+	if err != nil {
+		return nil, fmt.Errorf("loading config: %w", err)
+	}
+	for _, warning := range cfg.Warnings {
+		slog.Warn(warning)
+	}
+	return cfg, nil
+}
+
+// newGitHubClient returns the client for host. configToken is the token
+// config key's value, the first place a token is looked for.
+var newGitHubClient = func(host, configToken string) (releaseClient, error) {
 	normalized, err := github.NormalizeHost(host)
 	if err != nil {
 		return nil, err
@@ -24,7 +60,7 @@ var newGitHubClient = func(host string) (releaseClient, error) {
 		slog.Debug("targeting GitHub Enterprise host", "host", normalized)
 	}
 
-	token, source := github.ResolveToken(cfgViper.GetString("token"), normalized)
+	token, source := github.ResolveToken(configToken, normalized)
 	if token != "" {
 		slog.Debug("authenticating GitHub API requests", "source", source)
 	} else {

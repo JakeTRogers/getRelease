@@ -229,18 +229,28 @@ Show the effective configuration:
 getRelease config show
 ```
 
+`config show`, and `config get <key>` for one key or one group of keys, print the values getRelease works with, not the text of `config.yaml`:
+
+- A leading `~` in `downloadDir` and `installDir` is expanded to the home directory.
+- `assetPreferences.os` and `assetPreferences.arch` are in the spelling assets are matched with, such as `darwin` for `macos` and `amd64` for `x86_64`.
+- A malformed `trustedOwners` entry is left out, with a warning.
+
 Set preferred archive formats:
 
 ```bash
 getRelease config set assetPreferences.formats '["tar.gz","zip"]'
 ```
 
-The CLI stores configuration with Viper precedence rules:
+Each config key takes its value from the first of these that sets it:
 
 - CLI flags
-- Environment variables prefixed with `GETRELEASE_`
+- Its environment variable: `GETRELEASE_` followed by the key in capitals, with `_` for each dot. An empty variable counts as not set.
 - `config.yaml`
 - Built-in defaults
+
+An environment variable is read the way `config set` reads its value: `true` or `false`, a whole number, or a list written as a JSON array or with commas between its entries. `config set` writes only the key it is given to `config.yaml`, never a default or a value from the environment.
+
+A value of the wrong type, such as `cooldown: soon` in `config.yaml` or `GETRELEASE_COOLDOWN=soon`, is an error that names the key or the variable. It stops every command that reads the configuration: an install, `upgrade`, `list`, `relocate`, `config show` and `config get`. `config set <key> <value>` and `config reset <key>` still work, so use them to repair `config.yaml`; correct or unset a variable in the environment.
 
 Common environment variable examples:
 
@@ -292,7 +302,7 @@ trustedOwners:
 getRelease config set trustedOwners '["JakeTRogers","acme.ghe.com/acme"]'
 ```
 
-`config set trustedOwners` rejects a malformed entry (such as `a/b/c`, `/owner`, `host/`, or an unsupported host) and leaves the config unchanged. A malformed entry already in the config file is ignored with a warning. When the cooldown blocks a release, the error names the exact entry that would exempt its owner.
+`config set trustedOwners` rejects a malformed entry (such as `a/b/c`, `/owner`, `host/`, or an unsupported host) and leaves the config unchanged. A malformed entry already in the config file, or in `GETRELEASE_TRUSTEDOWNERS`, is ignored with a warning. When the cooldown blocks a release, the error names the exact entry that would exempt its owner.
 
 ## Authentication
 
@@ -303,7 +313,7 @@ API requests are anonymous by default, which is subject to GitHub's 60 requests/
 3. The `GITHUB_TOKEN` environment variable (set automatically in GitHub Codespaces and Actions)
 4. The [gh CLI](https://cli.github.com/)'s stored credentials, via `gh auth token`
 
-If none are found, requests silently fall back to anonymous. Prefer environment variables or `gh` over storing a token in `config.yaml`; `config show` redacts the token either way.
+If none are found, requests silently fall back to anonymous. Prefer environment variables or `gh` over storing a token in `config.yaml`; `config show`, `config get` and `config set` redact the token either way.
 
 ### GitHub Enterprise Cloud with data residency (`*.ghe.com`)
 

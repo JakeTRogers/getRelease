@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/JakeTRogers/getRelease/internal/resolve"
 )
 
 // noEnv is an environment with no variables set.
@@ -132,7 +134,7 @@ assetpreferences:
 	if got := Token.In(cfg); got != "" {
 		t.Errorf("token = %q, want the default for a key the file leaves without a value", got)
 	}
-	if got, want := TrustedOwners.In(cfg), []string{"cli", "42"}; !slices.Equal(got, want) {
+	if got, want := TrustedOwners.In(cfg), []resolve.TrustedOwner{{Host: "github.com", Owner: "cli"}, {Host: "github.com", Owner: "42"}}; !slices.Equal(got, want) {
 		t.Errorf("trustedOwners = %v, want %v", got, want)
 	}
 	if got, want := Formats.In(cfg), []string{"zip", "tar.xz"}; !slices.Equal(got, want) {
@@ -171,7 +173,7 @@ func TestLoadPrefersTheEnvironmentToTheFile(t *testing.T) {
 	if got, want := Formats.In(cfg), []string{"tar.xz", "zip"}; !slices.Equal(got, want) {
 		t.Errorf("assetPreferences.formats = %v, want %v", got, want)
 	}
-	if got, want := TrustedOwners.In(cfg), []string{"cli", "acme.ghe.com/acme"}; !slices.Equal(got, want) {
+	if got, want := TrustedOwners.In(cfg), []resolve.TrustedOwner{{Host: "github.com", Owner: "cli"}, {Host: "acme.ghe.com", Owner: "acme"}}; !slices.Equal(got, want) {
 		t.Errorf("trustedOwners = %v, want %v", got, want)
 	}
 	if got := Token.In(cfg); got != "env-secret" {
@@ -330,6 +332,25 @@ func TestSetWritesAFileOnlyItsOwnerCanRead(t *testing.T) {
 	}
 }
 
+func TestSetLeavesAFileItCannotParseAsItIs(t *testing.T) {
+	t.Parallel()
+	store := openStore(t, "cooldown: 3\n", nil)
+	// The file is edited into something that is not YAML after it was opened.
+	const edited = "cooldown: [unclosed\n"
+	if err := os.WriteFile(store.Path(), []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := store.Set("cooldown", "5")
+
+	if err == nil || !strings.Contains(err.Error(), "parsing config file") {
+		t.Fatalf("Set() error = %v, want it to say the config file cannot be parsed", err)
+	}
+	if got := fileContents(t, store); got != edited {
+		t.Errorf("config file = %q, want it left as %q", got, edited)
+	}
+}
+
 func TestSetRejectsWhatItCannotStore(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
@@ -466,14 +487,15 @@ func TestLoadNormalisesAValueWhereverItComesFrom(t *testing.T) {
 
 func TestLoadIgnoresAMalformedTrustedOwnerWithAWarning(t *testing.T) {
 	t.Parallel()
-	wantOwners := []string{"cli", "acme.ghe.com/acme"}
+	wantOwners := []resolve.TrustedOwner{{Host: "github.com", Owner: "cli"}, {Host: "acme.ghe.com", Owner: "acme"}}
+	wantShown := []string{"cli", "ACME.ghe.com/acme"}
 	wantWarnings := []string{
 		`ignoring invalid trustedOwners entry "a/b/c": want owner or host/owner`,
 		`ignoring invalid trustedOwners entry "/owner": empty host`,
 	}
 	stores := map[string]*Store{
-		"in the file":        openStore(t, "trustedOwners: [cli, a/b/c, acme.ghe.com/acme, /owner]\n", nil),
-		"in the environment": openStore(t, "", map[string]string{"GETRELEASE_TRUSTEDOWNERS": "cli,a/b/c,acme.ghe.com/acme,/owner"}),
+		"in the file":        openStore(t, "trustedOwners: [cli, a/b/c, ACME.ghe.com/acme, /owner]\n", nil),
+		"in the environment": openStore(t, "", map[string]string{"GETRELEASE_TRUSTEDOWNERS": "cli,a/b/c,ACME.ghe.com/acme,/owner"}),
 	}
 	for name, store := range stores {
 		t.Run(name, func(t *testing.T) {
@@ -483,6 +505,11 @@ func TestLoadIgnoresAMalformedTrustedOwnerWithAWarning(t *testing.T) {
 
 			if got := TrustedOwners.In(cfg); !slices.Equal(got, wantOwners) {
 				t.Errorf("trustedOwners = %v, want %v", got, wantOwners)
+			}
+			// What is shown is the entries as they were written, without
+			// the ones that were ignored.
+			if got, err := cfg.Get("trustedOwners"); err != nil || !reflect.DeepEqual(got, wantShown) {
+				t.Errorf("Get(trustedOwners) = %#v, %v; want %#v", got, err, wantShown)
 			}
 			if !slices.Equal(cfg.Warnings, wantWarnings) {
 				t.Errorf("warnings = %q, want %q", cfg.Warnings, wantWarnings)
@@ -737,6 +764,9 @@ func TestKeysDescribesEveryKey(t *testing.T) {
 		if !slices.Contains(keys, want) {
 			t.Errorf("Keys() = %v, want it to hold %v", keys, want)
 		}
+	}
+	if got := InstallDir.Name(); got != "installDir" {
+		t.Errorf("InstallDir.Name() = %q, want installDir", got)
 	}
 	// Every key listed is one the other operations know by that name.
 	cfg := load(t, openStore(t, "", nil))

@@ -64,7 +64,7 @@ func TestInstallEndToEnd(t *testing.T) {
 	if err := os.MkdirAll(installDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	setTestConfig(filepath.Join(baseDir, "downloads"), installDir)
+	setTestConfig(t, filepath.Join(baseDir, "downloads"), installDir)
 
 	out, errOut, err := runCommand(t, false, []string{"cli/tool"}, nil)
 	if err != nil {
@@ -92,8 +92,8 @@ Review the release notes: https://github.com/cli/tool/releases/tag/v2.0.0
 }
 
 // TestUpgradeEndToEnd is the smoke test of upgrade: the Target flags choose
-// the Package, --cooldown reaches the Cooldown, and the Outcome is printed
-// as JSON.
+// the Package, --cooldown reaches the Cooldown, the configured token reaches
+// the GitHub client, and the Outcome is printed as JSON.
 func TestUpgradeEndToEnd(t *testing.T) {
 	baseDir := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
@@ -109,14 +109,16 @@ func TestUpgradeEndToEnd(t *testing.T) {
 		},
 	}
 	useTestCommandDeps(t, client)
-	var hosts []string
-	newGitHubClient = func(host string) (releaseClient, error) {
+	var hosts, tokens []string
+	newGitHubClient = func(host, configToken string) (releaseClient, error) {
 		hosts = append(hosts, host)
+		tokens = append(tokens, configToken)
 		return client, nil
 	}
 	installDir := filepath.Join(baseDir, "bin")
-	setTestConfig(filepath.Join(baseDir, "downloads"), installDir)
-	cfgViper.Set("cooldown", 10)
+	setTestConfig(t, filepath.Join(baseDir, "downloads"), installDir)
+	setConfig(t, "cooldown", "10")
+	setConfig(t, "token", "config-token")
 
 	publicPath, ghePath := filepath.Join(installDir, "tool"), filepath.Join(installDir, "ghe-tool")
 	writeExecutableFile(t, publicPath)
@@ -139,6 +141,9 @@ func TestUpgradeEndToEnd(t *testing.T) {
 	}
 	if len(hosts) != 1 || hosts[0] != "acme.ghe.com" {
 		t.Fatalf("clients asked for Hosts %v, want acme.ghe.com", hosts)
+	}
+	if len(tokens) != 1 || tokens[0] != "config-token" {
+		t.Fatalf("clients given %d tokens, want the one configured token", len(tokens))
 	}
 	pkgs := loadHistoryRecords(t)
 	if len(pkgs) != 2 || pkgs[0].Tag != "v1.0.0" || pkgs[1].Tag != "v2.0.0" {
@@ -166,7 +171,7 @@ func TestInstallAndUpgradeExitStatus(t *testing.T) {
 			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 			useTestCommandDeps(t, client)
 			binDir := filepath.Join(t.TempDir(), "bin")
-			setTestConfig(filepath.Join(t.TempDir(), "downloads"), binDir)
+			setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)
 			path := filepath.Join(binDir, "tool")
 			writeExecutableFile(t, path)
 			writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "legacy-name", "tool", path)})
@@ -233,11 +238,11 @@ func TestInstallAndUpgradeStopOnUnreadableHistory(t *testing.T) {
 			baseDir := t.TempDir()
 			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string) (releaseClient, error) {
+			newGitHubClient = func(string, string) (releaseClient, error) {
 				t.Fatal("newGitHubClient() called, want the run stopped before reaching GitHub")
 				return nil, nil
 			}
-			setTestConfig(filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
+			setTestConfig(t, filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
 			historyPath := historyPathForTest(t)
 			if err := os.MkdirAll(filepath.Dir(historyPath), 0o755); err != nil {
 				t.Fatal(err)

@@ -11,16 +11,12 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"github.com/spf13/viper"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/history"
 	"github.com/JakeTRogers/getRelease/internal/packages"
 	"github.com/JakeTRogers/getRelease/internal/selector"
 )
-
-var cfgViper = viper.New()
 
 // rootCmd represents the base command when called without any subcommands.
 var rootCmd = &cobra.Command{
@@ -109,9 +105,11 @@ func addInstallFlags(cmd *cobra.Command) {
 
 const hostFlagUsage = "GitHub host for owner/repo or --owner/--repo: github.com (default) or a *.ghe.com host (GitHub Enterprise Cloud with data residency)"
 
-// initConfig sets up Viper and configures the slog logger.
+// initConfig stops the command when the config file cannot be read, and
+// configures the slog logger. Every command stops there, whether or not it
+// goes on to use the config; one that does opens the config again.
 func initConfig(cmd *cobra.Command) error {
-	if err := config.Init(cfgViper); err != nil {
+	if _, err := openConfig(); err != nil {
 		return err
 	}
 
@@ -286,9 +284,9 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	}
 	slog.Info("resolved repository", "owner", ref.Owner, "repo", ref.Repo, "host", ref.Host, "tag", ref.Tag)
 
-	cfg, err := config.Load(cfgViper)
+	cfg, err := loadConfig()
 	if err != nil {
-		return fmt.Errorf("loading config: %w", err)
+		return err
 	}
 
 	report := newReporter(cmd, format, installHeading)

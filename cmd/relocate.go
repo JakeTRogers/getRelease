@@ -36,9 +36,13 @@ func runRelocate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("resolving %s: %w", args[0], err)
 	}
 
-	cfg, err := config.Load(cfgViper)
+	store, err := openConfig()
 	if err != nil {
-		return fmt.Errorf("loading config: %w", err)
+		return err
+	}
+	cfg, err := effectiveConfig(store)
+	if err != nil {
+		return err
 	}
 	h, err := openHistory()
 	if err != nil {
@@ -48,7 +52,7 @@ func runRelocate(cmd *cobra.Command, args []string) error {
 	report := &relocateReport{liveReport{out: cmd.OutOrStdout(), json: format == formatJSON}}
 	result, err := relocate.Relocation{
 		History:    h,
-		Installer:  newBinaryInstaller(cfg.InstallCommand),
+		Installer:  newBinaryInstaller(config.InstallCommand.In(cfg)),
 		Remove:     os.Remove,
 		InstallDir: dir,
 		DryRun:     dryRun,
@@ -60,8 +64,7 @@ func runRelocate(cmd *cobra.Command, args []string) error {
 
 	updated := result.InstallDirMayChange()
 	if updated {
-		cfgViper.Set("installDir", dir)
-		if err := config.SetValue("installDir", dir); err != nil {
+		if _, err := store.Set(config.InstallDir.Name(), dir); err != nil {
 			return fmt.Errorf("saving config: %w", err)
 		}
 	}

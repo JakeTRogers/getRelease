@@ -211,13 +211,12 @@ func TestRelocateReportReturnsTheFirstWriteError(t *testing.T) {
 func setupRelocate(t *testing.T) (oldDir, newDir string) {
 	t.Helper()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "xdg-config"))
 	useTestCommandDeps(t, nil)
 
 	root := t.TempDir()
 	oldDir = filepath.Join(root, "old")
 	newDir = filepath.Join(root, "new")
-	setTestConfig(t.TempDir(), oldDir)
+	setTestConfig(t, t.TempDir(), oldDir)
 	return oldDir, newDir
 }
 
@@ -227,22 +226,6 @@ func execRelocate(t *testing.T, dir string) (string, error) {
 	relocateCmd.SetOut(&out)
 	err := relocateCmd.RunE(relocateCmd, []string{dir})
 	return out.String(), err
-}
-
-func configFileContents(t *testing.T) string {
-	t.Helper()
-	path, err := config.ConfigFilePath()
-	if err != nil {
-		t.Fatalf("config file path: %v", err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return ""
-		}
-		t.Fatalf("read config file: %v", err)
-	}
-	return string(data)
 }
 
 func TestRelocateMovesBinariesAndSetsInstallDir(t *testing.T) {
@@ -272,7 +255,7 @@ func TestRelocateMovesBinariesAndSetsInstallDir(t *testing.T) {
 	if !strings.Contains(configFileContents(t), "installDir: "+newDir) {
 		t.Errorf("config file does not set installDir to %s:\n%s", newDir, configFileContents(t))
 	}
-	if got := cfgViper.GetString("installDir"); got != newDir {
+	if got := config.InstallDir.In(loadTestConfig(t)); got != newDir {
 		t.Errorf("configured installDir = %q, want %q", got, newDir)
 	}
 }
@@ -293,10 +276,7 @@ func TestRelocateKeepsInstallDirWhenBinaryIsBlocked(t *testing.T) {
 	if !strings.Contains(out, `"installDirUpdated": false`) || !strings.Contains(out, `"status": "conflict"`) {
 		t.Errorf("output does not report the conflict and the unchanged installDir:\n%s", out)
 	}
-	if strings.Contains(configFileContents(t), "installDir") {
-		t.Errorf("installDir was written despite a blocked Binary:\n%s", configFileContents(t))
-	}
-	if got := cfgViper.GetString("installDir"); got != oldDir {
+	if got := config.InstallDir.In(loadTestConfig(t)); got != oldDir {
 		t.Errorf("configured installDir = %q, want it left at %q", got, oldDir)
 	}
 }
@@ -307,6 +287,7 @@ func TestRelocateDryRunWritesNoConfig(t *testing.T) {
 	writeExecutableFile(t, oldPath)
 	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 	setCommandFlag(t, relocateCmd, "dry-run", "true")
+	configBefore := configFileContents(t)
 
 	out, err := execRelocate(t, newDir)
 	if err != nil {
@@ -317,21 +298,22 @@ func TestRelocateDryRunWritesNoConfig(t *testing.T) {
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
-	if configFileContents(t) != "" {
-		t.Errorf("dry run wrote config:\n%s", configFileContents(t))
+	if got := configFileContents(t); got != configBefore {
+		t.Errorf("dry run wrote config:\n%s\nwant it left as:\n%s", got, configBefore)
 	}
 }
 
 func TestRelocateRejectsFileAsDirectory(t *testing.T) {
 	_, newDir := setupRelocate(t)
 	writeExecutableFile(t, newDir)
+	configBefore := configFileContents(t)
 
 	out, err := execRelocate(t, newDir)
 	if err == nil || !strings.Contains(err.Error(), "is not a directory") {
 		t.Fatalf("relocate error = %v, want it to refuse a file\noutput: %s", err, out)
 	}
 
-	if out != "" || strings.Contains(configFileContents(t), "installDir") {
-		t.Errorf("output %q, config %q; want nothing written", out, configFileContents(t))
+	if got := configFileContents(t); out != "" || got != configBefore {
+		t.Errorf("output %q, config %q; want nothing written", out, got)
 	}
 }

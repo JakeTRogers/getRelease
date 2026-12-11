@@ -2,11 +2,9 @@ package cmd
 
 import (
 	"errors"
-	"fmt"
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/packages"
 )
 
@@ -60,9 +58,9 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	format, _ := cmd.Flags().GetString("format")
 	opts := packages.UpgradeOptions{DryRun: dryRun}
 
-	cfg, err := config.Load(cfgViper)
+	cfg, err := loadConfig()
 	if err != nil {
-		return fmt.Errorf("loading config: %w", err)
+		return err
 	}
 	report := newReporter(cmd, format, upgradeHeading)
 

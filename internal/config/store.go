@@ -127,7 +127,7 @@ func (s *Store) update(mutate func(settings map[string]any)) error {
 // Config is the effective config: the value of every key, in the form its
 // rule gives it. Read a value with its key, as in Cooldown.In(cfg).
 type Config struct {
-	values map[string]any
+	values map[string]effective
 	// Warnings says what Load ignored of the values it found, such as a
 	// malformed trustedOwners entry.
 	Warnings []string
@@ -145,7 +145,7 @@ func (c *Config) Show() map[string]any {
 // takes the place of the value of a secret key.
 func (c *Config) Get(name string) (any, error) {
 	if k, err := keyNamed(name); err == nil {
-		return k.shown(c.values[k.name]), nil
+		return k.shown(c.values[k.name].shown), nil
 	}
 	group := c.group(name + ".")
 	if len(group) == 0 {
@@ -163,7 +163,7 @@ func (c *Config) group(prefix string) map[string]any {
 		if !ok || rest == "" {
 			continue
 		}
-		setNestedKey(group, strings.Split(rest, "."), k.shown(c.values[k.name]))
+		setNestedKey(group, strings.Split(rest, "."), k.shown(c.values[k.name].shown))
 	}
 	return group
 }
@@ -171,17 +171,17 @@ func (c *Config) group(prefix string) map[string]any {
 // Load returns the effective config. It fails when a value in the config
 // file or the environment cannot be read as the type of its key.
 func (s *Store) Load() (*Config, error) {
-	cfg := &Config{values: make(map[string]any, len(table))}
+	cfg := &Config{values: make(map[string]effective, len(table))}
 	for _, k := range table {
 		found, source, err := s.find(k)
 		if err != nil {
 			return nil, err
 		}
-		value, warnings, err := k.onLoad(found)
+		loaded, warnings, err := k.onLoad(found)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", source, err)
 		}
-		cfg.values[k.name] = value
+		cfg.values[k.name] = loaded
 		cfg.Warnings = append(cfg.Warnings, warnings...)
 	}
 	return cfg, nil

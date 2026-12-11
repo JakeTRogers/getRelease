@@ -7,6 +7,7 @@
 package packages
 
 import (
+	"cmp"
 	"errors"
 	"time"
 
@@ -42,8 +43,9 @@ type Config struct {
 	DownloadDir string
 	// InstallDir is the Install directory new Binaries are installed into.
 	InstallDir string
-	// OS and Arch override the platform an Install's Asset must match; empty
-	// means the running platform. An Upgrade keeps its Package's platform.
+	// OS and Arch override the platform an Install's Asset must match, under
+	// Go's names for them; empty means the running platform. An Upgrade keeps
+	// its Package's platform.
 	OS   string
 	Arch string
 	// Formats are the archive formats to prefer, most preferred first.
@@ -56,8 +58,8 @@ type Config struct {
 	AutoExtract bool
 	// Cooldown is the Cooldown in days; 0 disables it.
 	Cooldown int
-	// TrustedOwners are the trustedOwners entries naming the Trusted owners.
-	TrustedOwners []string
+	// TrustedOwners are the Trusted owners.
+	TrustedOwners []resolve.TrustedOwner
 }
 
 // Deps is everything a Manager works with.
@@ -134,14 +136,7 @@ func New(d Deps) *Manager {
 // match: the configured overrides, or the running platform.
 func installPlatform(cfg Config) (osName, arch string) {
 	detected := platform.Detect()
-	osName, arch = detected.OS, detected.Arch
-	if cfg.OS != "" {
-		osName = platform.NormalizeOS(cfg.OS)
-	}
-	if cfg.Arch != "" {
-		arch = platform.NormalizeArch(cfg.Arch)
-	}
-	return osName, arch
+	return cmp.Or(cfg.OS, detected.OS), cmp.Or(cfg.Arch, detected.Arch)
 }
 
 // source returns the client for host, and Release resolution through it under

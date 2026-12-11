@@ -13,9 +13,9 @@ type kind interface {
 	string | int | bool | []string
 }
 
-// Key is a config key whose values have the type T, and what code reads the
-// key's value with. The keys are the variables declared in table.go.
-type Key[T kind] struct {
+// Key is a config key that code reads as a T, and what it reads the key's
+// value with. The keys are the variables declared in table.go.
+type Key[T any] struct {
 	entry *entry
 }
 
@@ -26,7 +26,7 @@ func (k Key[T]) Name() string {
 
 // In returns the key's value in cfg.
 func (k Key[T]) In(cfg *Config) T {
-	value, _ := cfg.values[k.entry.name].(T)
+	value, _ := cfg.values[k.entry.name].read.(T)
 	return value
 }
 
@@ -53,9 +53,19 @@ type rule[T kind] struct {
 	// An error rejects the value.
 	set func(value T) (T, error)
 	// load returns a value from the environment, the config file or the
-	// default in the form the key is read in. It says what it ignored of the
-	// value as warnings, and returns an error when no use can be made of it.
-	load func(value T) (loaded T, warnings []string, err error)
+	// default in the form the key is read in. It returns an error when no
+	// use can be made of the value.
+	load func(value T) (loaded T, err error)
+}
+
+// effective is the value of a key in the effective config.
+type effective struct {
+	// shown is the value as Show and Get give it out, in the type the config
+	// file holds it in.
+	shown any
+	// read is the value as code reads it with the Key. It is shown, unless
+	// the key was declared to be read as another type.
+	read any
 }
 
 // entry is a declared key as the table holds it: with the type of its values
@@ -71,9 +81,10 @@ type entry struct {
 	// fromFile returns the key's value given what the config file holds for
 	// it, or the default.
 	fromFile func(value any) (any, error)
-	// onSet and onLoad apply the key's rule.
+	// onSet and onLoad apply the key's rule. onLoad says what it ignored of
+	// the value it was given as warnings.
 	onSet  func(value any) (any, error)
-	onLoad func(value any) (loaded any, warnings []string, err error)
+	onLoad func(value any) (loaded effective, warnings []string, err error)
 }
 
 // envName returns the name of the environment variable that overrides the
@@ -148,30 +159,45 @@ func unknownKey(name string) error {
 	return fmt.Errorf("unknown config key: %s", name)
 }
 
-// declare adds a key to the table and returns it.
-func declare[T kind](k declaration[T]) Key[T] {
+// declare adds a key to the table and returns it. Code reads the key's value
+// in the type the config file holds it in.
+func declare[T kind](d declaration[T]) Key[T] {
+	return declareAs(d, func(loaded T) (T, T, []string) { return loaded, loaded, nil })
+}
+
+// declareAs adds a key to the table and returns it, as declare does, for a
+// key that code reads as an R where the config file holds a T. read turns a
+// value the key's rule has loaded into the R. It also returns the value as
+// Show and Get give it out, kept, and a warning for each part of the value
+// that it left out of both.
+func declareAs[T kind, R any](d declaration[T], read func(loaded T) (kept T, r R, warnings []string)) Key[R] {
 	e := &entry{
-		name:        k.name,
-		description: k.description,
-		secret:      k.secret,
-		fallback:    k.fallback,
+		name:        d.name,
+		description: d.description,
+		secret:      d.secret,
+		fallback:    d.fallback,
 		fromText:    func(raw string) (any, error) { return parse[T](raw) },
 		fromFile:    func(value any) (any, error) { return convert[T](value) },
 		onSet: func(value any) (any, error) {
-			if k.rule.set == nil {
+			if d.rule.set == nil {
 				return value, nil
 			}
-			return k.rule.set(value.(T))
+			return d.rule.set(value.(T))
 		},
-		onLoad: func(value any) (any, []string, error) {
-			if k.rule.load == nil {
-				return value, nil, nil
+		onLoad: func(value any) (effective, []string, error) {
+			loaded := value.(T)
+			if d.rule.load != nil {
+				var err error
+				if loaded, err = d.rule.load(loaded); err != nil {
+					return effective{}, nil, err
+				}
 			}
-			return k.rule.load(value.(T))
+			kept, r, warnings := read(loaded)
+			return effective{shown: kept, read: r}, warnings, nil
 		},
 	}
 	table = append(table, e)
-	return Key[T]{entry: e}
+	return Key[R]{entry: e}
 }
 
 // convert returns value as a T. A list in the config file arrives as a list

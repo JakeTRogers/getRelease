@@ -1,4 +1,10 @@
-// Package config provides application configuration management backed by Viper.
+// Package config owns the config keys and where getRelease keeps its files.
+//
+// The keys are declared once, in the table in table.go. A Store reads them
+// from a config file whose location it is given, with the GETRELEASE_*
+// environment variables over the file and the defaults under it, and writes
+// them back a key at a time. Load returns the effective Config, whose values
+// are read with the keys themselves, as in Cooldown.In(cfg).
 package config
 
 import (

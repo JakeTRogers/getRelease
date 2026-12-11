@@ -1,0 +1,39 @@
+package cmd
+
+import (
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/JakeTRogers/getRelease/internal/config"
+	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/internal/packages"
+)
+
+// newManager builds the module that performs Installs and Upgrades for cmd,
+// from the config, the --cooldown flag and the seams in deps.go. It records
+// into h and reports each Event to events.
+func newManager(cmd *cobra.Command, cfg *config.Config, h *history.History, events func(packages.Event)) *packages.Manager {
+	return packages.New(packages.Deps{
+		Client: func(host string) (packages.Client, error) {
+			return newGitHubClient(host, config.Token.In(cfg))
+		},
+		Prompts:   promptChooser{},
+		Installer: newBinaryInstaller(config.InstallCommand.In(cfg)),
+		History:   h,
+		Now:       time.Now,
+		Config: packages.Config{
+			DownloadDir:     config.DownloadDir.In(cfg),
+			InstallDir:      config.InstallDir.In(cfg),
+			OS:              config.OS.In(cfg),
+			Arch:            config.Arch.In(cfg),
+			Formats:         config.Formats.In(cfg),
+			ExcludePatterns: config.ExcludePatterns.In(cfg),
+			KeepDownloads:   config.KeepDownloads.In(cfg),
+			AutoExtract:     config.AutoExtract.In(cfg),
+			Cooldown:        cooldownDays(cmd, config.Cooldown.In(cfg)),
+			TrustedOwners:   config.TrustedOwners.In(cfg),
+		},
+		Events: events,
+	})
+}

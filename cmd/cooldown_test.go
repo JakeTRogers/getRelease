@@ -4,8 +4,6 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-
-	"github.com/JakeTRogers/getRelease/internal/config"
 )
 
 func TestCooldownDaysFlagPrecedence(t *testing.T) {
@@ -37,7 +35,7 @@ func TestCooldownDaysFlagPrecedence(t *testing.T) {
 				}
 			}
 
-			if got := cooldownDays(cmd, &config.AppConfig{Cooldown: 10}); got != tt.want {
+			if got := cooldownDays(cmd, 10); got != tt.want {
 				t.Fatalf("cooldownDays() = %d, want %d", got, tt.want)
 			}
 		})

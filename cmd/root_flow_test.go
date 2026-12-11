@@ -13,8 +13,20 @@ import (
 	"github.com/JakeTRogers/getRelease/internal/history"
 )
 
+func TestInitConfigStopsOnAConfigFileItCannotRead(t *testing.T) {
+	useTestCommandDeps(t, nil)
+	writeConfigFile(t, "cooldown: [unclosed\n")
+	cmd := &cobra.Command{}
+	cmd.Flags().Count("verbose", "")
+
+	err := initConfig(cmd)
+
+	if err == nil || !strings.Contains(err.Error(), "reading config file") {
+		t.Fatalf("initConfig() error = %v, want it to say the config file cannot be read", err)
+	}
+}
+
 func TestInitConfigSetsLogLevel(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "xdg-config"))
 	useTestCommandDeps(t, nil)
 
 	oldLogger := slog.Default()

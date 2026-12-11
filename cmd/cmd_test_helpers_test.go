@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 
 	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/github"
@@ -50,6 +49,9 @@ func (f *fakeReleaseClient) DownloadAsset(asset github.Asset, destPath string) (
 	return f.downloadAsset(asset, destPath)
 }
 
+// useTestCommandDeps swaps the seams of deps.go for the test: prompts that
+// take their default, client as the GitHub client when it is not nil, and a
+// config file of the test's own with no environment over it.
 func useTestCommandDeps(t *testing.T, client releaseClient) {
 	t.Helper()
 
@@ -57,10 +59,10 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	oldSelect := selectItems
 	oldConfirm := confirmAction
 	oldInstaller := newBinaryInstaller
-	oldViper := cfgViper
+	oldConfig := openConfig
 
 	if client != nil {
-		newGitHubClient = func(string) (releaseClient, error) {
+		newGitHubClient = func(string, string) (releaseClient, error) {
 			return client, nil
 		}
 	}
@@ -70,30 +72,92 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	confirmAction = func(_ string, defaultYes bool) (bool, error) {
 		return defaultYes, nil
 	}
-	cfgViper = viper.New()
-	config.SetDefaults(cfgViper)
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	openConfig = func() (*config.Store, error) {
+		return config.Open(configPath, func(string) (string, bool) { return "", false })
+	}
 
 	t.Cleanup(func() {
 		newGitHubClient = oldClient
 		selectItems = oldSelect
 		confirmAction = oldConfirm
 		newBinaryInstaller = oldInstaller
-		cfgViper = oldViper
+		openConfig = oldConfig
 	})
 }
 
-func setTestConfig(downloadDir, installDir string) {
-	cfgViper.Set("downloadDir", downloadDir)
-	cfgViper.Set("installDir", installDir)
-	cfgViper.Set("installCommand", "")
-	cfgViper.Set("autoExtract", false)
+// testConfigStore opens the config the commands under test read.
+func testConfigStore(t *testing.T) *config.Store {
+	t.Helper()
+
+	store, err := openConfig()
+	if err != nil {
+		t.Fatalf("open config: %v", err)
+	}
+	return store
+}
+
+// setConfig sets a config key for the commands under test, as `config set`
+// would.
+func setConfig(t *testing.T, key, value string) {
+	t.Helper()
+
+	if _, err := testConfigStore(t).Set(key, value); err != nil {
+		t.Fatalf("set config: %v", err)
+	}
+}
+
+// writeConfigFile makes content the config file of the commands under test.
+// It is for a file setConfig cannot produce: one holding a value `config set`
+// rejects, or one that cannot be parsed.
+func writeConfigFile(t *testing.T, content string) {
+	t.Helper()
+
+	if err := os.WriteFile(testConfigStore(t).Path(), []byte(content), 0o600); err != nil {
+		t.Fatalf("write config file: %v", err)
+	}
+}
+
+// loadTestConfig returns the effective config the commands under test read.
+func loadTestConfig(t *testing.T) *config.Config {
+	t.Helper()
+
+	cfg, err := testConfigStore(t).Load()
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	return cfg
+}
+
+// configFileContents returns what the config file of the commands under test
+// holds, or nothing when there is no file.
+func configFileContents(t *testing.T) string {
+	t.Helper()
+
+	data, err := os.ReadFile(testConfigStore(t).Path())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ""
+		}
+		t.Fatalf("read config file: %v", err)
+	}
+	return string(data)
+}
+
+func setTestConfig(t *testing.T, downloadDir, installDir string) {
+	t.Helper()
+
+	setConfig(t, "downloadDir", downloadDir)
+	setConfig(t, "installDir", installDir)
+	setConfig(t, "installCommand", "")
+	setConfig(t, "autoExtract", "false")
 	// Fixture releases have zero PublishedAt, which the cooldown treats as
 	// ineligible; cooldown tests opt back in explicitly.
-	cfgViper.Set("cooldown", 0)
-	cfgViper.Set("assetPreferences.os", "linux")
-	cfgViper.Set("assetPreferences.arch", "amd64")
-	cfgViper.Set("assetPreferences.formats", []string{"tar.gz", "zip"})
-	cfgViper.Set("assetPreferences.excludePatterns", []string{})
+	setConfig(t, "cooldown", "0")
+	setConfig(t, "assetPreferences.os", "linux")
+	setConfig(t, "assetPreferences.arch", "amd64")
+	setConfig(t, "assetPreferences.formats", "tar.gz,zip")
+	setConfig(t, "assetPreferences.excludePatterns", "")
 }
 
 func writeDownloadedBinary(t *testing.T, destPath string) int64 {

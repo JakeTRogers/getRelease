@@ -42,23 +42,13 @@ func (pol Policy) forOwner(host, owner string) ownerPolicy {
 }
 
 // NewPolicy builds the Cooldown policy from the Cooldown in days and the
-// trustedOwners entries, measured against the clock now; a nil now means the
-// system clock. Negative days are clamped to 0. A malformed trustedOwners
-// entry is skipped with a warning, so a config file written before entries
-// were validated keeps working.
-func NewPolicy(days int, trustedOwners []string, now func() time.Time) Policy {
-	pol := Policy{Days: days, Now: now}
+// Trusted owners, measured against the clock now; a nil now means the system
+// clock. Negative days are clamped to 0.
+func NewPolicy(days int, trustedOwners []TrustedOwner, now func() time.Time) Policy {
+	pol := Policy{Days: days, TrustedOwners: trustedOwners, Now: now}
 	if pol.Days < 0 {
 		slog.Warn("negative cooldown clamped to 0", "value", pol.Days)
 		pol.Days = 0
-	}
-	for _, entry := range trustedOwners {
-		trusted, err := ParseTrustedOwner(entry)
-		if err != nil {
-			slog.Warn("ignoring invalid trustedOwners entry", "entry", entry, "err", err)
-			continue
-		}
-		pol.TrustedOwners = append(pol.TrustedOwners, trusted)
 	}
 	return pol
 }
