@@ -65,10 +65,7 @@ func (ai *AutoInstaller) Install(source, target string) error {
 	if !ai.Sudo.OnPath() {
 		return fmt.Errorf("cannot write to %s: %w; sudo is not on PATH either, so use a directory you can write to: %s", filepath.Dir(target), err, ai.elsewhere())
 	}
-	if sudoErr := ai.Sudo.Run("install", "-m", "755", source, target); sudoErr != nil {
-		return fmt.Errorf("%w; tried because: %w", sudoErr, err)
-	}
-	return nil
+	return ai.Sudo.RunInstead(err, "install", "-m", "755", source, target)
 }
 
 // targetDeniedError is a failure to write to the directory of an install's

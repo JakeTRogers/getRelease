@@ -41,7 +41,7 @@ func newFixture(t *testing.T) *fixture {
 		oldDir:      filepath.Join(root, "old"),
 		newDir:      filepath.Join(root, "new"),
 		historyPath: filepath.Join(root, "data", "history.json"),
-		installer:   install.NewInstaller(""),
+		installer:   &install.CopyInstaller{},
 		remove:      os.Remove,
 	}
 }
@@ -442,7 +442,7 @@ func failingFor(name string) install.Installer {
 		if filepath.Base(target) == name {
 			return errors.New("permission denied")
 		}
-		return install.NewInstaller("").Install(source, target)
+		return (&install.CopyInstaller{}).Install(source, target)
 	})
 }
 
@@ -478,7 +478,7 @@ func TestRunAgainFinishesAfterPartialFailure(t *testing.T) {
 	f.record(pkg("acme", "bad", "bad", f.old("bad")), pkg("acme", "good", "good", f.old("good")))
 	f.installer = failingFor("bad")
 	assertBlocked(t, f.mustRelocate(false))
-	f.installer = install.NewInstaller("")
+	f.installer = &install.CopyInstaller{}
 
 	result := f.mustRelocate(false)
 
@@ -594,7 +594,7 @@ func TestRunUndoesNewCopyWhenTheMoveCannotBeRecorded(t *testing.T) {
 			if err := os.WriteFile(f.historyPath, []byte("not JSON"), 0o644); err != nil {
 				t.Error(err)
 			}
-			return install.NewInstaller("").Install(source, target)
+			return (&install.CopyInstaller{}).Install(source, target)
 		})
 	}
 
@@ -646,7 +646,7 @@ func TestRunUndoesNewCopyWhenTheMoveCannotBeRecorded(t *testing.T) {
 			if filepath.Base(target) == "first" {
 				f.record(first)
 			}
-			return install.NewInstaller("").Install(source, target)
+			return (&install.CopyInstaller{}).Install(source, target)
 		})
 
 		result := f.mustRelocate(false)
@@ -761,7 +761,7 @@ func TestRunMovesFileSharedByBinariesOnce(t *testing.T) {
 			installs := 0
 			f.installer = installerFunc(func(source, target string) error {
 				installs++
-				return install.NewInstaller("").Install(source, target)
+				return (&install.CopyInstaller{}).Install(source, target)
 			})
 
 			result := f.mustRelocate(tt.dryRun)

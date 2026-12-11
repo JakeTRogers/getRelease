@@ -183,11 +183,11 @@ func (ci *CopyInstaller) Install(source, target string) (err error) {
 
 // NewInstaller returns the Installer for command: an AutoInstaller when it is
 // Auto, a CopyInstaller when it is empty, and otherwise a CommandInstaller with
-// command as its template.
-func NewInstaller(command string) Installer {
+// command as its template. Only an AutoInstaller has a use for sudo.
+func NewInstaller(command string, sudo Sudo) Installer {
 	switch {
 	case IsAuto(command):
-		return &AutoInstaller{Sudo: SystemSudo()}
+		return &AutoInstaller{Sudo: sudo}
 	case strings.TrimSpace(command) == "":
 		return &CopyInstaller{}
 	}

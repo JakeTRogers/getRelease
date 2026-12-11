@@ -1,6 +1,7 @@
 package install
 
 import (
+	"fmt"
 	"os/exec"
 	"runtime"
 )
@@ -33,7 +34,12 @@ func (s Sudo) OnPath() bool {
 	return err == nil
 }
 
-// Run runs argv with sudo. Call it only when sudo is Supported and OnPath.
-func (s Sudo) Run(argv ...string) error {
-	return s.Exec(append([]string{"sudo"}, argv...)...)
+// RunInstead runs argv with sudo in place of what the user lacked the
+// permission for, which failed with denied. When sudo fails too, the error
+// holds both. Call it only when sudo is Supported and OnPath.
+func (s Sudo) RunInstead(denied error, argv ...string) error {
+	if err := s.Exec(append([]string{"sudo"}, argv...)...); err != nil {
+		return fmt.Errorf("%w; tried because: %w", err, denied)
+	}
+	return nil
 }

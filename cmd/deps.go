@@ -87,4 +87,18 @@ func confirmDestructive(prompt string, force bool) (bool, error) {
 	return ok, err
 }
 
-var newBinaryInstaller = install.NewInstaller
+// systemSudo returns the sudo that the commands install and delete Binaries
+// with.
+var systemSudo = install.SystemSudo
+
+// newBinaryInstaller returns what installs Binaries when installCommand is
+// command.
+func newBinaryInstaller(command string) install.Installer {
+	return install.NewInstaller(command, systemSudo())
+}
+
+// newBinaryRemover returns what deletes Binaries, by the sudo rule, when
+// installCommand is command.
+func newBinaryRemover(command string) install.Remover {
+	return install.Remover{Command: command, Sudo: systemSudo()}
+}

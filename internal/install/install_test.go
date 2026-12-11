@@ -13,16 +13,17 @@ import (
 func TestNewInstaller(t *testing.T) {
 	t.Parallel()
 
-	inst := NewInstaller("")
+	sudo := Sudo{GOOS: "plan9"}
+	inst := NewInstaller("", sudo)
 	if _, ok := inst.(*CopyInstaller); !ok {
 		t.Fatalf("expected CopyInstaller for empty command")
 	}
 
-	if inst, ok := NewInstaller("auto").(*AutoInstaller); !ok || inst.Sudo.GOOS != runtime.GOOS {
-		t.Fatalf("NewInstaller(auto) = %#v, want an AutoInstaller for this system", inst)
+	if inst, ok := NewInstaller("auto", sudo).(*AutoInstaller); !ok || inst.Sudo.GOOS != sudo.GOOS {
+		t.Fatalf("NewInstaller(auto) = %#v, want an AutoInstaller with the sudo it was given", inst)
 	}
 
-	inst2 := NewInstaller("cp {source} {target}")
+	inst2 := NewInstaller("cp {source} {target}", sudo)
 	if _, ok := inst2.(*CommandInstaller); !ok {
 		t.Fatalf("expected CommandInstaller for non-empty command")
 	}
@@ -422,7 +423,7 @@ func TestCommandInstallerRunsWhenOnlyTheCommandCanCreateTheDirectory(t *testing.
 	}
 	target := filepath.Join(root, "bin", "tool")
 
-	if err := NewInstaller("sh "+command+" {source} {target}").Install(writeSource(t), target); err != nil {
+	if err := NewInstaller("sh "+command+" {source} {target}", Sudo{}).Install(writeSource(t), target); err != nil {
 		t.Fatalf("Install() error = %v, want the command to create the directory", err)
 	}
 	if got, err := os.ReadFile(target); err != nil || string(got) != "new" {
@@ -437,7 +438,7 @@ func TestInstallSaysALinkThatLeadsNowhereIsNotADirectory(t *testing.T) {
 		t.Skipf("cannot create a symbolic link: %v", err)
 	}
 
-	err := NewInstaller("").Install(writeSource(t), filepath.Join(link, "tool"))
+	err := NewInstaller("", Sudo{}).Install(writeSource(t), filepath.Join(link, "tool"))
 
 	if err == nil || !strings.Contains(err.Error(), link+" is not a directory") {
 		t.Fatalf("Install() error = %v, want it to say %s is not a directory", err, link)

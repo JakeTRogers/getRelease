@@ -33,6 +33,15 @@ getRelease config set installCommand 'doas install -m 755 {source} {target}'
 
 If your command links to the downloaded file instead of copying it, also [keep the downloads](installing.md#what-happens-to-the-download).
 
+### Deleting with sudo
+
+[`relocate`](upgrades.md#move-everything-to-another-directory) deletes the old copy of each binary it moves. It tries without `sudo` first. If you aren't allowed to delete the file:
+
+- With `auto`, getRelease runs `sudo rm -f` on it, except on Windows or when `sudo` isn't on your `PATH`.
+- With an empty `installCommand`, or one of your own, it never does.
+
+If the file still can't be deleted, getRelease prints the `sudo rm` command so you can run it yourself. On Windows it only prints the error.
+
 ## All settings
 
 | Key | Default | What it does |

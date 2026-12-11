@@ -28,7 +28,8 @@ type Relocation struct {
 	// Installer puts the new copy of one Binary on disk.
 	Installer install.Installer
 	// Remove deletes one file: the old copy of a Binary that moved, or a new
-	// copy whose move could not be recorded.
+	// copy whose move could not be recorded. install.Remover does it by the
+	// sudo rule.
 	Remove func(path string) error
 	// InstallDir is the new Install directory, as an absolute path.
 	InstallDir string

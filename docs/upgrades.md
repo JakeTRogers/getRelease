@@ -86,7 +86,7 @@ getRelease relocate ~/.local/bin --dry-run
 getRelease relocate ~/.local/bin
 ```
 
-It creates the directory if needed. Then, for each binary, it makes a copy there with the current [`installCommand`](configuration.md#when-sudo-is-used), updates history, and removes the old copy. Nothing is downloaded. It reports on each binary, as JSON with `--format json`.
+It creates the directory if needed. Then, for each binary, it makes a copy there with the current [`installCommand`](configuration.md#when-sudo-is-used), updates history, and deletes the old copy, with `sudo` [if it has to](configuration.md#deleting-with-sudo). Nothing is downloaded. It reports on each binary, as JSON with `--format json`.
 
 If you've set an `installCommand` of your own that uses `sudo`, and the new directory doesn't need it, run `getRelease config reset installCommand` first.
 
@@ -94,13 +94,13 @@ If you've set an `installCommand` of your own that uses `sudo`, and the new dire
 
 | What's wrong | What happens |
 | --- | --- |
-| You aren't allowed to remove the old copy, as is usual in `/usr/local/bin` | The old copy stays, and `relocate` prints the `sudo rm` command that removes it. History already points at the new copy |
+| The old copy can't be deleted, for example because you aren't allowed to and your `installCommand` isn't `auto` | The old copy stays, and `relocate` prints the `sudo rm` command that deletes it, except on Windows. History already points at the new copy |
 | Another file has the same name in the new directory | The binary is skipped. The other file is never overwritten |
 | The history record can't be trusted: its path isn't absolute, or a name in it isn't a plain file name, as in `../tool` | The binary is skipped. Nothing is looked up relative to the current directory, or written outside the new one |
 | The binary can't be checked, for example because its directory can't be read | It counts as failed and stays where it is |
 | Your `installCommand` makes links, and the binary is a regular file | It counts as failed, because a link to it would break. The new link is removed and the binary stays where it is. A binary that's a link itself is fine: it's linked again, to the file it points at |
 
-In each of these cases, `relocate` exits with status 1. It still changes `installDir` if the only trouble was removing old copies. Otherwise, fix the problem and run it again to finish the job.
+In each of these cases, `relocate` exits with status 1. It still changes `installDir` if the only trouble was deleting old copies. Otherwise, fix the problem and run it again to finish the job.
 
 A binary that's missing from disk isn't a problem: it's skipped and stays in history until `history prune` removes it. A link to a file that's gone counts as missing, here and for `history prune` and `upgrade --all`.
 

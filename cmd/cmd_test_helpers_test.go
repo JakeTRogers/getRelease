@@ -3,9 +3,11 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -77,7 +79,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	oldClient := newGitHubClient
 	oldSelect := selectItems
 	oldConfirm := confirmAction
-	oldInstaller := newBinaryInstaller
+	oldSudo := systemSudo
 	oldConfig := openConfig
 
 	if client != nil {
@@ -108,27 +110,22 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		newGitHubClient = oldClient
 		selectItems = oldSelect
 		confirmAction = oldConfirm
-		newBinaryInstaller = oldInstaller
+		systemSudo = oldSudo
 		openConfig = oldConfig
 	})
 }
 
-// useSudo makes sudo the one that the installers of the commands under test
-// run, in place of the system's.
+// useSudo makes sudo the one that the commands under test install and delete
+// with, in place of the system's.
 func useSudo(sudo install.Sudo) {
-	newBinaryInstaller = func(command string) install.Installer {
-		installer := install.NewInstaller(command)
-		if auto, ok := installer.(*install.AutoInstaller); ok {
-			auto.Sudo = sudo
-		}
-		return installer
-	}
+	systemSudo = func() install.Sudo { return sudo }
 }
 
 // useTestSudo puts a sudo on PATH for the commands under test, after
 // useTestCommandDeps. It runs nothing: it copies the file that
-// `sudo install -m 755 <source> <target>` would, into a directory the test made
-// read-only. It returns the commands it was asked to run.
+// `sudo install -m 755 <source> <target>` would, or deletes the one that
+// `sudo rm [-f] <target>` would, in a directory the test took permissions from.
+// It returns the commands it was asked to run.
 func useTestSudo(t *testing.T) *[]string {
 	t.Helper()
 
@@ -139,14 +136,66 @@ func useTestSudo(t *testing.T) *[]string {
 		Exec: func(argv ...string) error {
 			*ran = append(*ran, strings.Join(argv, " "))
 			source, target := argv[len(argv)-2], argv[len(argv)-1]
+			change := func() error { return (&install.CopyInstaller{}).Install(source, target) }
+			if argv[1] == "rm" {
+				change = func() error {
+					err := os.Remove(target)
+					if !errors.Is(err, fs.ErrNotExist) {
+						return err
+					}
+					if source == "-f" {
+						return nil
+					}
+					// All getRelease learns from a command is its exit
+					// status and output.
+					return errors.New("exit status 1 (output: rm: No such file or directory)")
+				}
+			}
 			dir := filepath.Dir(target)
+			before, err := os.Stat(dir)
+			if err != nil {
+				return err
+			}
 			if err := os.Chmod(dir, 0o755); err != nil {
 				return err
 			}
-			return errors.Join(install.NewInstaller("").Install(source, target), os.Chmod(dir, 0o555))
+			return errors.Join(change(), os.Chmod(dir, before.Mode().Perm()))
 		},
 	})
 	return ran
+}
+
+// useWindowsSudo has the commands under test take the system for Windows, with
+// a sudo on PATH that they must not run.
+func useWindowsSudo(t *testing.T) {
+	t.Helper()
+
+	useSudo(install.Sudo{
+		GOOS:     "windows",
+		LookPath: func(file string) (string, error) { return file, nil },
+		Exec: func(argv ...string) error {
+			t.Errorf("ran %q, want no sudo on Windows", argv)
+			return errors.New("no sudo on Windows")
+		},
+	})
+}
+
+// makeReadOnly keeps the user from changing what is in dir until the test
+// ends. It skips the test where file modes do not hold the user back.
+func makeReadOnly(t *testing.T, dir string) {
+	t.Helper()
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("file modes do not hold the user back")
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // testConfigStore opens the config the commands under test read.

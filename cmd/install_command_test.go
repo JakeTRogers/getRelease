@@ -3,7 +3,6 @@ package cmd
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -14,9 +13,6 @@ import (
 // only for a directory the user may not write to when installCommand is not
 // set.
 func TestDefaultInstallCommand(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("file modes do not hold the user back")
-	}
 	commands := []struct {
 		name string
 		// elsewhere is what the command suggests to the user when it needs a
@@ -44,19 +40,14 @@ func TestDefaultInstallCommand(t *testing.T) {
 	}
 	for _, command := range commands {
 		// setup returns the directory the command is to put the Binary in.
-		setup := func(t *testing.T, mode os.FileMode) (binDir string) {
+		setup := func(t *testing.T) (binDir string) {
 			t.Helper()
 			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 			useTestCommandDeps(t, latestV2Client(t))
 			binDir = filepath.Join(t.TempDir(), "bin")
-			if err := os.Mkdir(binDir, mode); err != nil {
+			if err := os.Mkdir(binDir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() {
-				if err := os.Chmod(binDir, 0o755); err != nil {
-					t.Error(err)
-				}
-			})
 			setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)
 			if _, err := testConfigStore(t).Reset("installCommand"); err != nil {
 				t.Fatal(err)
@@ -75,7 +66,7 @@ func TestDefaultInstallCommand(t *testing.T) {
 		}
 
 		t.Run(command.name+" to a writable directory", func(t *testing.T) {
-			binDir := setup(t, 0o755)
+			binDir := setup(t)
 
 			if _, err := command.run(t, binDir); err != nil {
 				t.Fatalf("error without sudo on PATH: %v", err)
@@ -84,7 +75,8 @@ func TestDefaultInstallCommand(t *testing.T) {
 		})
 
 		t.Run(command.name+" to a read-only directory", func(t *testing.T) {
-			binDir := setup(t, 0o555)
+			binDir := setup(t)
+			makeReadOnly(t, binDir)
 			ran := useTestSudo(t)
 
 			if _, err := command.run(t, binDir); err != nil {
@@ -97,7 +89,8 @@ func TestDefaultInstallCommand(t *testing.T) {
 		})
 
 		t.Run(command.name+" to a read-only directory without sudo", func(t *testing.T) {
-			binDir := setup(t, 0o555)
+			binDir := setup(t)
+			makeReadOnly(t, binDir)
 
 			out, err := command.run(t, binDir)
 			if err == nil {

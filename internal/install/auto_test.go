@@ -236,7 +236,7 @@ func TestAutoInstallerWithoutSudoSaysHowToUseAnotherDirectory(t *testing.T) {
 func TestForInstalledLeavesOtherInstallersAlone(t *testing.T) {
 	t.Parallel()
 	for _, command := range []string{"", "cp {source} {target}"} {
-		if inst := NewInstaller(command); ForInstalled(inst) != inst {
+		if inst := NewInstaller(command, Sudo{}); ForInstalled(inst) != inst {
 			t.Errorf("ForInstalled() of the Installer for %q is another one, want the same", command)
 		}
 	}
