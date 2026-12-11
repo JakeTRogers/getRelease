@@ -167,6 +167,11 @@ type liveReport struct {
 	err error
 }
 
+// printf writes text to the report's output, keeping the first error.
+func (r *liveReport) printf(format string, args ...any) {
+	r.printfTo(r.out, format, args...)
+}
+
 // printfTo writes text to w, keeping the first error.
 func (r *liveReport) printfTo(w io.Writer, format string, args ...any) {
 	if r.err != nil {

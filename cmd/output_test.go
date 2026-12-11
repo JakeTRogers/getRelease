@@ -136,7 +136,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 				writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 				setCommandFlag(t, relocateCmd, "format", "json")
 				setCommandFlag(t, relocateCmd, "dry-run", "true")
-				got, err := runRelocate(t, newDir)
+				got, err := execRelocate(t, newDir)
 				out.WriteString(strings.NewReplacer(oldDir, "{{BIN}}", newDir, "{{NEW}}").Replace(got))
 				return err
 			},
