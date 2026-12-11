@@ -64,7 +64,7 @@ _Avoid_: Server, instance, domain
 
 **Binary**:
 An executable that getRelease installs from an Asset. It has an original name (as it appears in the Asset) and an Install-as name.
-_Avoid_: Executable, program, tool
+_Avoid_: Executable, program, tool (the README may say "tool" for what a newcomer wants to install)
 
 **Install-as name**:
 The name a Binary has once installed on disk. It equals the original name unless the user renamed it.

@@ -6,6 +6,7 @@
 - `cmd` tests fake the GitHub client, prompts, installer, and config by swapping the package-level seams in `cmd/deps.go` through `useTestCommandDeps`. Config becomes a file of the test's own with no `GETRELEASE_*` environment over it; give it values with `setConfig`, or with `writeConfigFile` when the file must hold what `config set` would not write. Only the test of the `openConfig` seam itself sets `GETRELEASE_*`. Those tests mutate globals, so they run serially. Other tests are table-driven with `t.Parallel()`, using `httptest.Server` for GitHub API calls.
 - A config key is declared once, in the table in `internal/config/table.go`, and read with that declaration, as in `config.Cooldown.In(cfg)`. Viper is imported only inside `internal/config`.
 - Pre-commit hooks (`.pre-commit-config.yaml`) gate commits on golangci-lint, `go test -race`, 80% total coverage, and Conventional Commit messages.
+- When behaviour changes, update the `docs/*.md` page that covers it. `README.md` is the pitch to newcomers and stays within two screens.
 
 ## Agent skills
 

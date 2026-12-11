@@ -1,0 +1,140 @@
+# Scripting
+
+## Exit status
+
+| Status | Meaning |
+| --- | --- |
+| `0` | It worked |
+| `1` | Something failed |
+| `2` | You cancelled a prompt, for example with Ctrl-C |
+
+## Prompts
+
+getRelease can only ask questions on a terminal. Without one, these fail instead:
+
+- An install where several assets suit your system equally well. Change [`assetPreferences`](configuration.md#all-settings) so that one wins.
+- An install of an archive with several binaries.
+- A binary name that several packages installed. Use `owner/repo`.
+- `history clear`, and `config reset` with no key. Add `--force`.
+
+## JSON output
+
+Add `--format json` to any of these:
+
+| Command | What it prints |
+| --- | --- |
+| `getRelease owner/repo`, `getRelease upgrade` | An array of [outcomes](#outcomes) |
+| `getRelease list` | An array of releases, or of assets when you name a tag, with the fields GitHub gives them |
+| `getRelease history list` | An array of packages, as history records them |
+| `getRelease relocate` | [What happened](#relocation) to each binary |
+| `getRelease config show` | Every setting |
+
+For example, to see what an upgrade changed:
+
+```sh
+getRelease upgrade --all --format json |
+  jq -r '.[] | select(.outcome == "upgraded") | "\(.label) \(.from) -> \(.to)"'
+```
+
+## Outcomes
+
+An install or an upgrade prints one outcome for each package. For `getRelease owner/repo` and `upgrade <name>` that's an array of one. For `upgrade --all` it's every package in history, in the order they're recorded, including those with no binary left on disk. If history is empty, it's `[]`.
+
+If an install or an upgrade fails, the array is still printed, with the failure in it, and the exit status is 1. No JSON is printed if you cancel a prompt, or if getRelease can't start, for example because a setting is wrong.
+
+`outcome`, `host`, `owner`, `repo` and `label` are always there. The rest appear only when they apply:
+
+| Field | What it holds |
+| --- | --- |
+| `outcome` | `installed`, `upgraded`, `downloaded` (with `--download-only`), `would-upgrade` (with `upgrade --dry-run`), `unchanged` or `failed` |
+| `host`, `owner`, `repo` | Where the package comes from |
+| `label` | The name text output uses: `owner/repo`, after the host when it isn't github.com |
+| `from` | The tag the package was at before, if it was installed |
+| `to`, `releaseName` | The tag and name of the release that was installed, upgraded to or downloaded, or that a dry run would upgrade to. Missing when nothing changed, or when it failed before a release was chosen |
+| `requestedTag` | The tag you asked for |
+| `reason` | Why the package is [unchanged](#reasons) |
+| `blockedByCooldown` | How many newer releases the cooldown kept out, when that's the reason |
+| `error` | What went wrong, when the outcome is `failed` |
+| `cooldown` | Set when a [fallback release](cooldown.md#when-the-latest-release-is-too-new) was used: the cooldown in `days`, the `skippedTag` that was too new, and its age in `skippedAgeDays` |
+| `asset` | The asset that was picked, with the fields GitHub gives it |
+| `downloadPath`, `downloadSize`, `extractDir` | Where the asset was downloaded, its size in bytes, and where it was unpacked |
+| `downloadRemoved` | `true` once the download has been deleted after the install |
+| `binaries` | The `name`, `installedAs` and `installPath` of each binary that was installed or upgraded |
+| `untracked` | Paths of binaries that an earlier install left on disk and history no longer tracks |
+
+### Reasons
+
+| `reason` | Why nothing changed |
+| --- | --- |
+| `already-newest` | The package is at the latest release |
+| `pinned` | Its pin level allows nothing newer |
+| `blocked-by-cooldown` | Every newer release it could move to is too new |
+| `would-downgrade` | The installed release is newer than the latest one |
+| `no-binary-on-disk` | With `--all`: none of its binaries is on disk |
+
+### Example
+
+`upgrade --all` with two packages. The first was upgraded to a fallback release. The second is pinned.
+
+```json
+[
+  {
+    "outcome": "upgraded",
+    "host": "github.com",
+    "owner": "JakeTRogers",
+    "repo": "timeBuddy",
+    "label": "JakeTRogers/timeBuddy",
+    "from": "v1.0.0",
+    "to": "v1.5.0",
+    "releaseName": "timeBuddy 1.5.0",
+    "cooldown": {
+      "days": 10,
+      "skippedTag": "v2.0.0",
+      "skippedAgeDays": 1
+    },
+    "asset": {
+      "name": "timeBuddy_linux_amd64.tar.gz",
+      "browser_download_url": "https://github.com/JakeTRogers/timeBuddy/releases/download/v1.5.0/timeBuddy_linux_amd64.tar.gz",
+      "url": "https://api.github.com/repos/JakeTRogers/timeBuddy/releases/assets/1",
+      "size": 1048576,
+      "content_type": "application/gzip",
+      "download_count": 42,
+      "created_at": "2026-05-01T12:00:00Z",
+      "updated_at": "2026-05-01T12:00:00Z"
+    },
+    "downloadPath": "/home/me/install/timeBuddy-20260601T120000-123456789/timeBuddy_linux_amd64.tar.gz",
+    "downloadSize": 1048576,
+    "extractDir": "/home/me/install/timeBuddy-20260601T120000-123456789/extracted",
+    "downloadRemoved": true,
+    "binaries": [
+      {
+        "name": "timeBuddy",
+        "installedAs": "timeBuddy",
+        "installPath": "/home/me/.local/bin/timeBuddy"
+      }
+    ]
+  },
+  {
+    "outcome": "unchanged",
+    "host": "github.com",
+    "owner": "sharkdp",
+    "repo": "bat",
+    "label": "sharkdp/bat",
+    "from": "v0.25.0",
+    "reason": "pinned"
+  }
+]
+```
+
+## Relocation
+
+`relocate` prints one object:
+
+| Field | What it holds |
+| --- | --- |
+| `dryRun` | `true` with `--dry-run` |
+| `installDir` | The new directory |
+| `installDirUpdated` | Whether the `installDir` setting was changed to it |
+| `binaries` | One entry for each binary, with its `package`, `binary`, `from`, `to` and `status`. When there's a problem, `error` says what it is, and `hint` is a command that finishes the job |
+
+`status` is `moved`, `would-move` (with `--dry-run`), `in-place`, `missing`, `conflict`, `invalid`, `failed` or `remove-failed`. [When something is in the way](upgrades.md#when-something-is-in-the-way) explains the last four.
