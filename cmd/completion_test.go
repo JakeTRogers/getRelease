@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/history"
 	"github.com/spf13/cobra"
 )
@@ -83,8 +84,8 @@ func TestCompleteConfigKeys(t *testing.T) {
 	if directive != cobra.ShellCompDirectiveNoFileComp {
 		t.Fatalf("completeConfigKeys() directive = %v, want %v", directive, cobra.ShellCompDirectiveNoFileComp)
 	}
-	if len(got) != len(configKeys) {
-		t.Fatalf("completeConfigKeys() returned %d completions, want %d", len(got), len(configKeys))
+	if len(got) != len(config.Keys()) {
+		t.Fatalf("completeConfigKeys() returned %d completions, want %d", len(got), len(config.Keys()))
 	}
 
 	got, _ = completeConfigKeys(&cobra.Command{}, nil, "asset")
@@ -107,8 +108,8 @@ func TestConfigGetSetResetCommandKeyCompletion(t *testing.T) {
 		if directive != cobra.ShellCompDirectiveNoFileComp {
 			t.Fatalf("%s ValidArgsFunction directive = %v, want %v", cmd.Name(), directive, cobra.ShellCompDirectiveNoFileComp)
 		}
-		if len(got) != len(configKeys) {
-			t.Fatalf("%s ValidArgsFunction returned %d completions, want %d", cmd.Name(), len(got), len(configKeys))
+		if len(got) != len(config.Keys()) {
+			t.Fatalf("%s ValidArgsFunction returned %d completions, want %d", cmd.Name(), len(got), len(config.Keys()))
 		}
 	}
 

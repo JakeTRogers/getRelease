@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/JakeTRogers/getRelease/internal/semver"
 )
 
 var (
@@ -119,9 +122,6 @@ func TestRecordInstall(t *testing.T) {
 
 			if _, err := h.RecordInstall(tt.install); err != nil {
 				t.Fatalf("RecordInstall: %v", err)
-			}
-			if err := h.Save(); err != nil {
-				t.Fatalf("Save: %v", err)
 			}
 			reopened, err := Open(h.path)
 			if err != nil {
@@ -439,6 +439,95 @@ func TestSetPin(t *testing.T) {
 	}
 }
 
+func TestPinLevelRange(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		level   PinLevel
+		tag     string
+		want    string
+		wantErr bool
+	}{
+		{name: "patch locks to the tag", level: PinPatch, tag: "v1.4.2", want: "locked to v1.4.2"},
+		{name: "patch accepts any tag", level: PinPatch, tag: "nightly", want: "locked to nightly"},
+		{name: "minor allows the minor line", level: PinMinor, tag: "v1.4.2", want: "within v1.4.x"},
+		{name: "major allows the major line", level: PinMajor, tag: "1.4.2", want: "within v1.x"},
+		{name: "no Pin level allows any Release", level: PinNone, tag: "nightly", want: "any release"},
+		{name: "minor needs a semver tag", level: PinMinor, tag: "nightly", wantErr: true},
+		{name: "major needs a semver tag", level: PinMajor, tag: "v1.4.2-rc.1", wantErr: true},
+		{name: "unknown level", level: PinLevel("latest"), tag: "v1.4.2", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tt.level.Range(tt.tag)
+			if (err != nil) != tt.wantErr || (err == nil && got.String() != tt.want) {
+				t.Fatalf("PinLevel(%q).Range(%q) = %q, %v; want %q, error %v", tt.level, tt.tag, got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPinRangeAllows(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		level PinLevel
+		// allowed and refused are the versions a Package at v1.4.2 may and
+		// may not move to.
+		allowed []string
+		refused []string
+	}{
+		{name: "patch allows nothing", level: PinPatch, refused: []string{"v1.4.3", "v1.5.0", "v2.0.0", "v1.4.2"}},
+		{name: "minor allows newer patch releases", level: PinMinor, allowed: []string{"v1.4.3", "v1.4.10"}, refused: []string{"v1.5.0", "v2.0.0", "v1.4.2", "v1.4.1"}},
+		{name: "major allows newer minor and patch releases", level: PinMajor, allowed: []string{"v1.4.3", "v1.5.0"}, refused: []string{"v2.0.0", "v1.4.2", "v1.3.9", "v0.9.0"}},
+		{name: "no Pin level allows any Release", level: PinNone, allowed: []string{"v1.4.3", "v2.0.0", "v1.4.2", "v0.9.0"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r, err := tt.level.Range("v1.4.2")
+			if err != nil {
+				t.Fatalf("Range error: %v", err)
+			}
+			for want, tags := range map[bool][]string{true: tt.allowed, false: tt.refused} {
+				for _, tag := range tags {
+					version, err := semver.Parse(tag)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := r.Allows(version); got != want {
+						t.Errorf("Allows(%s) = %v, want %v", tag, got, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestPinLevelsSayWhatEachAllows(t *testing.T) {
+	t.Parallel()
+	want := []struct {
+		level   PinLevel
+		summary string
+	}{
+		{PinPatch, "lock to the current exact release"},
+		{PinMinor, "allow patch updates within the current minor"},
+		{PinMajor, "allow minor and patch updates within the current major"},
+	}
+
+	levels := PinLevels()
+
+	if len(levels) != len(want) {
+		t.Fatalf("PinLevels() = %q, want %d levels", levels, len(want))
+	}
+	for i, w := range want {
+		if levels[i] != w.level || levels[i].Summary() != w.summary {
+			t.Errorf("PinLevels()[%d] = %q, which says %q; want %q, %q", i, levels[i], levels[i].Summary(), w.level, w.summary)
+		}
+	}
+}
+
 func TestSetPinUnknownPackage(t *testing.T) {
 	t.Parallel()
 	h := openHistory(t)
@@ -500,11 +589,94 @@ func TestInstalledAndPrune(t *testing.T) {
 			if got := ids(h.Installed()); !slices.Equal(got, []string{"installed"}) {
 				t.Errorf("Installed = %v, want [installed]", got)
 			}
-			if got := ids(h.Prune(tt.dryRun)); !slices.Equal(got, []string{"missing", "no-path", "no-binaries"}) {
+			pruned, err := h.Prune(tt.dryRun)
+			if err != nil {
+				t.Fatalf("Prune: %v", err)
+			}
+			if got := ids(pruned); !slices.Equal(got, []string{"missing", "no-path", "no-binaries"}) {
 				t.Errorf("Prune = %v, want the three Packages not installed", got)
 			}
 			if got := ids(h.Packages()); !slices.Equal(got, tt.want) {
 				t.Errorf("Packages after Prune = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBinaryOnDisk(t *testing.T) {
+	t.Parallel()
+	file := installedFile(t, "tool")
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	dangling := filepath.Join(dir, "dangling")
+	if err := os.Symlink(filepath.Join(dir, "gone"), dangling); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name    string
+		path    string
+		want    bool
+		wantErr bool
+	}{
+		{name: "a file", path: file, want: true},
+		{name: "a link to a file", path: link, want: true},
+		{name: "no recorded path"},
+		{name: "nothing at the path", path: filepath.Join(dir, "gone")},
+		{name: "a link to nothing", path: dangling},
+		// A name longer than any filesystem allows cannot be examined, even
+		// when the tests run as root.
+		{name: "a path that cannot be examined", path: filepath.Join(dir, strings.Repeat("x", 300)), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			bin := Binary{InstallPath: tt.path}
+
+			got, err := bin.OnDisk()
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("OnDisk() = %v, %v; want %v, error %v", got, err, tt.want, tt.wantErr)
+			}
+			if installed := bin.Installed(); installed != tt.want {
+				t.Errorf("Installed() = %v, want %v", installed, tt.want)
+			}
+		})
+	}
+}
+
+func TestBinaryCheckInstallPath(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		path    string
+		wantErr string
+	}{
+		{name: "an absolute path to a plain name", path: "/opt/bin/tool"},
+		{name: "a relative path", path: "bin/tool", wantErr: "not absolute"},
+		{name: "no path", wantErr: "not absolute"},
+		{name: "the parent directory as the name", path: "/opt/bin/..", wantErr: "invalid Install-as name"},
+		{name: "a control character in the name", path: "/opt/to\x01ol", wantErr: "invalid Install-as name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := Binary{Name: "tool_linux", InstalledAs: "tool", InstallPath: tt.path}.CheckInstallPath()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("CheckInstallPath() error = %v, want none", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrInvalidInstallPath) || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("CheckInstallPath() error = %v, want %v saying %q", err, ErrInvalidInstallPath, tt.wantErr)
+			}
+			if !strings.Contains(err.Error(), "binary tool") {
+				t.Errorf("CheckInstallPath() error = %v, want it to name the Binary", err)
 			}
 		})
 	}
@@ -517,9 +689,8 @@ func TestClear(t *testing.T) {
 		Package{ID: "rec2", Owner: "acme", Repo: "other"},
 		Package{ID: "rec3", Owner: "acme", Repo: "third"},
 	)
-	h.Clear()
-	if err := h.Save(); err != nil {
-		t.Fatalf("Save: %v", err)
+	if err := h.Clear(); err != nil {
+		t.Fatalf("Clear: %v", err)
 	}
 	reopened, err := Open(h.path)
 	if err != nil {
@@ -576,46 +747,30 @@ func TestMoveBinary(t *testing.T) {
 	}
 }
 
-func TestMoveBinaryKeepsOldPathWhenSaveFails(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "history.json")
-	h, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.RecordInstall(Install{Owner: "acme", Repo: "tool", Binaries: []Binary{{Name: "tool", InstallPath: "/old/tool"}}}); err != nil {
-		t.Fatal(err)
-	}
-	// A directory where the file should be makes the save fail.
-	if err := os.Mkdir(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := h.MoveBinary("/old/tool", "/new/tool"); err == nil {
-		t.Fatal("MoveBinary returned nil error, want the save failure")
-	}
-	if got := h.Packages()[0].Binaries[0].InstallPath; got != "/old/tool" {
-		t.Fatalf("InstallPath after failed save = %q, want /old/tool", got)
-	}
-}
-
 func TestLabel(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		host string
-		want string
+		host     string
+		want     string
+		wantHost string
 	}{
-		{host: "", want: "acme/tool"},
-		{host: "github.com", want: "acme/tool"},
-		{host: "GitHub.com", want: "acme/tool"},
-		{host: "Acme.GHE.com", want: "acme.ghe.com/acme/tool"},
+		{host: "", want: "acme/tool", wantHost: "github.com"},
+		{host: "github.com", want: "acme/tool", wantHost: "github.com"},
+		{host: "GitHub.com", want: "acme/tool", wantHost: "github.com"},
+		{host: "Acme.GHE.com", want: "acme.ghe.com/acme/tool", wantHost: "acme.ghe.com"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.host, func(t *testing.T) {
 			t.Parallel()
 			if got := (Package{Host: tt.host, Owner: "acme", Repo: "tool"}).Label(); got != tt.want {
 				t.Errorf("Label = %q, want %q", got, tt.want)
+			}
+			// A repository that has no Package yet is named the same way.
+			if got := PackageLabel(tt.host, "acme", "tool"); got != tt.want {
+				t.Errorf("PackageLabel = %q, want %q", got, tt.want)
+			}
+			if got := EffectiveHost(tt.host); got != tt.wantHost {
+				t.Errorf("EffectiveHost = %q, want %q", got, tt.wantHost)
 			}
 		})
 	}

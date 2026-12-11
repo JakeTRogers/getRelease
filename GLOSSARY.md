@@ -38,6 +38,18 @@ _Avoid_: Allowlisted owner, exempt owner
 A GitHub repository whose Release getRelease has installed and tracks for upgrades, identified by its Host plus owner/repo.
 _Avoid_: Target, install, record, tracked install
 
+**Install**:
+Putting the **Binaries** of one **Release** on disk and recording its repository as a **Package** in **History**. It is the act; the thing it leaves behind is the **Package**.
+_Avoid_: Setup, deploy
+
+**Upgrade**:
+An **Install** of a newer **Release** over an existing **Package**, as far as its **Pin level** allows.
+_Avoid_: Update, bump
+
+**Outcome**:
+What an **Install** or **Upgrade** did to a **Package**: installed, upgraded, downloaded only, would upgrade (a dry run), unchanged, or failed. An unchanged or failed Outcome says why.
+_Avoid_: Result, status, report
+
 **History**:
 The persisted list of Packages getRelease has installed, with the Release, Host, Binaries, and Pin level of each. Upgrades, pinning, and shell completion read from it.
 _Avoid_: Install log, registry, database
@@ -63,7 +75,7 @@ Moving every Binary recorded in History to a new Install directory, updating its
 _Avoid_: Migration, move, transfer
 
 **Pin level**:
-How far upgrades of a Package may move from its current Release: `patch` (no movement), `minor` (patch releases only), or `major` (minor and patch releases only).
+How far an **Upgrade**, or an **Install** that names no tag, may move a **Package** from its current **Release**: `patch` (no movement), `minor` (patch releases only), or `major` (minor and patch releases only). An **Install** of a requested tag is not limited by it.
 _Avoid_: Pin policy, semver ceiling, version lock
 
 **Target**:

@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/history"
 )
 
@@ -230,9 +231,14 @@ func completeHistoryRemoveTargets(cmd *cobra.Command, args []string, toComplete 
 	return completions, cobra.ShellCompDirectiveNoFileComp
 }
 
-// completeConfigKeys offers every configuration key.
+// completeConfigKeys offers every config key the config module declares.
 func completeConfigKeys(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-	return enum{options: configKeys}.complete(cmd, args, toComplete)
+	keys := config.Keys()
+	options := make([]option, len(keys))
+	for i, key := range keys {
+		options[i] = option{value: key.Name, description: key.Description}
+	}
+	return enum{options: options}.complete(cmd, args, toComplete)
 }
 
 // completeConfigKeyArg is the ValidArgsFunction shared by config

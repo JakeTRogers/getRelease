@@ -41,29 +41,14 @@ func (pol Policy) forOwner(host, owner string) ownerPolicy {
 	return p
 }
 
-// NewPolicy builds the Cooldown policy from the configured days and
-// trustedOwners entries, with override (the --cooldown flag, when set) taking
-// precedence over the configured days. Negative days are clamped to 0. A
-// malformed trustedOwners entry is skipped with a warning, so a config file
-// written before entries were validated keeps working.
-func NewPolicy(configDays int, trustedOwners []string, override *int) Policy {
-	pol := Policy{Days: configDays, Now: time.Now}
-	source := "config"
-	if override != nil {
-		pol.Days = *override
-		source = "flag"
-	}
+// NewPolicy builds the Cooldown policy from the Cooldown in days and the
+// Trusted owners, measured against the clock now; a nil now means the system
+// clock. Negative days are clamped to 0.
+func NewPolicy(days int, trustedOwners []TrustedOwner, now func() time.Time) Policy {
+	pol := Policy{Days: days, TrustedOwners: trustedOwners, Now: now}
 	if pol.Days < 0 {
-		slog.Warn("negative cooldown clamped to 0", "value", pol.Days, "source", source)
+		slog.Warn("negative cooldown clamped to 0", "value", pol.Days)
 		pol.Days = 0
-	}
-	for _, entry := range trustedOwners {
-		trusted, err := ParseTrustedOwner(entry)
-		if err != nil {
-			slog.Warn("ignoring invalid trustedOwners entry", "entry", entry, "err", err)
-			continue
-		}
-		pol.TrustedOwners = append(pol.TrustedOwners, trusted)
 	}
 	return pol
 }

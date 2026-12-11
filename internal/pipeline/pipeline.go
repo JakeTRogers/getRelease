@@ -23,7 +23,10 @@ import (
 
 // Errors Run returns, wrapped in a message that names the Asset, Binary or
 // Release; match them with errors.Is. Run also returns the Release
-// resolution module's resolve.ErrAssetReuploaded.
+// resolution module's resolve.ErrAssetReuploaded, and History's
+// history.ErrInvalidInstallPath when a Binary recorded for the Package being
+// upgraded fails History's check of its install path, so that an upgrade
+// could write outside its place.
 var (
 	// ErrNoMatchingAsset: no Asset of the Release matches the platform.
 	ErrNoMatchingAsset = errors.New("no matching assets")
@@ -36,10 +39,6 @@ var (
 	// ErrInstallAsNeedsOneBinary: an Install-as name was given but more
 	// than one Binary was chosen.
 	ErrInstallAsNeedsOneBinary = errors.New("--install-as requires exactly one binary to install")
-	// ErrInvalidRecordedBinary: a Binary recorded in History has an install
-	// path that is not absolute or whose base name is not a valid Install-as
-	// name, so an upgrade could write outside its place.
-	ErrInvalidRecordedBinary = errors.New("invalid recorded install path")
 	// ErrRecordedBinaryMissing: the new Release has no file for a Binary
 	// recorded for the Package being upgraded.
 	ErrRecordedBinaryMissing = errors.New("missing recorded binaries")
@@ -60,10 +59,10 @@ type Chooser interface {
 	Binaries(found []string) ([]string, error)
 }
 
-// History is where Run records an install: the History module's write side.
+// History is where Run records an Install. RecordInstall returns once the
+// Install is persisted.
 type History interface {
 	RecordInstall(in history.Install) (history.Recorded, error)
-	Save() error
 }
 
 // Pipeline holds what stays the same for every Package installed in one
@@ -199,8 +198,11 @@ type Result struct {
 func (p Pipeline) Run(req Request) (Result, error) {
 	var result Result
 	if req.Upgrade != nil {
-		if err := checkRecorded(*req.Upgrade); err != nil {
-			return result, err
+		// History is a plain file, so what it records is not trusted.
+		for _, bin := range req.Upgrade.Binaries {
+			if err := bin.CheckInstallPath(); err != nil {
+				return result, err
+			}
 		}
 	}
 	if req.InstallAs != "" && req.Until == Installed {
@@ -315,8 +317,8 @@ func (p Pipeline) chooseAsset(req Request) (github.Asset, AssetChoice, error) {
 	return candidates[i], Prompted, nil
 }
 
-// record records the install in History and saves it. A failure leaves the
-// work directory in place, since the installed Binaries are not tracked.
+// record records the Install in History. A failure leaves the work
+// directory in place, since the installed Binaries are not tracked.
 func (p Pipeline) record(req Request, asset github.Asset, result *Result) error {
 	in := history.Install{
 		Host:     req.Host,
@@ -330,10 +332,7 @@ func (p Pipeline) record(req Request, asset github.Asset, result *Result) error 
 	}
 	recorded, err := p.History.RecordInstall(in)
 	if err != nil {
-		return fmt.Errorf("adding history record: %w; the download is kept in %s", err, result.WorkDir)
-	}
-	if err := p.History.Save(); err != nil {
-		return fmt.Errorf("saving history: %w; the download is kept in %s", err, result.WorkDir)
+		return fmt.Errorf("recording the install: %w; the download is kept in %s", err, result.WorkDir)
 	}
 	result.Recorded = recorded
 	return nil

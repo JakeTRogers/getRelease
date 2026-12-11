@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/github"
 	"github.com/JakeTRogers/getRelease/internal/history"
 )
@@ -136,7 +137,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 				writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 				setCommandFlag(t, relocateCmd, "format", "json")
 				setCommandFlag(t, relocateCmd, "dry-run", "true")
-				got, err := runRelocate(t, newDir)
+				got, err := execRelocate(t, newDir)
 				out.WriteString(strings.NewReplacer(oldDir, "{{BIN}}", newDir, "{{NEW}}").Replace(got))
 				return err
 			},
@@ -159,18 +160,17 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		{
 			name: "config show",
 			run: func(t *testing.T, out *bytes.Buffer) error {
-				t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "xdg-config"))
 				useTestCommandDeps(t, nil)
-				cfgViper.Set("token", "secret")
-				cfgViper.Set("trustedOwners", []string{"acme"})
+				setConfig(t, "token", "secret")
+				setConfig(t, "trustedOwners", "acme")
 				setCommandFlag(t, configShowCmd, "format", "json")
 				configShowCmd.SetOut(out)
 				return configShowCmd.RunE(configShowCmd, nil)
 			},
 			want: `{
-  "assetpreferences": {
+  "assetPreferences": {
     "arch": "",
-    "excludepatterns": [
+    "excludePatterns": [
       "*.deb",
       "*.rpm",
       "*.apk",
@@ -184,14 +184,14 @@ func TestJSONOutputUnchanged(t *testing.T) {
     ],
     "os": ""
   },
-  "autoextract": true,
+  "autoExtract": true,
   "cooldown": 10,
-  "downloaddir": "{{DOWNLOADS}}",
-  "installcommand": "sudo install -m 755 {source} {target}",
-  "installdir": "{{INSTALL}}",
-  "keepdownloads": false,
+  "downloadDir": "{{DOWNLOADS}}",
+  "installCommand": "sudo install -m 755 {source} {target}",
+  "installDir": "{{INSTALL}}",
+  "keepDownloads": false,
   "token": "\u003credacted\u003e",
-  "trustedowners": [
+  "trustedOwners": [
     "acme"
   ]
 }
@@ -206,7 +206,8 @@ func TestJSONOutputUnchanged(t *testing.T) {
 			}
 			got := out.String()
 			if tt.name == "config show" {
-				got = strings.NewReplacer(cfgViper.GetString("downloadDir"), "{{DOWNLOADS}}", cfgViper.GetString("installDir"), "{{INSTALL}}").Replace(got)
+				cfg := loadTestConfig(t)
+				got = strings.NewReplacer(config.DownloadDir.In(cfg), "{{DOWNLOADS}}", config.InstallDir.In(cfg), "{{INSTALL}}").Replace(got)
 			}
 			if got != tt.want {
 				t.Fatalf("output:\n%s\nwant:\n%s", got, tt.want)

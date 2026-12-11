@@ -70,25 +70,19 @@ func (f *fakeInstaller) Install(source, target string) error {
 	return os.WriteFile(target, data, 0o755)
 }
 
-// fakeHistory records each Install it is told about and fails Save with
-// saveErr.
+// fakeHistory records each Install it is told about, or fails with
+// recordErr and records nothing.
 type fakeHistory struct {
-	installs []history.Install
-	saveErr  error
-	saved    int
+	installs  []history.Install
+	recordErr error
 }
 
 func (f *fakeHistory) RecordInstall(in history.Install) (history.Recorded, error) {
+	if f.recordErr != nil {
+		return history.Recorded{}, f.recordErr
+	}
 	f.installs = append(f.installs, in)
 	return history.Recorded{Package: history.Package{Owner: in.Owner, Repo: in.Repo, Tag: in.Tag, Binaries: in.Binaries}}, nil
-}
-
-func (f *fakeHistory) Save() error {
-	if f.saveErr != nil {
-		return f.saveErr
-	}
-	f.saved++
-	return nil
 }
 
 // fakeChooser answers prompts with fixed choices and counts them.
@@ -292,8 +286,8 @@ func TestRunInstallsAsset(t *testing.T) {
 				OS:       "linux",
 				Arch:     "amd64",
 			}
-			if len(f.history.installs) != 1 || !installEqual(f.history.installs[0], wantInstall) || f.history.saved != 1 {
-				t.Errorf("History told %+v (saved %d), want %+v saved once", f.history.installs, f.history.saved, wantInstall)
+			if len(f.history.installs) != 1 || !installEqual(f.history.installs[0], wantInstall) {
+				t.Errorf("History told %+v, want %+v recorded once", f.history.installs, wantInstall)
 			}
 			if got.Recorded.Package.Tag != "v2.0.0" {
 				t.Errorf("Run() Recorded = %+v, want what History recorded", got.Recorded)
@@ -375,23 +369,26 @@ func TestRunNamesWorkDirFromClock(t *testing.T) {
 	}
 }
 
-func TestRunKeepsDownloadWhenHistorySaveFails(t *testing.T) {
+func TestRunKeepsDownloadWhenRecordingFails(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t, map[string][]byte{"tool_linux_amd64.tar.gz": tarGz(t, map[string]string{"tool": script})})
-	saveErr := errors.New("disk full")
-	f.history.saveErr = saveErr
+	recordErr := errors.New("disk full")
+	f.history.recordErr = recordErr
 
 	got, err := f.pipeline.Run(f.request(github.Asset{Name: "tool_linux_amd64.tar.gz"}))
-	if !errors.Is(err, saveErr) {
-		t.Fatalf("Run() error = %v, want the History save failure", err)
+	if !errors.Is(err, recordErr) {
+		t.Fatalf("Run() error = %v, want the failure to record the Install", err)
+	}
+	if want := "the download is kept in " + got.WorkDir; got.WorkDir == "" || !strings.Contains(err.Error(), want) {
+		t.Errorf("Run() error = %q, want it to say %q", err, want)
 	}
 	if got.DownloadRemoved {
 		t.Error("Run() DownloadRemoved = true, want the download kept")
 	}
 	for _, path := range []string{got.DownloadPath, filepath.Join(got.ExtractDir, "tool"), filepath.Join(f.pipeline.InstallDir, "tool")} {
 		if !exists(path) {
-			t.Errorf("%s missing after the History save failure, want it kept for recovery", path)
+			t.Errorf("%s missing after the failure to record the Install, want it kept for recovery", path)
 		}
 	}
 }
@@ -649,8 +646,8 @@ func TestRunUpgradeRefusesInvalidRecordedBinaries(t *testing.T) {
 			pkg := recordedPackage("tool_linux_amd64", history.Binary{Name: "ok", InstalledAs: "ok", InstallPath: "/opt/ok"}, tt.binary)
 
 			_, err := f.pipeline.Run(f.upgradeRequest(pkg, github.Asset{Name: "tool_linux_amd64"}))
-			if !errors.Is(err, ErrInvalidRecordedBinary) {
-				t.Fatalf("Run() error = %v, want %v", err, ErrInvalidRecordedBinary)
+			if !errors.Is(err, history.ErrInvalidInstallPath) {
+				t.Fatalf("Run() error = %v, want %v", err, history.ErrInvalidInstallPath)
 			}
 			if len(f.client.downloads) != 0 || len(f.installer.targets) != 0 || len(f.history.installs) != 0 {
 				t.Errorf("downloaded %v, installed %v, recorded %v; want nothing", f.client.downloads, f.installer.targets, f.history.installs)

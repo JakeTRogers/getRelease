@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -15,20 +14,32 @@ import (
 // EffectiveHost returns the Host the Package comes from: github.com for the
 // empty Host, otherwise the Host in its normalized spelling.
 func (p Package) EffectiveHost() string {
-	host, err := github.NormalizeHost(p.Host)
+	return EffectiveHost(p.Host)
+}
+
+// EffectiveHost returns the Host that host names: github.com for the empty
+// Host, otherwise the Host in its normalized spelling.
+func EffectiveHost(host string) string {
+	normalized, err := github.NormalizeHost(host)
 	if err != nil {
-		return strings.ToLower(strings.TrimSpace(p.Host))
+		return strings.ToLower(strings.TrimSpace(host))
 	}
-	return host
+	return normalized
 }
 
 // Label names the Package for people: owner/repo, prefixed with its Host
 // when that is not github.com.
 func (p Package) Label() string {
-	if host := p.EffectiveHost(); host != github.DefaultHost {
-		return host + "/" + p.Owner + "/" + p.Repo
+	return PackageLabel(p.Host, p.Owner, p.Repo)
+}
+
+// PackageLabel names the Package owner/repo on host as Package.Label does,
+// for a repository whose Package is not at hand or not yet recorded.
+func PackageLabel(host, owner, repo string) string {
+	if host = EffectiveHost(host); host != github.DefaultHost {
+		return host + "/" + owner + "/" + repo
 	}
-	return p.Owner + "/" + p.Repo
+	return owner + "/" + repo
 }
 
 // BinaryNames returns the display name of each of the Package's Binaries,
@@ -57,7 +68,7 @@ func (p Package) Installed() bool {
 // is reports whether p is the Package owner/repo on host. GitHub compares
 // owner and repository names ignoring case; an empty host means github.com.
 func (p Package) is(host, owner, repo string) bool {
-	return strings.EqualFold(p.EffectiveHost(), Package{Host: host}.EffectiveHost()) && p.isRepo(owner, repo)
+	return strings.EqualFold(p.EffectiveHost(), EffectiveHost(host)) && p.isRepo(owner, repo)
 }
 
 // isRepo reports whether p is owner/repo on any Host.
@@ -70,20 +81,6 @@ func (p Package) clone() Package {
 	p.Binaries = slices.Clone(p.Binaries)
 	return p
 }
-
-// PinLevel is how far upgrades of a Package may move from its current Release.
-type PinLevel string
-
-const (
-	// PinNone means upgrades track the latest release.
-	PinNone PinLevel = ""
-	// PinPatch locks upgrades to the current exact release.
-	PinPatch PinLevel = "patch"
-	// PinMinor allows patch updates within the current minor release.
-	PinMinor PinLevel = "minor"
-	// PinMajor allows minor and patch updates within the current major release.
-	PinMajor PinLevel = "major"
-)
 
 // Package is one installed GitHub repository as recorded in History,
 // identified by its Host plus owner/repo.
@@ -109,41 +106,6 @@ type Package struct {
 type AssetInfo struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
-}
-
-// Binary records a single installed binary from an asset.
-type Binary struct {
-	Name        string `json:"name"`        // original name in archive
-	InstalledAs string `json:"installedAs"` // name on disk (may differ if renamed)
-	InstallPath string `json:"installPath"` // absolute path where installed
-}
-
-// DisplayName returns the Binary's Install-as name, or its original name when
-// no Install-as name is recorded.
-func (b Binary) DisplayName() string {
-	if b.InstalledAs != "" {
-		return b.InstalledAs
-	}
-	return b.Name
-}
-
-// Installed reports whether the Binary is still on disk at its recorded
-// install path. It is the one "still installed" rule.
-func (b Binary) Installed() bool {
-	if b.InstallPath == "" {
-		return false
-	}
-	_, err := os.Stat(b.InstallPath)
-	return err == nil
-}
-
-func isValidPinLevel(p PinLevel) bool {
-	switch p {
-	case PinNone, PinPatch, PinMinor, PinMajor:
-		return true
-	default:
-		return false
-	}
 }
 
 // GenerateID returns an 8-character random hex string using crypto/rand.

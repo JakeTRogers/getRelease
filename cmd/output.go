@@ -58,12 +58,15 @@ var historyListSortKeys = enum{noun: "sort value", options: []option{
 	{value: historyListSortUpdated, description: "sort by last update, oldest first"},
 }}
 
-// pinLevels are pin's --level values.
-var pinLevels = enum{noun: "pin level", options: []option{
-	{value: string(history.PinPatch), description: "lock to current exact release"},
-	{value: string(history.PinMinor), description: "allow patch updates within current minor"},
-	{value: string(history.PinMajor), description: "allow minor and patch updates within current major"},
-}}
+// pinLevels are pin's --level values: the Pin levels History knows, each
+// described as History describes it.
+var pinLevels = func() enum {
+	e := enum{noun: "pin level"}
+	for _, level := range history.PinLevels() {
+		e.options = append(e.options, option{value: string(level), description: level.Summary()})
+	}
+	return e
+}()
 
 // values returns the values e accepts, without aliases.
 func (e enum) values() []string {
@@ -150,6 +153,44 @@ func render(w io.Writer, format string, v any, text func(io.Writer) error) error
 		return fmt.Errorf("writing JSON output: %w", err)
 	}
 	return nil
+}
+
+// liveReport is the report of a command that works through a list, in the
+// format the command was asked for. Text is written while the work happens,
+// an item at a time; JSON is written once, when the work is over. A command's
+// own report embeds it and adds what it says about each item.
+type liveReport struct {
+	out  io.Writer
+	json bool
+	// err is the first error writing text. Reporting an item cannot stop the
+	// work, so it is kept for finish to return.
+	err error
+}
+
+// printf writes text to the report's output, keeping the first error.
+func (r *liveReport) printf(format string, args ...any) {
+	r.printfTo(r.out, format, args...)
+}
+
+// printfTo writes text to w, keeping the first error.
+func (r *liveReport) printfTo(w io.Writer, format string, args ...any) {
+	if r.err != nil {
+		return
+	}
+	if _, err := fmt.Fprintf(w, format, args...); err != nil {
+		r.err = fmt.Errorf("writing output: %w", err)
+	}
+}
+
+// finish ends the report: as JSON it writes view, and as text it calls text
+// to write whatever closes the report. It returns the first error writing any
+// of the report.
+func (r *liveReport) finish(view any, text func()) error {
+	if r.json {
+		return render(r.out, formatJSON, view, nil)
+	}
+	text()
+	return r.err
 }
 
 // newTable returns the writer every table is aligned with. Write rows of

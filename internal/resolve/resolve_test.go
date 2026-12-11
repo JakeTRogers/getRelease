@@ -234,26 +234,20 @@ func TestParseTrustedOwner(t *testing.T) {
 func TestNewPolicy(t *testing.T) {
 	t.Parallel()
 
-	intPtr := func(v int) *int { return &v }
 	tests := []struct {
-		name        string
-		configDays  int
-		override    *int
-		entries     []string
-		wantDays    int
-		wantTrusted []TrustedOwner
+		name     string
+		days     int
+		trusted  []TrustedOwner
+		wantDays int
 	}{
-		{name: "config value without override", configDays: 10, wantDays: 10},
-		{name: "override wins over config", configDays: 10, override: intPtr(3), wantDays: 3},
-		{name: "override zero disables", configDays: 10, override: intPtr(0), wantDays: 0},
-		{name: "negative config clamps to zero", configDays: -5, wantDays: 0},
-		{name: "negative override clamps to zero", configDays: 10, override: intPtr(-1), wantDays: 0},
+		{name: "days as given", days: 10, wantDays: 10},
+		{name: "zero disables", days: 0, wantDays: 0},
+		{name: "negative days clamp to zero", days: -5, wantDays: 0},
 		{
-			name:        "invalid trusted owners are skipped",
-			configDays:  10,
-			entries:     []string{"a/b/c", "/owner", "acme.ghe.com/", "example.com/owner", "  ", "cli", "acme.ghe.com/acme"},
-			wantDays:    10,
-			wantTrusted: []TrustedOwner{{Host: "github.com", Owner: "cli"}, {Host: "acme.ghe.com", Owner: "acme"}},
+			name:     "Trusted owners as given",
+			days:     10,
+			trusted:  []TrustedOwner{{Host: "github.com", Owner: "cli"}, {Host: "acme.ghe.com", Owner: "acme"}},
+			wantDays: 10,
 		},
 	}
 
@@ -261,15 +255,15 @@ func TestNewPolicy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := NewPolicy(tt.configDays, tt.entries, tt.override)
+			got := NewPolicy(tt.days, tt.trusted, func() time.Time { return testNow })
 			if got.Days != tt.wantDays {
 				t.Fatalf("NewPolicy() days = %d, want %d", got.Days, tt.wantDays)
 			}
-			if !slices.Equal(got.TrustedOwners, tt.wantTrusted) {
-				t.Fatalf("NewPolicy() trusted owners = %+v, want %+v", got.TrustedOwners, tt.wantTrusted)
+			if !slices.Equal(got.TrustedOwners, tt.trusted) {
+				t.Fatalf("NewPolicy() trusted owners = %+v, want %+v", got.TrustedOwners, tt.trusted)
 			}
-			if got.Now == nil {
-				t.Fatal("NewPolicy() clock = nil, want the system clock")
+			if got.Now == nil || !got.Now().Equal(testNow) {
+				t.Fatal("NewPolicy() clock is not the one it was given")
 			}
 		})
 	}

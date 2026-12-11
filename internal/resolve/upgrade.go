@@ -88,11 +88,12 @@ func (r Resolver) upgradeUnpinned(pkg history.Package) (Resolution, error) {
 }
 
 // upgradeWithinPin resolves the newest Release that passes the Cooldown and
-// stays within pkg's minor or major Pin level.
+// stays within pkg's minor or major Pin level. What that Pin level allows,
+// and whether pkg's tag can be measured from, is History's to say.
 func (r Resolver) upgradeWithinPin(pkg history.Package) (Resolution, error) {
-	current, err := semver.Parse(pkg.Tag)
+	allowed, err := pkg.PinLevel.Range(pkg.Tag)
 	if err != nil {
-		return Resolution{}, fmt.Errorf("%w %q for %s/%s: %w", ErrInvalidPinnedTag, pkg.Tag, pkg.Owner, pkg.Repo, err)
+		return Resolution{}, fmt.Errorf("%w for %s/%s: %w", ErrInvalidPinnedTag, pkg.Owner, pkg.Repo, err)
 	}
 	p := r.policy.forOwner(pkg.Host, pkg.Owner)
 	releases, err := r.client.ListReleases(pkg.Owner, pkg.Repo, SearchWindow)
@@ -113,7 +114,7 @@ func (r Resolver) upgradeWithinPin(pkg history.Package) (Resolution, error) {
 			slog.Debug("skipping non-semver release tag", "owner", pkg.Owner, "repo", pkg.Repo, "tag", rel.TagName, "err", err)
 			continue
 		}
-		if version.Compare(current) <= 0 || !pinAllows(pkg.PinLevel, current, version) {
+		if !allowed.Allows(version) {
 			continue
 		}
 		// Only a Release the Pin level would take counts as kept out by
@@ -153,18 +154,6 @@ func blockedBefore(releases []github.Release, fallback *github.Release, currentT
 		}
 	}
 	return blocked
-}
-
-// pinAllows reports whether level lets a Package at current move to version.
-func pinAllows(level history.PinLevel, current, version semver.Version) bool {
-	switch level {
-	case history.PinMinor:
-		return version.SameMinor(current)
-	case history.PinMajor:
-		return version.SameMajor(current)
-	default:
-		return false
-	}
 }
 
 func unchanged(u Unchanged) Resolution {

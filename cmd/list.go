@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/JakeTRogers/getRelease/internal/config"
 	"github.com/JakeTRogers/getRelease/internal/github"
 )
 
@@ -53,7 +54,11 @@ func runList(cmd *cobra.Command, args []string) error {
 	owner, repo, host, tag := ref.Owner, ref.Repo, ref.Host, ref.Tag
 
 	format, _ := cmd.Flags().GetString("format")
-	client, err := newGitHubClient(host)
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	client, err := newGitHubClient(host, config.Token.In(cfg))
 	if err != nil {
 		return err
 	}
