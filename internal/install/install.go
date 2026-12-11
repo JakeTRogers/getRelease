@@ -9,14 +9,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
 
 	"log/slog"
+
+	"github.com/JakeTRogers/getRelease/internal/shell"
 )
 
-// Installer installs a binary from source to target.
+// Installer installs a binary from source to target, creating target's
+// directory when it is missing.
 type Installer interface {
 	Install(source, target string) error
 }
@@ -32,6 +36,7 @@ type CommandInstaller struct {
 
 // Install runs the configured command with {source} and {target} substituted.
 // It performs strict path validation and uses os/exec without shell interpretation.
+// The target's directory is created first when it is missing.
 func (ci *CommandInstaller) Install(source, target string) error {
 	slog.Debug("CommandInstaller.Install starting", "command", ci.Command, "source", source, "target", target)
 	if strings.TrimSpace(ci.Command) == "" {
@@ -66,12 +71,24 @@ func (ci *CommandInstaller) Install(source, target string) error {
 		tokens[i] = tok
 	}
 
+	// A command that runs as another user may reach or create a directory
+	// getRelease cannot, as `sudo install -D` does, so a directory that could
+	// not be created only matters when the command fails too.
+	dirErr := createDir(filepath.Dir(tgt))
+	if errors.Is(dirErr, errNotDirectory) {
+		return dirErr
+	}
+
 	slog.Debug("CommandInstaller executing", "argv", strings.Join(tokens, " "))
 	cmd := exec.Command(tokens[0], tokens[1:]...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		outStr := strings.TrimSpace(string(out))
-		return fmt.Errorf("execute command %q: %w (output: %s)", strings.Join(tokens, " "), err, outStr)
+		err = fmt.Errorf("execute command %q: %w (output: %s)", strings.Join(tokens, " "), err, outStr)
+		if dirErr != nil {
+			err = fmt.Errorf("%w; %w", err, dirErr)
+		}
+		return err
 	}
 
 	slog.Debug("CommandInstaller completed", "output", strings.TrimSpace(string(out)))
@@ -82,11 +99,12 @@ func (ci *CommandInstaller) Install(source, target string) error {
 // This can be used as a fallback when a command-based installer is not desired.
 type CopyInstaller struct{}
 
-// Install copies the source file to a temporary file beside target and
-// renames it into place with mode 0755. Replacing the directory entry rather
-// than rewriting target works while the old binary is running (an in-place
-// write fails with "text file busy" on Linux), and a failed copy leaves the
-// existing target untouched instead of truncated.
+// Install creates target's directory when it is missing, copies the source
+// file to a temporary file beside target and renames that into place with
+// mode 0755. Replacing the directory entry rather than rewriting target works
+// while the old binary is running (an in-place write fails with "text file
+// busy" on Linux), and a failed copy leaves the existing target untouched
+// instead of truncated.
 func (ci *CopyInstaller) Install(source, target string) (err error) {
 	slog.Debug("CopyInstaller.Install starting", "source", source, "target", target)
 
@@ -116,6 +134,10 @@ func (ci *CopyInstaller) Install(source, target string) (err error) {
 			slog.Warn("closing source file failed", "source", src, "err", cerr)
 		}
 	}()
+
+	if err := createDir(filepath.Dir(tgt)); err != nil {
+		return err
+	}
 
 	// The temp file must be in the target's directory so the rename stays on
 	// one filesystem and is atomic.
@@ -156,6 +178,60 @@ func NewInstaller(command string) Installer {
 		return &CopyInstaller{}
 	}
 	return &CommandInstaller{Command: command}
+}
+
+// errNotDirectory is in the error createDir returns when something other than
+// a directory is in the way.
+var errNotDirectory = errors.New("is not a directory")
+
+// createDir creates dir, parents included, unless it is there. Its error says
+// what is in the way, or shows the command that creates dir.
+func createDir(dir string) error {
+	err := os.MkdirAll(dir, 0o755)
+	if err == nil {
+		return nil
+	}
+	if path := nonDirectory(dir); path != "" {
+		return fmt.Errorf("%s %w", path, errNotDirectory)
+	}
+	// The *fs.PathError may name a parent of dir, so only its cause is kept.
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err
+	}
+	return fmt.Errorf("creating directory %s: %w; create it yourself: %s", dir, err, createDirCommand(dir))
+}
+
+// createDirCommand returns the command the user can run to create dir,
+// parents included.
+func createDirCommand(dir string) string {
+	if runtime.GOOS == "windows" {
+		return `mkdir "` + dir + `"`
+	}
+	return "sudo mkdir -p " + shell.Quote(dir)
+}
+
+// nonDirectory returns what keeps dir from being a directory: dir itself or
+// the nearest parent that exists, when that is a file or a link that leads
+// nowhere. It returns nothing when that is a directory.
+func nonDirectory(dir string) string {
+	for {
+		info, err := os.Stat(dir)
+		if err == nil {
+			if info.IsDir() {
+				return ""
+			}
+			return dir
+		}
+		if _, lerr := os.Lstat(dir); lerr == nil && errors.Is(err, fs.ErrNotExist) {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 // validatePath ensures the provided path is absolute, contains no control
