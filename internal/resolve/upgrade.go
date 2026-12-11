@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/semver"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/semver"
 )
 
 // Reason says why an upgrade leaves a Package at its current Release.

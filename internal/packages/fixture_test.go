@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
 )
 
 // testNow is what the one injected clock reads in every test.

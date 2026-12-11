@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/resolve"
-	"github.com/JakeTRogers/getRelease/internal/selector"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
+	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
 
 // toolRef names cli/tool on github.com.

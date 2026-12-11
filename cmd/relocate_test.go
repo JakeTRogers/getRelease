@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/relocate"
+	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/relocate"
 )
 
 // relocated returns the result of a Binary of acme/tool on github.com with

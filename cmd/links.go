@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net/url"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 // githubWebBaseURL returns the web base URL for the given GitHub host; an

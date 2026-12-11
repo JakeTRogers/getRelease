@@ -16,7 +16,7 @@ import (
 
 	"log/slog"
 
-	"github.com/JakeTRogers/getRelease/internal/shell"
+	"github.com/JakeTRogers/getRelease/v2/internal/shell"
 )
 
 // Installer installs a binary from source to target, creating target's

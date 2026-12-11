@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/relocate"
-	"github.com/JakeTRogers/getRelease/internal/shell"
+	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/relocate"
+	"github.com/JakeTRogers/getRelease/v2/internal/shell"
 )
 
 var relocateCmd = &cobra.Command{

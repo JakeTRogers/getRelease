@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JakeTRogers/getRelease/internal/semver"
+	"github.com/JakeTRogers/getRelease/v2/internal/semver"
 )
 
 var (

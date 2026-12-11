@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -51,6 +52,32 @@ func executeRoot(t *testing.T, args ...string) (string, error) {
 	})
 	err := rootCmd.Execute()
 	return out.String(), err
+}
+
+// Go refuses a v2+ release whose module path does not end in its major version,
+// and `go install ...@latest` then silently installs an older one. When this
+// fails after a major version bump, change the suffix in go.mod and every import.
+func TestModulePathMatchesReportedMajorVersion(t *testing.T) {
+	out, err := executeRoot(t, "--version")
+	if err != nil {
+		t.Fatalf("getRelease --version error: %v", err)
+	}
+	var major int
+	if _, err := fmt.Sscanf(out, "getRelease %d.", &major); err != nil {
+		t.Fatalf("no major version in getRelease --version output %q: %v", out, err)
+	}
+
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		t.Fatal("test binary has no build info to read the module path from")
+	}
+	want := "github.com/JakeTRogers/getRelease"
+	if major >= 2 {
+		want = fmt.Sprintf("%s/v%d", want, major)
+	}
+	if got := info.Main.Path; got != want {
+		t.Fatalf("module path = %q, want %q for reported major version %d", got, want, major)
+	}
 }
 
 func TestRootVersionFlag(t *testing.T) {

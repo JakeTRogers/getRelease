@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/getRelease/internal/resolve"
+	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 )
 
 // noEnv is an environment with no variables set.

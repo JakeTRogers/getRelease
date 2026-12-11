@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/packages"
+	"github.com/JakeTRogers/getRelease/v2/internal/packages"
 )
 
 var upgradeCmd = &cobra.Command{

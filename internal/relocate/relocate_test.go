@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/install"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/install"
 )
 
 const script = "#!/bin/sh\nexit 0\n"

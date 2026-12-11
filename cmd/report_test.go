@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/packages"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/packages"
 )
 
 // toolOutcome returns an Outcome of kind for cli/tool on github.com, at

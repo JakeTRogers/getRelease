@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/JakeTRogers/getRelease/internal/platform"
-	"github.com/JakeTRogers/getRelease/internal/resolve"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
+	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 )
 
 // The table of config keys. Each key is declared here once, with its name,
