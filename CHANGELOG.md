@@ -1,3 +1,37 @@
+## v2.0.0 (2026-12-11)
+
+### BREAKING CHANGE
+
+- relocate --format json renames two statuses,
+"invalid-name" to "invalid" and "install-failed" to "failed", and its
+"package" field is now the Package label: owner/repo, prefixed with the
+Host when that is not github.com.
+Closes #68
+- install --format json prints a list of Outcomes, the
+shape upgrade prints, in place of its own result object. Read the
+list's one element, by the field names the README gives for an Outcome.
+Refs: #65
+
+### Feat
+
+- **install**: honour the Pin level when no tag is named
+
+### Fix
+
+- **config**: read and write config through the key table
+- **relocate**: run Relocation through internal/relocate
+
+### Refactor
+
+- **config**: declare the config keys in one table
+- **relocate**: add a module for Relocation
+- **history**: own the two rules for a recorded install path
+- run install and upgrade through internal/packages
+- **packages**: add a module for Installs and Upgrades
+- **resolve**: give the Cooldown policy its clock
+- **pin**: describe a Pin level's range in one place
+- **history**: persist every History change as it is made
+
 ## v1.8.0 (2026-12-10)
 
 ### Feat
