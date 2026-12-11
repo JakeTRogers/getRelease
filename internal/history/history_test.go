@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -597,6 +598,85 @@ func TestInstalledAndPrune(t *testing.T) {
 			}
 			if got := ids(h.Packages()); !slices.Equal(got, tt.want) {
 				t.Errorf("Packages after Prune = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBinaryOnDisk(t *testing.T) {
+	t.Parallel()
+	file := installedFile(t, "tool")
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	dangling := filepath.Join(dir, "dangling")
+	if err := os.Symlink(filepath.Join(dir, "gone"), dangling); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name    string
+		path    string
+		want    bool
+		wantErr bool
+	}{
+		{name: "a file", path: file, want: true},
+		{name: "a link to a file", path: link, want: true},
+		{name: "no recorded path"},
+		{name: "nothing at the path", path: filepath.Join(dir, "gone")},
+		{name: "a link to nothing", path: dangling},
+		// A name longer than any filesystem allows cannot be examined, even
+		// when the tests run as root.
+		{name: "a path that cannot be examined", path: filepath.Join(dir, strings.Repeat("x", 300)), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			bin := Binary{InstallPath: tt.path}
+
+			got, err := bin.OnDisk()
+			if got != tt.want || (err != nil) != tt.wantErr {
+				t.Errorf("OnDisk() = %v, %v; want %v, error %v", got, err, tt.want, tt.wantErr)
+			}
+			if installed := bin.Installed(); installed != tt.want {
+				t.Errorf("Installed() = %v, want %v", installed, tt.want)
+			}
+		})
+	}
+}
+
+func TestBinaryCheckInstallPath(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		path    string
+		wantErr string
+	}{
+		{name: "an absolute path to a plain name", path: "/opt/bin/tool"},
+		{name: "a relative path", path: "bin/tool", wantErr: "not absolute"},
+		{name: "no path", wantErr: "not absolute"},
+		{name: "the parent directory as the name", path: "/opt/bin/..", wantErr: "invalid Install-as name"},
+		{name: "a control character in the name", path: "/opt/to\x01ol", wantErr: "invalid Install-as name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := Binary{Name: "tool_linux", InstalledAs: "tool", InstallPath: tt.path}.CheckInstallPath()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("CheckInstallPath() error = %v, want none", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrInvalidInstallPath) || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("CheckInstallPath() error = %v, want %v saying %q", err, ErrInvalidInstallPath, tt.wantErr)
+			}
+			if !strings.Contains(err.Error(), "binary tool") {
+				t.Errorf("CheckInstallPath() error = %v, want it to name the Binary", err)
 			}
 		})
 	}

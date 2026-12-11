@@ -59,21 +59,6 @@ func (p Pipeline) chooseNew(req Request, asset github.Asset, s staged, found []s
 	return placements, nil
 }
 
-// checkRecorded refuses a Package whose recorded Binaries could be written
-// outside their place: every install path must be absolute and its base name
-// a valid Install-as name. History is a plain file, so it is not trusted.
-func checkRecorded(pkg history.Package) error {
-	for _, bin := range pkg.Binaries {
-		if !filepath.IsAbs(bin.InstallPath) {
-			return fmt.Errorf("binary %s: %w %q: not absolute", bin.DisplayName(), ErrInvalidRecordedBinary, bin.InstallPath)
-		}
-		if _, err := platform.ValidateInstallName(filepath.Base(bin.InstallPath)); err != nil {
-			return fmt.Errorf("binary %s: %w %q: invalid Install-as name: %w", bin.DisplayName(), ErrInvalidRecordedBinary, bin.InstallPath, err)
-		}
-	}
-	return nil
-}
-
 // mapRecorded maps each Binary recorded for the Package being upgraded onto a
 // file in the new payload, keeping its Install-as name and install path. It
 // fails when a recorded Binary is missing from the new Release.

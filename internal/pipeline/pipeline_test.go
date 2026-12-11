@@ -646,8 +646,8 @@ func TestRunUpgradeRefusesInvalidRecordedBinaries(t *testing.T) {
 			pkg := recordedPackage("tool_linux_amd64", history.Binary{Name: "ok", InstalledAs: "ok", InstallPath: "/opt/ok"}, tt.binary)
 
 			_, err := f.pipeline.Run(f.upgradeRequest(pkg, github.Asset{Name: "tool_linux_amd64"}))
-			if !errors.Is(err, ErrInvalidRecordedBinary) {
-				t.Fatalf("Run() error = %v, want %v", err, ErrInvalidRecordedBinary)
+			if !errors.Is(err, history.ErrInvalidInstallPath) {
+				t.Fatalf("Run() error = %v, want %v", err, history.ErrInvalidInstallPath)
 			}
 			if len(f.client.downloads) != 0 || len(f.installer.targets) != 0 || len(f.history.installs) != 0 {
 				t.Errorf("downloaded %v, installed %v, recorded %v; want nothing", f.client.downloads, f.installer.targets, f.history.installs)
