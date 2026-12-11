@@ -46,6 +46,10 @@ _Avoid_: Setup, deploy
 An **Install** of a newer **Release** over an existing **Package**, as far as its **Pin level** allows.
 _Avoid_: Update, bump
 
+**Uninstall**:
+Deleting a **Package**'s **Binaries** from disk and removing the **Package** from **History**. Removing a **Package** from **History** alone leaves its **Binaries** on disk and is not an Uninstall.
+_Avoid_: Remove, delete, purge
+
 **Outcome**:
 What an **Install** or **Upgrade** did to a **Package**: installed, upgraded, downloaded only, would upgrade (a dry run), unchanged, or failed. An unchanged or failed Outcome says why.
 _Avoid_: Result, status, report
