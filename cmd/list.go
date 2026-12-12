@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 var listCmd = &cobra.Command{

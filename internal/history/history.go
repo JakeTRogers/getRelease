@@ -14,7 +14,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 // historyFile is the top-level JSON structure.
@@ -417,6 +417,38 @@ func (h *History) Prune(dryRun bool) ([]Package, error) {
 		return nil, err
 	}
 	return pruned, nil
+}
+
+// OthersAt returns the Packages other than p that record a Binary at path,
+// also when they reach its directory through other links. None does when path
+// is empty.
+func (h *History) OthersAt(path string, p Package) []Package {
+	if path == "" {
+		return nil
+	}
+	path = resolveDir(path)
+	var out []Package
+	for _, q := range h.packages {
+		if q.is(p.Host, p.Owner, p.Repo) {
+			continue
+		}
+		if slices.ContainsFunc(q.Binaries, func(b Binary) bool { return b.InstallPath != "" && resolveDir(b.InstallPath) == path }) {
+			out = append(out, q.clone())
+		}
+	}
+	return out
+}
+
+// resolveDir returns path, cleaned, with the links in its directory followed.
+// A link at path itself is not: it is a file of its own, apart from the one it
+// points at. A directory that cannot be resolved is left as it is.
+func resolveDir(path string) string {
+	path = filepath.Clean(path)
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return path
+	}
+	return filepath.Join(dir, filepath.Base(path))
 }
 
 // MoveBinary records that the file at from now lives at to, for every

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 // Target is what the user types to choose a Package in History: a binary

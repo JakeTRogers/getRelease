@@ -15,9 +15,9 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/install"
-	"github.com/JakeTRogers/getRelease/internal/platform"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/install"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 // Relocation is one Relocation and everything it works with.
@@ -28,7 +28,8 @@ type Relocation struct {
 	// Installer puts the new copy of one Binary on disk.
 	Installer install.Installer
 	// Remove deletes one file: the old copy of a Binary that moved, or a new
-	// copy whose move could not be recorded.
+	// copy whose move could not be recorded. install.Remover does it by the
+	// sudo rule.
 	Remove func(path string) error
 	// InstallDir is the new Install directory, as an absolute path.
 	InstallDir string
@@ -275,7 +276,7 @@ func (r running) move(res BinaryResult) BinaryResult {
 	if err != nil {
 		return res.stopped(Failed, fmt.Errorf("resolving %s: %w", res.From, err))
 	}
-	if err := r.Installer.Install(source, res.To); err != nil {
+	if err := install.ForInstalled(r.Installer).Install(source, res.To); err != nil {
 		return res.stopped(Failed, fmt.Errorf("installing %s: %w", res.To, err))
 	}
 	if err := checkIndependentCopy(res.To, old); err != nil {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 // EffectiveHost returns the Host the Package comes from: github.com for the

@@ -4,14 +4,12 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/relocate"
+	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/relocate"
 )
 
 var relocateCmd = &cobra.Command{
@@ -49,11 +47,12 @@ func runRelocate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	installCommand := config.InstallCommand.In(cfg)
 	report := &relocateReport{liveReport{out: cmd.OutOrStdout(), json: format == formatJSON}}
 	result, err := relocate.Relocation{
 		History:    h,
-		Installer:  newBinaryInstaller(config.InstallCommand.In(cfg)),
-		Remove:     os.Remove,
+		Installer:  newBinaryInstaller(installCommand),
+		Remove:     newBinaryRemover(installCommand).Remove,
 		InstallDir: dir,
 		DryRun:     dryRun,
 		Report:     report.binary,
@@ -106,7 +105,10 @@ func (r *relocateReport) binary(b relocate.BinaryResult) {
 	case relocate.Failed:
 		r.printf("Failed %s: %v\n", b.Label(), b.Err)
 	case relocate.RemoveFailed:
-		r.printf("Moved %s: %s -> %s, but the old copy could not be removed: %v\n  remove it yourself: %s\n", b.Label(), b.From, b.To, b.Err, removalHint(b))
+		r.printf("Moved %s: %s -> %s, but the old copy could not be removed: %v\n", b.Label(), b.From, b.To, b.Err)
+		if hint := removalHint(b); hint != "" {
+			r.printf("  remove it yourself: %s\n", hint)
+		}
 	}
 }
 
@@ -170,21 +172,13 @@ func newRelocationJSON(result relocate.Result, updated bool) relocationJSON {
 }
 
 // removalHint returns the command that removes the old copy of a Binary a
-// Relocation moved but could not clean up after, or nothing for any other
-// Binary.
+// Relocation moved but could not clean up after. It returns nothing for any
+// other Binary, and on Windows.
 func removalHint(b relocate.BinaryResult) string {
 	if b.Status != relocate.RemoveFailed {
 		return ""
 	}
-	return "sudo rm " + shellQuote(b.From)
-}
-
-// shellQuote quotes s for a POSIX shell unless it is already safe.
-func shellQuote(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return systemSudo().RemoveCommand(b.From)
 }
 
 func init() {

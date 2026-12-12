@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
 )
 
 func TestInitConfigStopsOnAConfigFileItCannotRead(t *testing.T) {

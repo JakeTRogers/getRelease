@@ -12,9 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/selector"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
 
 // runCommand runs install or upgrade as the command line would, with flags
@@ -98,16 +98,7 @@ func TestUpgradeEndToEnd(t *testing.T) {
 	baseDir := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 
-	client := &fakeReleaseClient{
-		// Fixture Releases have no published date, so they only pass with
-		// the Cooldown disabled.
-		getLatestRelease: func(_, _ string) (*github.Release, error) {
-			return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64"}}}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			return writeDownloadedBinary(t, destPath), nil
-		},
-	}
+	client := latestV2Client(t)
 	useTestCommandDeps(t, client)
 	var hosts, tokens []string
 	newGitHubClient = func(host, configToken string) (releaseClient, error) {

@@ -3,7 +3,7 @@ package history
 import (
 	"fmt"
 
-	"github.com/JakeTRogers/getRelease/internal/semver"
+	"github.com/JakeTRogers/getRelease/v2/internal/semver"
 )
 
 // PinLevel is how far upgrades of a Package may move from its current Release.

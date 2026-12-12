@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/selector"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
 
 func TestReportError(t *testing.T) {

@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
 )
 
 // TestJSONOutputUnchanged pins the --format json output of list, history
@@ -187,7 +187,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
   "autoExtract": true,
   "cooldown": 10,
   "downloadDir": "{{DOWNLOADS}}",
-  "installCommand": "sudo install -m 755 {source} {target}",
+  "installCommand": "auto",
   "installDir": "{{INSTALL}}",
   "keepDownloads": false,
   "token": "\u003credacted\u003e",
@@ -317,7 +317,7 @@ func TestFormatFlagsShareOneRegistration(t *testing.T) {
 	}
 	walk(rootCmd)
 
-	want := []string{"getRelease", "getRelease config show", "getRelease history list", "getRelease list", "getRelease relocate", "getRelease upgrade"}
+	want := []string{"getRelease", "getRelease config show", "getRelease history list", "getRelease list", "getRelease relocate", "getRelease uninstall", "getRelease upgrade"}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Fatalf("commands with --format = %q, want %q", got, want)
@@ -353,6 +353,7 @@ func TestCommandsRejectInvalidEnumValues(t *testing.T) {
 		{cmd: historyListCmd, flag: "sort", wantErr: `invalid sort value "bogus": use binary, owner, repo, installed or updated`},
 		{cmd: upgradeCmd, flag: "format", wantErr: `invalid output format "bogus": use text or json`},
 		{cmd: relocateCmd, flag: "format", wantErr: `invalid output format "bogus": use text or json`},
+		{cmd: uninstallCmd, flag: "format", wantErr: `invalid output format "bogus": use text or json`},
 		{cmd: configShowCmd, flag: "format", wantErr: `invalid output format "bogus": use yaml or json`},
 		{cmd: pinCmd, flag: "level", wantErr: `invalid pin level "bogus": use patch, minor or major`},
 	}

@@ -1,3 +1,20 @@
+## v2.1.0 (2026-12-12)
+
+### Feat
+
+- add uninstall to delete a Package and its Binaries
+
+### Fix
+
+- **relocate**: delete old copies with sudo when needed
+- **install**: use sudo only when the Install directory needs it
+- add /v2 to the module path
+- **install**: create missing install directory
+
+### Refactor
+
+- move shell quoting into its own package
+
 ## v2.0.1 (2026-12-11)
 
 ### Fix

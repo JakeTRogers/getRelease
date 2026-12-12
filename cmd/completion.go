@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
 )
 
 func mustRegisterFlagCompletion(cmd *cobra.Command, flagName string, fn cobra.CompletionFunc) {
@@ -97,13 +97,13 @@ func completeBinaryTargets(h *history.History, pkgs []history.Package, toComplet
 	return completions
 }
 
-// completeInstalledUpgradeTargets suggests a Target for every installed
+// completeInstalledTargets suggests a Target for every installed
 // Package: each binary name, then each owner/repo.
-func completeInstalledUpgradeTargets(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+func completeInstalledTargets(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	if upgradeAll, _ := cmd.Flags().GetBool("all"); upgradeAll {
+	if all, _ := cmd.Flags().GetBool("all"); all {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	for _, flag := range []string{"owner", "repo", "host"} {
@@ -204,7 +204,7 @@ func completeReposFromPackages(pkgs []history.Package, owner, toComplete string)
 
 // completeHistoryRemoveTargets is history remove's ValidArgsFunction. It
 // suggests a Target for every Package, then every record ID. Unlike
-// completeInstalledUpgradeTargets it also offers Packages no longer on disk,
+// completeInstalledTargets it also offers Packages no longer on disk,
 // which are what history remove is often used to clean up.
 func completeHistoryRemoveTargets(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	if len(args) > 0 {

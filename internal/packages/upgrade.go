@@ -1,9 +1,9 @@
 package packages
 
 import (
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/pipeline"
-	"github.com/JakeTRogers/getRelease/internal/resolve"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/pipeline"
+	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 )
 
 // UpgradeOptions says how to upgrade.

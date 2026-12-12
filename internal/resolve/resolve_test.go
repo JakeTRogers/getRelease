@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
 )
 
 var testNow = time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)

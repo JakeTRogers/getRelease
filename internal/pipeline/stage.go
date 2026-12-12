@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/JakeTRogers/getRelease/internal/archive"
-	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/archive"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 // extractedDirName is the directory inside a work directory that an archive

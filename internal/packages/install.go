@@ -3,10 +3,10 @@ package packages
 import (
 	"strings"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/pipeline"
-	"github.com/JakeTRogers/getRelease/internal/resolve"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/pipeline"
+	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 )
 
 // InstallOptions says how to install a repository.

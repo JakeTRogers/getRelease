@@ -1,22 +1,30 @@
 package install
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 )
 
 func TestNewInstaller(t *testing.T) {
 	t.Parallel()
 
-	inst := NewInstaller("")
+	sudo := Sudo{GOOS: "plan9"}
+	inst := NewInstaller("", sudo)
 	if _, ok := inst.(*CopyInstaller); !ok {
 		t.Fatalf("expected CopyInstaller for empty command")
 	}
 
-	inst2 := NewInstaller("cp {source} {target}")
+	if inst, ok := NewInstaller("auto", sudo).(*AutoInstaller); !ok || inst.Sudo.GOOS != sudo.GOOS {
+		t.Fatalf("NewInstaller(auto) = %#v, want an AutoInstaller with the sudo it was given", inst)
+	}
+
+	inst2 := NewInstaller("cp {source} {target}", sudo)
 	if _, ok := inst2.(*CommandInstaller); !ok {
 		t.Fatalf("expected CommandInstaller for non-empty command")
 	}
@@ -247,7 +255,14 @@ func TestCopyInstaller_ReplacesRunningBinary(t *testing.T) {
 	}
 
 	dst := filepath.Join(t.TempDir(), "running")
-	if err := os.WriteFile(dst, sleepBin, 0o755); err != nil {
+	// A process that a parallel test forks during the write would inherit the
+	// open file, and Linux will not run a file that is open for writing. The
+	// lock keeps any process from being forked until the file is closed. See
+	// golang/go#22315.
+	syscall.ForkLock.RLock()
+	err = os.WriteFile(dst, sleepBin, 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	running := exec.Command(dst, "30")
@@ -320,5 +335,120 @@ func TestValidatePath_DotDotAbsolute(t *testing.T) {
 	_, err := validatePath("../../../etc/passwd")
 	if err == nil {
 		t.Fatal("expected error for relative path with .. traversal")
+	}
+}
+
+// installers are the Installers, the command one with a command that copies and
+// the auto one with a sudo that fails.
+var installers = map[string]Installer{
+	"copy":    &CopyInstaller{},
+	"command": &CommandInstaller{Command: "cp {source} {target}"},
+	"auto":    &AutoInstaller{Sudo: (&fakeSudo{goos: "linux", err: errors.New("sudo ran")}).sudo()},
+}
+
+func writeSource(t *testing.T) string {
+	t.Helper()
+	src := filepath.Join(t.TempDir(), "src")
+	if err := os.WriteFile(src, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return src
+}
+
+func TestInstallSaysWhatIsNotADirectory(t *testing.T) {
+	t.Parallel()
+
+	for name, installer := range installers {
+		for _, sub := range []string{"", "nested"} {
+			t.Run(filepath.Join(name, sub), func(t *testing.T) {
+				t.Parallel()
+				file := filepath.Join(t.TempDir(), "bin")
+				if err := os.WriteFile(file, []byte("mine"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+
+				err := installer.Install(writeSource(t), filepath.Join(file, sub, "tool"))
+
+				if err == nil || !strings.Contains(err.Error(), file+" is not a directory") {
+					t.Fatalf("Install() error = %v, want it to say %s is not a directory", err, file)
+				}
+				if strings.Contains(err.Error(), "mkdir") {
+					t.Errorf("Install() error = %v, want no mkdir command, which could not help", err)
+				}
+			})
+		}
+	}
+}
+
+// readOnlyDir returns a directory the test may not create anything in.
+func readOnlyDir(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a user whom directory permissions stop")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestInstallShowsHowToCreateADirectoryItCannot(t *testing.T) {
+	t.Parallel()
+
+	for name, installer := range installers {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := readOnlyDir(t)
+
+			err := installer.Install(writeSource(t), filepath.Join(root, "my tools", "bin", "tool"))
+
+			if err == nil {
+				t.Fatal("Install() succeeded, want an error")
+			}
+			for _, want := range []string{
+				"creating directory " + root + "/my tools/bin: ",
+				"permission denied",
+				"sudo mkdir -p '" + root + "/my tools/bin'",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Install() error = %v, want it to contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestCommandInstallerRunsWhenOnlyTheCommandCanCreateTheDirectory(t *testing.T) {
+	t.Parallel()
+	root := readOnlyDir(t)
+	// The command stands in for `sudo install -D`, which may create what
+	// getRelease may not.
+	command := filepath.Join(t.TempDir(), "install.sh")
+	body := "chmod 755 '" + root + "' && mkdir '" + root + "/bin' && cp \"$1\" \"$2\"\n"
+	if err := os.WriteFile(command, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "bin", "tool")
+
+	if err := NewInstaller("sh "+command+" {source} {target}", Sudo{}).Install(writeSource(t), target); err != nil {
+		t.Fatalf("Install() error = %v, want the command to create the directory", err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "new" {
+		t.Fatalf("target = %q (%v), want the new Binary", got, err)
+	}
+}
+
+func TestInstallSaysALinkThatLeadsNowhereIsNotADirectory(t *testing.T) {
+	t.Parallel()
+	link := filepath.Join(t.TempDir(), "bin")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), link); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+
+	err := NewInstaller("", Sudo{}).Install(writeSource(t), filepath.Join(link, "tool"))
+
+	if err == nil || !strings.Contains(err.Error(), link+" is not a directory") {
+		t.Fatalf("Install() error = %v, want it to say %s is not a directory", err, link)
 	}
 }

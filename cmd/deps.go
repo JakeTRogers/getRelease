@@ -6,11 +6,11 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/install"
-	"github.com/JakeTRogers/getRelease/internal/packages"
-	"github.com/JakeTRogers/getRelease/internal/selector"
+	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/install"
+	"github.com/JakeTRogers/getRelease/v2/internal/packages"
+	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
 
 // releaseClient is the GitHub client for one Host that the commands use: the
@@ -87,4 +87,18 @@ func confirmDestructive(prompt string, force bool) (bool, error) {
 	return ok, err
 }
 
-var newBinaryInstaller = install.NewInstaller
+// systemSudo returns the sudo that the commands install and delete Binaries
+// with.
+var systemSudo = install.SystemSudo
+
+// newBinaryInstaller returns what installs Binaries when installCommand is
+// command.
+func newBinaryInstaller(command string) install.Installer {
+	return install.NewInstaller(command, systemSudo())
+}
+
+// newBinaryRemover returns what deletes Binaries, by the sudo rule, when
+// installCommand is command.
+func newBinaryRemover(command string) install.Remover {
+	return install.Remover{Command: command, Sudo: systemSudo()}
+}

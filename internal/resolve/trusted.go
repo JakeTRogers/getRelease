@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 // ParseTrustedOwner parses a trustedOwners entry: "owner" (an owner on

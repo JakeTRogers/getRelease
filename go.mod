@@ -1,4 +1,4 @@
-module github.com/JakeTRogers/getRelease
+module github.com/JakeTRogers/getRelease/v2
 
 go 1.27.0
 

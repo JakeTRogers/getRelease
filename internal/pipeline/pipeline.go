@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/install"
-	"github.com/JakeTRogers/getRelease/internal/platform"
-	"github.com/JakeTRogers/getRelease/internal/resolve"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/install"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
+	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 )
 
 // Errors Run returns, wrapped in a message that names the Asset, Binary or
@@ -249,9 +249,13 @@ func (p Pipeline) Run(req Request) (Result, error) {
 		return result, err
 	}
 
+	installer := p.Installer
+	if req.Upgrade != nil {
+		installer = install.ForInstalled(installer)
+	}
 	for _, pl := range placements {
 		p.report(Step{Kind: StepInstalling, Binary: pl.binary})
-		if err := p.Installer.Install(pl.source, pl.binary.InstallPath); err != nil {
+		if err := installer.Install(pl.source, pl.binary.InstallPath); err != nil {
 			return result, fmt.Errorf("installing %s: %w", pl.binary.Name, err)
 		}
 		result.Binaries = append(result.Binaries, pl.binary)

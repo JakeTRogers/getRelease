@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/packages"
+	"github.com/JakeTRogers/getRelease/v2/internal/packages"
 )
 
 var upgradeCmd = &cobra.Command{
@@ -20,7 +20,7 @@ The target is an installed binary name, owner/repo, or host/owner/repo; --owner 
 
 func init() {
 	addUpgradeFlags(upgradeCmd)
-	upgradeCmd.ValidArgsFunction = completeInstalledUpgradeTargets
+	upgradeCmd.ValidArgsFunction = completeInstalledTargets
 	rootCmd.AddCommand(upgradeCmd)
 }
 

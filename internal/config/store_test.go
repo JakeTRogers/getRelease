@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/getRelease/internal/resolve"
+	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 )
 
 // noEnv is an environment with no variables set.
@@ -64,7 +64,7 @@ func TestLoadWithoutAFileGivesTheDefaults(t *testing.T) {
 
 	cfg := load(t, store)
 
-	if got, want := InstallCommand.In(cfg), "sudo install -m 755 {source} {target}"; got != want {
+	if got, want := InstallCommand.In(cfg), "auto"; got != want {
 		t.Errorf("installCommand = %q, want %q", got, want)
 	}
 	if got := Cooldown.In(cfg); got != 10 {
@@ -527,7 +527,7 @@ func TestShowGivesEveryKeyByName(t *testing.T) {
 	want := map[string]any{
 		"downloadDir":    "/downloads",
 		"installDir":     "/bin",
-		"installCommand": "sudo install -m 755 {source} {target}",
+		"installCommand": "auto",
 		"autoExtract":    true,
 		"keepDownloads":  false,
 		"token":          "",

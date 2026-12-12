@@ -12,8 +12,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/selector"
+	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
 
 // The rules for config keys are tested in internal/config. These tests cover
@@ -122,6 +122,7 @@ func TestConfigGetFormatsValues(t *testing.T) {
 	}{
 		{key: "cooldown", want: "10\n"},
 		{key: "autoextract", want: "true\n"},
+		{key: "installCommand", want: "auto\n"},
 		{key: "TOKEN", want: "<redacted>\n"},
 		{key: "assetPreferences.formats", want: "- tar.gz\n- zip\n"},
 		{key: "assetPreferences.excludePatterns", want: "- '*.deb'\n- '*.rpm'\n- '*.apk'\n- '*.msi'\n- '*.pkg'\n- '*.pkg.tar.zst'\n"},

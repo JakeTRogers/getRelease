@@ -6,12 +6,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/relocate"
+	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/relocate"
 )
 
 // relocated returns the result of a Binary of acme/tool on github.com with
@@ -315,5 +316,104 @@ func TestRelocateRejectsFileAsDirectory(t *testing.T) {
 
 	if got := configFileContents(t); out != "" || got != configBefore {
 		t.Errorf("output %q, config %q; want nothing written", out, got)
+	}
+}
+
+// setupReadOnlyOldCopy records a Binary in a directory the user may not
+// change, and returns its path and the new directory to relocate to.
+func setupReadOnlyOldCopy(t *testing.T) (oldPath, newDir string) {
+	t.Helper()
+	oldDir, newDir := setupRelocate(t)
+	oldPath = filepath.Join(oldDir, "tool")
+	writeExecutableFile(t, oldPath)
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	makeReadOnly(t, oldDir)
+	return oldPath, newDir
+}
+
+func TestRelocateRemovesOldCopyWithSudo(t *testing.T) {
+	oldPath, newDir := setupReadOnlyOldCopy(t)
+	setConfig(t, "installCommand", "auto")
+	ran := useTestSudo(t)
+
+	out, err := execRelocate(t, newDir)
+	if err != nil {
+		t.Fatalf("relocate error: %v\noutput: %s", err, out)
+	}
+
+	if want := []string{"sudo rm -f " + oldPath}; !slices.Equal(*ran, want) {
+		t.Errorf("ran %q, want %q", *ran, want)
+	}
+	if _, err := os.Lstat(oldPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("old copy still there (%v), want it removed", err)
+	}
+	if want := "Moved acme/tool: " + oldPath + " -> " + filepath.Join(newDir, "tool") + "\n"; !strings.HasPrefix(out, want) {
+		t.Errorf("output = %q, want it to start with %q", out, want)
+	}
+}
+
+func TestRelocateKeepsOldCopyItMayNotRemove(t *testing.T) {
+	tests := []struct {
+		name           string
+		installCommand string
+		sudo           func(t *testing.T)
+		wantHint       bool
+	}{
+		{name: "empty installCommand", sudo: func(t *testing.T) { useTestSudo(t) }, wantHint: true},
+		{name: "no sudo on PATH", installCommand: "auto", sudo: func(*testing.T) {}, wantHint: true},
+		{name: "Windows", installCommand: "auto", sudo: useWindowsSudo},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oldPath, newDir := setupReadOnlyOldCopy(t)
+			setConfig(t, "installCommand", tt.installCommand)
+			tt.sudo(t)
+
+			out, err := execRelocate(t, newDir)
+			if err == nil {
+				t.Errorf("relocate error = nil, want the old copy to fail the command")
+			}
+
+			if _, err := os.Lstat(oldPath); err != nil {
+				t.Errorf("old copy: %v", err)
+			}
+			if !strings.Contains(out, "but the old copy could not be removed") {
+				t.Errorf("output does not report the old copy:\n%s", out)
+			}
+			if got := strings.Contains(out, "\n  remove it yourself: sudo rm "+oldPath+"\n"); got != tt.wantHint || !tt.wantHint && strings.Contains(out, "sudo") {
+				t.Errorf("output shows the sudo rm command = %v, want %v:\n%s", got, tt.wantHint, out)
+			}
+		})
+	}
+}
+
+// A move that cannot be recorded in History is undone, with sudo when the new
+// copy is where only sudo can delete it.
+func TestRelocateUndoesMoveWithSudo(t *testing.T) {
+	oldDir, newDir := setupRelocate(t)
+	oldPath, newPath := filepath.Join(oldDir, "tool"), filepath.Join(newDir, "tool")
+	writeExecutableFile(t, oldPath)
+	historyPath := writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	if err := os.Mkdir(newDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	makeReadOnly(t, newDir)
+	makeReadOnly(t, filepath.Dir(historyPath))
+	setConfig(t, "installCommand", "auto")
+	ran := useTestSudo(t)
+
+	out, err := execRelocate(t, newDir)
+	if err == nil || !strings.HasPrefix(out, "Failed acme/tool: saving history") {
+		t.Fatalf("relocate error = %v, output %q; want the move to fail on History", err, out)
+	}
+
+	if want := []string{"sudo install -m 755 " + oldPath + " " + newPath, "sudo rm -f " + newPath}; !slices.Equal(*ran, want) {
+		t.Errorf("ran %q, want %q", *ran, want)
+	}
+	if _, err := os.Lstat(newPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("new copy still there (%v), want the move undone", err)
+	}
+	if _, err := os.Lstat(oldPath); err != nil {
+		t.Errorf("old copy: %v", err)
 	}
 }

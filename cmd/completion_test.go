@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/spf13/cobra"
 )
 
@@ -148,21 +148,21 @@ func TestLoadHistoryRecordsForCompletionAndInstalledTargets(t *testing.T) {
 	cmd := &cobra.Command{}
 	addUpgradeFlags(cmd)
 
-	got, directive := completeInstalledUpgradeTargets(cmd, nil, "")
+	got, directive := completeInstalledTargets(cmd, nil, "")
 	if directive != cobra.ShellCompDirectiveNoFileComp {
-		t.Fatalf("completeInstalledUpgradeTargets() directive = %v, want %v", directive, cobra.ShellCompDirectiveNoFileComp)
+		t.Fatalf("completeInstalledTargets() directive = %v, want %v", directive, cobra.ShellCompDirectiveNoFileComp)
 	}
 	want := []string{"tool\tcli/tool", "cli/tool\ttool"}
 	if !reflect.DeepEqual([]string(got), want) {
-		t.Fatalf("completeInstalledUpgradeTargets() = %v, want %v", got, want)
+		t.Fatalf("completeInstalledTargets() = %v, want %v", got, want)
 	}
 
 	if err := cmd.Flags().Set("all", "true"); err != nil {
 		t.Fatalf("set all flag: %v", err)
 	}
-	got, _ = completeInstalledUpgradeTargets(cmd, nil, "")
+	got, _ = completeInstalledTargets(cmd, nil, "")
 	if len(got) != 0 {
-		t.Fatalf("completeInstalledUpgradeTargets() with --all = %v, want no completions", got)
+		t.Fatalf("completeInstalledTargets() with --all = %v, want no completions", got)
 	}
 
 	byRepo := &cobra.Command{}
@@ -170,9 +170,9 @@ func TestLoadHistoryRecordsForCompletionAndInstalledTargets(t *testing.T) {
 	if err := byRepo.Flags().Set("owner", "cli"); err != nil {
 		t.Fatalf("set owner flag: %v", err)
 	}
-	got, _ = completeInstalledUpgradeTargets(byRepo, nil, "")
+	got, _ = completeInstalledTargets(byRepo, nil, "")
 	if len(got) != 0 {
-		t.Fatalf("completeInstalledUpgradeTargets() with --owner = %v, want no completions", got)
+		t.Fatalf("completeInstalledTargets() with --owner = %v, want no completions", got)
 	}
 }
 
@@ -219,7 +219,7 @@ func TestCompleteRepoArg(t *testing.T) {
 	}
 }
 
-func TestPinAndUnpinCommandTargetCompletions(t *testing.T) {
+func TestInstalledTargetCommandCompletions(t *testing.T) {
 	useTestCommandDeps(t, nil)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 
@@ -236,6 +236,7 @@ func TestPinAndUnpinCommandTargetCompletions(t *testing.T) {
 	}{
 		{name: "pin", cmd: pinCmd},
 		{name: "unpin", cmd: unpinCmd},
+		{name: "uninstall", cmd: uninstallCmd},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, directive := tt.cmd.ValidArgsFunction(tt.cmd, nil, "")
@@ -270,7 +271,7 @@ func TestInstalledTargetCompletionOffersEveryResolvableTarget(t *testing.T) {
 
 	cmd := &cobra.Command{}
 	addUpgradeFlags(cmd)
-	got, _ := completeInstalledUpgradeTargets(cmd, nil, "")
+	got, _ := completeInstalledTargets(cmd, nil, "")
 	want := []string{
 		"helper\tgithub.com/acme/tool",
 		"solo\t2 Packages",
@@ -281,6 +282,6 @@ func TestInstalledTargetCompletionOffersEveryResolvableTarget(t *testing.T) {
 		"github.com/acme/tool\thelper, tool",
 	}
 	if !reflect.DeepEqual([]string(got), want) {
-		t.Fatalf("completeInstalledUpgradeTargets() =\n%v\nwant\n%v", got, want)
+		t.Fatalf("completeInstalledTargets() =\n%v\nwant\n%v", got, want)
 	}
 }

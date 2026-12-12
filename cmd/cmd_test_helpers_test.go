@@ -2,16 +2,22 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/config"
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/install"
 )
 
 type fakeReleaseClient struct {
@@ -49,16 +55,31 @@ func (f *fakeReleaseClient) DownloadAsset(asset github.Asset, destPath string) (
 	return f.downloadAsset(asset, destPath)
 }
 
+// latestV2Client returns a client on which the latest Release of every
+// repository is v2.0.0, with the one Asset tool_linux_amd64. The Release has no
+// published date, so it only passes with the Cooldown disabled.
+func latestV2Client(t *testing.T) *fakeReleaseClient {
+	return &fakeReleaseClient{
+		getLatestRelease: func(_, _ string) (*github.Release, error) {
+			return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64"}}}, nil
+		},
+		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
+			return writeDownloadedBinary(t, destPath), nil
+		},
+	}
+}
+
 // useTestCommandDeps swaps the seams of deps.go for the test: prompts that
-// take their default, client as the GitHub client when it is not nil, and a
-// config file of the test's own with no environment over it.
+// take their default, client as the GitHub client when it is not nil, a config
+// file of the test's own with no environment over it, and no sudo on PATH. Use
+// useTestSudo for a test that is to have one.
 func useTestCommandDeps(t *testing.T, client releaseClient) {
 	t.Helper()
 
 	oldClient := newGitHubClient
 	oldSelect := selectItems
 	oldConfirm := confirmAction
-	oldInstaller := newBinaryInstaller
+	oldSudo := systemSudo
 	oldConfig := openConfig
 
 	if client != nil {
@@ -72,6 +93,14 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	confirmAction = func(_ string, defaultYes bool) (bool, error) {
 		return defaultYes, nil
 	}
+	useSudo(install.Sudo{
+		GOOS:     "linux",
+		LookPath: func(file string) (string, error) { return "", &exec.Error{Name: file, Err: exec.ErrNotFound} },
+		Exec: func(argv ...string) error {
+			t.Errorf("ran %q, want no sudo", argv)
+			return errors.New("no sudo in tests")
+		},
+	})
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	openConfig = func() (*config.Store, error) {
 		return config.Open(configPath, func(string) (string, bool) { return "", false })
@@ -81,8 +110,91 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		newGitHubClient = oldClient
 		selectItems = oldSelect
 		confirmAction = oldConfirm
-		newBinaryInstaller = oldInstaller
+		systemSudo = oldSudo
 		openConfig = oldConfig
+	})
+}
+
+// useSudo makes sudo the one that the commands under test install and delete
+// with, in place of the system's.
+func useSudo(sudo install.Sudo) {
+	systemSudo = func() install.Sudo { return sudo }
+}
+
+// useTestSudo puts a sudo on PATH for the commands under test, after
+// useTestCommandDeps. It runs nothing: it copies the file that
+// `sudo install -m 755 <source> <target>` would, or deletes the one that
+// `sudo rm [-f] <target>` would, in a directory the test took permissions from.
+// It returns the commands it was asked to run.
+func useTestSudo(t *testing.T) *[]string {
+	t.Helper()
+
+	ran := &[]string{}
+	useSudo(install.Sudo{
+		GOOS:     "linux",
+		LookPath: func(file string) (string, error) { return "/usr/bin/" + file, nil },
+		Exec: func(argv ...string) error {
+			*ran = append(*ran, strings.Join(argv, " "))
+			source, target := argv[len(argv)-2], argv[len(argv)-1]
+			change := func() error { return (&install.CopyInstaller{}).Install(source, target) }
+			if argv[1] == "rm" {
+				change = func() error {
+					err := os.Remove(target)
+					if !errors.Is(err, fs.ErrNotExist) {
+						return err
+					}
+					if source == "-f" {
+						return nil
+					}
+					// All getRelease learns from a command is its exit
+					// status and output.
+					return errors.New("exit status 1 (output: rm: No such file or directory)")
+				}
+			}
+			dir := filepath.Dir(target)
+			before, err := os.Stat(dir)
+			if err != nil {
+				return err
+			}
+			if err := os.Chmod(dir, 0o755); err != nil {
+				return err
+			}
+			return errors.Join(change(), os.Chmod(dir, before.Mode().Perm()))
+		},
+	})
+	return ran
+}
+
+// useWindowsSudo has the commands under test take the system for Windows, with
+// a sudo on PATH that they must not run.
+func useWindowsSudo(t *testing.T) {
+	t.Helper()
+
+	useSudo(install.Sudo{
+		GOOS:     "windows",
+		LookPath: func(file string) (string, error) { return file, nil },
+		Exec: func(argv ...string) error {
+			t.Errorf("ran %q, want no sudo on Windows", argv)
+			return errors.New("no sudo on Windows")
+		},
+	})
+}
+
+// makeReadOnly keeps the user from changing what is in dir until the test
+// ends. It skips the test where file modes do not hold the user back.
+func makeReadOnly(t *testing.T, dir string) {
+	t.Helper()
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("file modes do not hold the user back")
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Error(err)
+		}
 	})
 }
 

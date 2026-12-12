@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
 )
 
 var pinCmd = &cobra.Command{
@@ -28,10 +28,10 @@ var unpinCmd = &cobra.Command{
 
 func init() {
 	addPinFlags(pinCmd)
-	pinCmd.ValidArgsFunction = completeInstalledUpgradeTargets
+	pinCmd.ValidArgsFunction = completeInstalledTargets
 
 	addTargetFlags(unpinCmd)
-	unpinCmd.ValidArgsFunction = completeInstalledUpgradeTargets
+	unpinCmd.ValidArgsFunction = completeInstalledTargets
 
 	rootCmd.AddCommand(pinCmd, unpinCmd)
 }

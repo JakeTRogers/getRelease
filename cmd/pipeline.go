@@ -3,7 +3,7 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 // promptChooser asks the user through the interactive prompts. It is cmd's

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 func TestShouldSkipAsset(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 // ownerPolicy is the Cooldown to enforce for one repository owner on one Host.

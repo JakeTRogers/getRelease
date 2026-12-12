@@ -11,13 +11,13 @@ import (
 	"errors"
 	"time"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
-	"github.com/JakeTRogers/getRelease/internal/history"
-	"github.com/JakeTRogers/getRelease/internal/install"
-	"github.com/JakeTRogers/getRelease/internal/pipeline"
-	"github.com/JakeTRogers/getRelease/internal/platform"
-	"github.com/JakeTRogers/getRelease/internal/resolve"
-	"github.com/JakeTRogers/getRelease/internal/selector"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/install"
+	"github.com/JakeTRogers/getRelease/v2/internal/pipeline"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
+	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
+	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
 
 // Client is the GitHub client for one Host: it reads a repository's Releases

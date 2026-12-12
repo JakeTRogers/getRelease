@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/JakeTRogers/getRelease/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 // Errors Release resolution returns, wrapped in a message that names the
