@@ -174,8 +174,7 @@ func TestClient_NotFound(t *testing.T) {
 		t.Fatal("expected error for nonexistent repo")
 	}
 
-	var nf *NotFoundError
-	if !isNotFoundError(err, &nf) {
+	if _, ok := errors.AsType[*NotFoundError](err); !ok {
 		t.Errorf("expected NotFoundError, got %T: %v", err, err)
 	}
 }
@@ -196,8 +195,7 @@ func TestClient_RateLimit(t *testing.T) {
 		t.Fatal("expected error for rate limit")
 	}
 
-	var rl *RateLimitError
-	if !isRateLimitError(err, &rl) {
+	if _, ok := errors.AsType[*RateLimitError](err); !ok {
 		t.Errorf("expected RateLimitError, got %T: %v", err, err)
 	}
 }
@@ -302,15 +300,14 @@ func TestClient_TooManyRequests(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClientWithHTTP(srv.Client(), srv.URL)
-	var rl *RateLimitError
 
 	_, err := client.GetLatestRelease("owner", "repo")
-	if !isRateLimitError(err, &rl) || !rl.Secondary {
+	if rl, ok := errors.AsType[*RateLimitError](err); !ok || !rl.Secondary {
 		t.Errorf("GetLatestRelease() error = %v, want secondary RateLimitError", err)
 	}
 
 	_, err = client.DownloadAsset(Asset{DownloadURL: srv.URL + "/download/asset"}, filepath.Join(t.TempDir(), "asset"))
-	if !isRateLimitError(err, &rl) || !rl.Secondary {
+	if rl, ok := errors.AsType[*RateLimitError](err); !ok || !rl.Secondary {
 		t.Errorf("DownloadAsset() error = %v, want secondary RateLimitError", err)
 	}
 }
@@ -1084,8 +1081,7 @@ func TestClient_Forbidden_NonRateLimit(t *testing.T) {
 		t.Fatal("expected error for forbidden")
 	}
 	// Should NOT be a RateLimitError since remaining > 0
-	var rl *RateLimitError
-	if isRateLimitError(err, &rl) {
+	if _, ok := errors.AsType[*RateLimitError](err); ok {
 		t.Error("should not be RateLimitError when remaining > 0")
 	}
 }
@@ -1142,37 +1138,6 @@ func TestClient_UnexpectedStatus(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for 500")
 	}
-}
-
-// helpers to unwrap errors for type assertion
-func isNotFoundError(err error, target **NotFoundError) bool {
-	for err != nil {
-		if nf, ok := err.(*NotFoundError); ok {
-			*target = nf
-			return true
-		}
-		if unwrapper, ok := err.(interface{ Unwrap() error }); ok {
-			err = unwrapper.Unwrap()
-		} else {
-			return false
-		}
-	}
-	return false
-}
-
-func isRateLimitError(err error, target **RateLimitError) bool {
-	for err != nil {
-		if rl, ok := err.(*RateLimitError); ok {
-			*target = rl
-			return true
-		}
-		if unwrapper, ok := err.(interface{ Unwrap() error }); ok {
-			err = unwrapper.Unwrap()
-		} else {
-			return false
-		}
-	}
-	return false
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

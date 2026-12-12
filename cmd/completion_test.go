@@ -21,7 +21,7 @@ func TestCompleteOwnersFromPackages(t *testing.T) {
 
 	got := completeOwnersFromPackages(records, "cl")
 	want := []string{"cli\t2 installs"}
-	if !reflect.DeepEqual([]string(got), want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("completeOwnersFromPackages() = %v, want %v", got, want)
 	}
 }
@@ -37,13 +37,13 @@ func TestCompleteReposFromPackages(t *testing.T) {
 
 	got := completeReposFromPackages(records, "cli", "b")
 	want := []string{"beta\tcli"}
-	if !reflect.DeepEqual([]string(got), want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("completeReposFromPackages() = %v, want %v", got, want)
 	}
 
 	got = completeReposFromPackages(records, "", "b")
 	want = []string{"beta\tcli, ops"}
-	if !reflect.DeepEqual([]string(got), want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("completeReposFromPackages() without owner = %v, want %v", got, want)
 	}
 }
@@ -72,7 +72,7 @@ func TestHistoryRemoveCommandTargetCompletion(t *testing.T) {
 		"rec1\tcli/tool@v1.0.0",
 		"rec2\tcli/missing@v1.0.0",
 	}
-	if !reflect.DeepEqual([]string(got), want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("historyRemoveCmd ValidArgsFunction = %v, want %v", got, want)
 	}
 }
@@ -95,7 +95,7 @@ func TestCompleteConfigKeys(t *testing.T) {
 		"assetPreferences.formats\tpreferred archive formats in priority order",
 		"assetPreferences.excludePatterns\tglob patterns for asset names to exclude",
 	}
-	if !reflect.DeepEqual([]string(got), want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("completeConfigKeys() prefix = %v, want %v", got, want)
 	}
 }
@@ -153,7 +153,7 @@ func TestLoadHistoryRecordsForCompletionAndInstalledTargets(t *testing.T) {
 		t.Fatalf("completeInstalledTargets() directive = %v, want %v", directive, cobra.ShellCompDirectiveNoFileComp)
 	}
 	want := []string{"tool\tcli/tool", "cli/tool\ttool"}
-	if !reflect.DeepEqual([]string(got), want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("completeInstalledTargets() = %v, want %v", got, want)
 	}
 
@@ -196,12 +196,12 @@ func TestCompleteRepoArg(t *testing.T) {
 	// Records whose binaries are no longer on disk are still suggested:
 	// installing a repository does not need a previous install.
 	want := []string{"cli/tool\ttool", "sharkdp/bat\tbat"}
-	if !reflect.DeepEqual([]string(got), want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("completeRepoArg() = %v, want %v", got, want)
 	}
 
 	got, _ = completeRepoArg(newCmd(), nil, "Shark")
-	if want := []string{"sharkdp/bat\tbat"}; !reflect.DeepEqual([]string(got), want) {
+	if want := []string{"sharkdp/bat\tbat"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("completeRepoArg(Shark) = %v, want %v", got, want)
 	}
 
@@ -245,7 +245,7 @@ func TestInstalledTargetCommandCompletions(t *testing.T) {
 			}
 
 			want := []string{"tool\tcli/tool", "cli/tool\ttool"}
-			if !reflect.DeepEqual([]string(got), want) {
+			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s ValidArgsFunction = %v, want %v", tt.name, got, want)
 			}
 		})
@@ -281,7 +281,7 @@ func TestInstalledTargetCompletionOffersEveryResolvableTarget(t *testing.T) {
 		"acme.ghe.com/acme/tool\ttool-ghe",
 		"github.com/acme/tool\thelper, tool",
 	}
-	if !reflect.DeepEqual([]string(got), want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("completeInstalledTargets() =\n%v\nwant\n%v", got, want)
 	}
 }

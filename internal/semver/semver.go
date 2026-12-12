@@ -63,7 +63,7 @@ func parseComponent(s, tag string) (int, error) {
 	if len(s) > 1 && s[0] == '0' {
 		return 0, fmt.Errorf("leading zero in component %q: %s", s, tag)
 	}
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] < '0' || s[i] > '9' {
 			return 0, fmt.Errorf("non-numeric component %q: %s", s, tag)
 		}

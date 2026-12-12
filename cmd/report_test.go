@@ -25,7 +25,7 @@ func TestReporterWritesEachEventAsText(t *testing.T) {
 	installed.Binaries = []history.Binary{{Name: "tool", InstalledAs: "tool", InstallPath: "/bin/tool"}, {Name: "toolctl", InstalledAs: "toolctl", InstallPath: "/bin/toolctl"}}
 	installed.Untracked = []string{"/bin/old"}
 
-	r := &reporter{liveReport: liveReport{out: &bytes.Buffer{}}, errOut: &bytes.Buffer{}, heading: installHeading}
+	r := &reporter{out: &bytes.Buffer{}, errOut: &bytes.Buffer{}, heading: installHeading}
 	for _, e := range []packages.Event{
 		{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool", RequestedTag: "1.2.3"},
 		{Kind: packages.EventPinLevel, PinLevel: history.PinMinor, PinRange: "within v1.2.x"},
@@ -161,7 +161,7 @@ func TestReporterWritesEachOutcomeAsText(t *testing.T) {
 			t.Parallel()
 
 			var out, errOut bytes.Buffer
-			r := &reporter{liveReport: liveReport{out: &out}, errOut: &errOut, heading: upgradeHeading, all: tt.all}
+			r := &reporter{out: &out, errOut: &errOut, heading: upgradeHeading, all: tt.all}
 			r.event(packages.Event{Kind: packages.EventFinished, Outcome: tt.outcome})
 			if out.String() != tt.wantOut || errOut.String() != tt.wantErr {
 				t.Fatalf("stdout = %q, stderr = %q; want %q, %q", out.String(), errOut.String(), tt.wantOut, tt.wantErr)
@@ -233,7 +233,7 @@ func TestReporterFinish(t *testing.T) {
 			t.Parallel()
 
 			var out, errOut bytes.Buffer
-			r := &reporter{liveReport: liveReport{out: &out, json: tt.json}, errOut: &errOut, heading: upgradeHeading, all: tt.all}
+			r := &reporter{out: &out, json: tt.json, errOut: &errOut, heading: upgradeHeading, all: tt.all}
 			err := r.finish(tt.outcomes)
 			if (err == nil) != (tt.wantErr == "") || (err != nil && err.Error() != tt.wantErr) {
 				t.Errorf("finish() error = %v, want %q", err, tt.wantErr)
@@ -277,7 +277,7 @@ func TestReporterJSON(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	r := &reporter{liveReport: liveReport{out: &out, json: true}, errOut: &out, all: true, heading: upgradeHeading}
+	r := &reporter{out: &out, json: true, errOut: &out, all: true, heading: upgradeHeading}
 	// JSON is written once, at the end: events write nothing.
 	r.event(packages.Event{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool"})
 	r.event(packages.Event{Kind: packages.EventFinished, Outcome: installed})
@@ -364,7 +364,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk ful
 func TestReporterReturnsTheFirstWriteError(t *testing.T) {
 	t.Parallel()
 
-	r := &reporter{liveReport: liveReport{out: failingWriter{}}, errOut: failingWriter{}, heading: upgradeHeading, all: true}
+	r := &reporter{out: failingWriter{}, errOut: failingWriter{}, heading: upgradeHeading, all: true}
 	r.event(packages.Event{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool"})
 	r.event(packages.Event{Kind: packages.EventFinished, Outcome: toolOutcome(packages.Unchanged)})
 	if err := r.finish(nil); err == nil || err.Error() != "writing output: disk full" {

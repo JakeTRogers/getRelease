@@ -87,8 +87,10 @@ func TestMapArchive(t *testing.T) {
 		},
 		{
 			name: "renamed Binary in a versioned directory",
-			pkg: history.Package{Repo: "bat", Tag: "v0.25.0", Asset: history.AssetInfo{Name: "bat-v0.25.0-x86_64-unknown-linux-gnu.tar.gz"}, OS: "linux", Arch: "amd64",
-				Binaries: []history.Binary{{Name: "bat-v0.25.0-x86_64-unknown-linux-gnu/bat", InstalledAs: "batold", InstallPath: "/usr/local/bin/batold"}}},
+			pkg: history.Package{
+				Repo: "bat", Tag: "v0.25.0", Asset: history.AssetInfo{Name: "bat-v0.25.0-x86_64-unknown-linux-gnu.tar.gz"}, OS: "linux", Arch: "amd64",
+				Binaries: []history.Binary{{Name: "bat-v0.25.0-x86_64-unknown-linux-gnu/bat", InstalledAs: "batold", InstallPath: "/usr/local/bin/batold"}},
+			},
 			asset: "bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz", tag: "v0.26.1",
 			found:       []string{"bat-v0.26.1-x86_64-unknown-linux-gnu/bat"},
 			wantSources: []string{"bat-v0.26.1-x86_64-unknown-linux-gnu/bat"},
