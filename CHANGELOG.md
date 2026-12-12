@@ -1,3 +1,14 @@
+## v2.1.1 (2026-12-12)
+
+### Fix
+
+- **release**: build with the latest Go 1.27 patch
+
+### Refactor
+
+- use current Go idioms
+- **agents**: drop the generic Go style file
+
 ## v2.1.0 (2026-12-12)
 
 ### Feature
