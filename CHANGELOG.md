@@ -1,6 +1,6 @@
 ## v2.1.0 (2026-12-12)
 
-### Feat
+### Feature
 
 - add uninstall to delete a Package and its Binaries
 
@@ -35,7 +35,7 @@ shape upgrade prints, in place of its own result object. Read the
 list's one element, by the field names the README gives for an Outcome.
 Refs: #65
 
-### Feat
+### Feature
 
 - **install**: honour the Pin level when no tag is named
 
@@ -57,7 +57,7 @@ Refs: #65
 
 ## v1.8.0 (2026-12-10)
 
-### Feat
+### Feature
 
 - **upgrade**: report upgrade results as JSON with --format json
 - run install and upgrade through one install pipeline
@@ -75,7 +75,7 @@ Refs: #65
 
 ## v1.7.0 (2026-11-26)
 
-### Feat
+### Feature
 
 - add relocate to move installs to a new directory
 
@@ -103,14 +103,14 @@ Refs: #65
 
 ## v1.6.0 (2026-10-04)
 
-### Feat
+### Feature
 
 - **cmd**: delete downloads after a successful install or upgrade
 - **cmd**: accept owner/repo[@tag] as a positional repository argument
 
 ## v1.5.0 (2026-10-04)
 
-### Feat
+### Feature
 
 - **history**: show and sort by the last update in history list
 - **github**: accept scp-like SSH repository URLs
@@ -163,13 +163,13 @@ Refs: #65
 
 ## v1.4.0 (2026-07-05)
 
-### Feat
+### Feature
 
 - add release cooldown to harden against supply-chain attacks
 
 ## v1.3.0 (2026-07-04)
 
-### Feat
+### Feature
 
 - add authenticated GitHub API support with token resolution chain
 - **build**: enable arm64 support for gorelease
@@ -188,18 +188,18 @@ Refs: #65
 
 ## v1.2.0 (2026-04-11)
 
-### Feat
+### Feature
 
 - **pin**: add version pinning with pin/unpin commands and semver ceiling support
 
 ## v1.1.0 (2026-03-22)
 
-### Feat
+### Feature
 
 - **history**: add sorting and shell completion to history list
 
 ## v1.0.0 (2026-03-18)
 
-### Feat
+### Feature
 
 - initial release of getRelease tool to manage & automate GitHub package installs and upgrades
