@@ -11,12 +11,11 @@ jobs:
   version-check:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Check version bump
-        uses: JakeTRogers/version-bump-checker@8b8bbfd58986f48a0f0846bb1f715459ba55d9db  # v1.0.0
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        ref: ${{ github.event.pull_request.head.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Check version bump
+      uses: JakeTRogers/version-bump-checker@8b8bbfd58986f48a0f0846bb1f715459ba55d9db  # v1.0.0
