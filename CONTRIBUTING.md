@@ -6,7 +6,7 @@
 go test ./...
 ```
 
-To run them as pre-commit and CI do, with the race detector and the 80% coverage minimum:
+To run them as pre-commit and CI do, with the race detector and the coverage minimum:
 
 ```sh
 scripts/test-coverage.sh
@@ -24,7 +24,7 @@ go tool cover -html=coverage.out
 
 - **golangci-lint** lints the Go code and formats it with `gofmt`. If it changes a file, stage the change and commit again.
 - **go mod tidy** fails if `go.mod` or `go.sum` is untidy. Run `go mod tidy` to fix them.
-- **go test** runs every test with the race detector, and fails if less than 80% of the whole project is covered.
+- **go test** runs every test with the race detector, and fails if coverage of the whole project is below the minimum set in `scripts/test-coverage.sh`.
 - **commitizen** checks that the message is a [Conventional Commit](https://www.conventionalcommits.org/).
 - Smaller checks cover YAML, JSON, whitespace and large files.
 
