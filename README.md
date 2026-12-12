@@ -1,14 +1,15 @@
-<div align="center">
+<h1 align="center">getRelease</h1>
 
-# getRelease
+<p align="center"><strong>Install command-line tools straight from GitHub releases. Upgrade them all with one command.</strong></p>
 
-**Install command-line tools straight from GitHub releases. Upgrade them all with one command.**
+<p align="center">
+  <a href="https://github.com/JakeTRogers/getRelease/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/JakeTRogers/getRelease"></a>
+  <a href="https://github.com/JakeTRogers/getRelease/actions/workflows/test.yml"><img alt="Tests" src="https://github.com/JakeTRogers/getRelease/actions/workflows/test.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/JakeTRogers/getRelease"></a>
+  <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows-555">
+</p>
 
-[![Latest release](https://img.shields.io/github/v/release/JakeTRogers/getRelease)](https://github.com/JakeTRogers/getRelease/releases/latest) [![Tests](https://github.com/JakeTRogers/getRelease/actions/workflows/test.yml/badge.svg)](https://github.com/JakeTRogers/getRelease/actions/workflows/test.yml) [![MIT license](https://img.shields.io/github/license/JakeTRogers/getRelease)](LICENSE) ![Linux, macOS, Windows](https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows-555)
-
-<img src=".github/assets/demo.svg" width="760" alt="getRelease installs fzf, then upgrades everything: bat moves to v0.27.0, and GitHub CLI stays at v2.106.0 because its newer releases are inside the 10-day cooldown.">
-
-</div>
+<p align="center"><img alt="getRelease installs fzf, then upgrades everything: bat moves to v0.27.0, and GitHub CLI stays at v2.106.0 because its newer releases are inside the 10-day cooldown." src=".github/assets/demo.svg" width="100%"></p>
 
 ## What it does for you
 
