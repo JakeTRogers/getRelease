@@ -24,7 +24,7 @@ On Linux or macOS:
 
 ```sh
 url=https://github.com/JakeTRogers/getRelease/releases/latest/download
-file=getRelease_$(uname -s)_$(uname -m | sed s/aarch64/arm64/).tar.gz
+file=getRelease_$(uname -s)_$(uname -m).tar.gz
 curl -fsSL "$url/$file" | tar xz getRelease
 sudo mkdir -p /usr/local/bin
 sudo install -m 755 getRelease /usr/local/bin/
