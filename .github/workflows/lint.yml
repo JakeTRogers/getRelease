@@ -19,6 +19,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5               # v7.1.0
         with:
           go-version-file: go.mod
+          check-latest: true
       # Dependabot updates the version in the pre-commit config, so CI reads it from there.
       - name: Read the golangci-lint version from the pre-commit config
         id: golangci-lint-version
