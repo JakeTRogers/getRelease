@@ -22,7 +22,7 @@ go tool cover -html=coverage.out
 
 [pre-commit](https://pre-commit.com/) checks every commit:
 
-- **golangci-lint** lints the Go code and formats it with `gofmt`. If it changes a file, stage the change and commit again.
+- **golangci-lint** lints the Go code and formats it with `gofumpt`. If it changes a file, stage the change and commit again.
 - **go mod tidy** fails if `go.mod` or `go.sum` is untidy. Run `go mod tidy` to fix them.
 - **go test** runs every test with the race detector, and fails if coverage of the whole project is below the minimum set in `scripts/test-coverage.sh`.
 - **commitizen** checks that the message is a [Conventional Commit](https://www.conventionalcommits.org/).
