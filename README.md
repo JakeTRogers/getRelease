@@ -16,6 +16,7 @@
 - 🎯 **Picks the right file.** ripgrep 16.0.0 comes as 34 files. getRelease downloads the one for your system, unpacks it, and installs the binary.
 - 🔄 **Remembers what you have.** One `getRelease upgrade --all` brings every tool up to date.
 - 🛡️ **Skips brand-new releases.** When a project is hijacked, the bad release is usually caught within days. getRelease waits 10.
+- 🔑 **Installs private tools too.** Signed in to the GitHub CLI? getRelease uses its token to [reach private repositories](docs/authentication.md), on github.com or your company's GitHub Enterprise Cloud host (`*.ghe.com`).
 
 ## Install
 
