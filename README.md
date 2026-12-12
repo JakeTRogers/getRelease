@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/JakeTRogers/getRelease/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/JakeTRogers/getRelease"></a>
   <a href="https://github.com/JakeTRogers/getRelease/actions/workflows/test.yml"><img alt="Tests" src="https://github.com/JakeTRogers/getRelease/actions/workflows/test.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/JakeTRogers/getRelease"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-orange"></a>
   <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows-555">
 </p>
 
