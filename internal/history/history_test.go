@@ -312,8 +312,7 @@ func TestResolve(t *testing.T) {
 			if tt.wantNotFound != errors.Is(err, ErrNotFound) {
 				t.Fatalf("Resolve error = %v, want ErrNotFound %v", err, tt.wantNotFound)
 			}
-			var ambiguous *AmbiguousError
-			if errors.As(err, &ambiguous) {
+			if ambiguous, ok := errors.AsType[*AmbiguousError](err); ok {
 				if ambiguous.Kind != tt.wantAmbiguous {
 					t.Errorf("Kind = %v, want %v", ambiguous.Kind, tt.wantAmbiguous)
 				}

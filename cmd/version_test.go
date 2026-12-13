@@ -113,7 +113,6 @@ func TestRootWithoutArgumentsShowsHelp(t *testing.T) {
 			t.Errorf("getRelease output = %q, want it to contain %q", out, want)
 		}
 	}
-
 }
 
 func TestRootWithPartialFlagsStillErrors(t *testing.T) {

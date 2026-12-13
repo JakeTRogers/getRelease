@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -84,10 +85,8 @@ func (e enum) parse(s string) (string, error) {
 		if normalized == o.value {
 			return o.value, nil
 		}
-		for _, alias := range o.aliases {
-			if normalized == alias {
-				return o.value, nil
-			}
+		if slices.Contains(o.aliases, normalized) {
+			return o.value, nil
 		}
 	}
 	values := e.values()

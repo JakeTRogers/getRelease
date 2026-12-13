@@ -6,14 +6,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
-
-	"log/slog"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/shell"
 )
@@ -209,8 +208,7 @@ func createDir(dir string) error {
 		return fmt.Errorf("%s %w", path, errNotDirectory)
 	}
 	// The *fs.PathError may name a parent of dir, so only its cause is kept.
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 		err = pathErr.Err
 	}
 	return fmt.Errorf("creating directory %s: %w; create it yourself: %s", dir, err, createDirCommand(dir))

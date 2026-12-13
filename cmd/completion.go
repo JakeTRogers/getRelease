@@ -193,7 +193,7 @@ func completeReposFromPackages(pkgs []history.Package, owner, toComplete string)
 		owners := sortedKeys(ownersByRepo[repo])
 		desc := strings.Join(owners, ", ")
 		if desc == "" {
-			completions = append(completions, cobra.Completion(repo))
+			completions = append(completions, repo)
 			continue
 		}
 		completions = append(completions, cobra.CompletionWithDesc(repo, desc))

@@ -364,7 +364,6 @@ func FindBinaries(dir string) ([]string, error) {
 
 		return nil
 	})
-
 	if err != nil {
 		return nil, fmt.Errorf("walk %s: %w", dir, err)
 	}

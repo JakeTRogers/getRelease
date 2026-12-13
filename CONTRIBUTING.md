@@ -6,10 +6,15 @@
 go test ./...
 ```
 
-For a coverage report:
+To run them as pre-commit and CI do, with the race detector and the coverage minimum:
 
 ```sh
-go test ./... -coverprofile=coverage.out
+scripts/test-coverage.sh
+```
+
+That writes `coverage.out`. To see which lines it covers:
+
+```sh
 go tool cover -html=coverage.out
 ```
 
@@ -17,9 +22,9 @@ go tool cover -html=coverage.out
 
 [pre-commit](https://pre-commit.com/) checks every commit:
 
-- **golangci-lint** lints the Go code.
-- **go test** runs every test with the race detector.
-- **go test coverage** fails if less than 80% of the whole project is covered.
+- **golangci-lint** lints the Go code and formats it with `gofumpt`. If it changes a file, stage the change and commit again.
+- **go mod tidy** fails if `go.mod` or `go.sum` is untidy. Run `go mod tidy` to fix them.
+- **go test** runs every test with the race detector, and fails if coverage of the whole project is below the minimum set in `scripts/test-coverage.sh`.
 - **commitizen** checks that the message is a [Conventional Commit](https://www.conventionalcommits.org/).
 - Smaller checks cover YAML, JSON, whitespace and large files.
 
@@ -34,7 +39,7 @@ To run them on every file, without committing:
 pre-commit run --all-files
 ```
 
-To skip them for one commit, use `git commit --no-verify`.
+CI repeats the lint, tidy, test and coverage checks on every pull request. To skip the hooks for one commit, use `git commit --no-verify`.
 
 ## Redraw the README's demo
 

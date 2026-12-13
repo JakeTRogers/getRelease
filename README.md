@@ -1,20 +1,22 @@
-<div align="center">
+<h1 align="center">getRelease</h1>
 
-# getRelease
+<p align="center"><strong>Install command-line tools straight from GitHub releases. Upgrade them all with one command.</strong></p>
 
-**Install command-line tools straight from GitHub releases. Upgrade them all with one command.**
+<p align="center">
+  <a href="https://github.com/JakeTRogers/getRelease/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/JakeTRogers/getRelease"></a>
+  <a href="https://github.com/JakeTRogers/getRelease/actions/workflows/test.yml"><img alt="Tests" src="https://github.com/JakeTRogers/getRelease/actions/workflows/test.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-orange"></a>
+  <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows-555">
+</p>
 
-[![Latest release](https://img.shields.io/github/v/release/JakeTRogers/getRelease)](https://github.com/JakeTRogers/getRelease/releases/latest) [![Tests](https://github.com/JakeTRogers/getRelease/actions/workflows/test.yml/badge.svg)](https://github.com/JakeTRogers/getRelease/actions/workflows/test.yml) [![MIT license](https://img.shields.io/github/license/JakeTRogers/getRelease)](LICENSE) ![Linux, macOS, Windows](https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows-555)
-
-<img src=".github/assets/demo.svg" width="760" alt="getRelease installs fzf, then upgrades everything: bat moves to v0.27.0, and GitHub CLI stays at v2.106.0 because its newer releases are inside the 10-day cooldown.">
-
-</div>
+<p align="center"><img alt="getRelease installs fzf, then upgrades everything: bat moves to v0.27.0, and GitHub CLI stays at v2.106.0 because its newer releases are inside the 10-day cooldown." src=".github/assets/demo.svg" width="100%"></p>
 
 ## What it does for you
 
 - 🎯 **Picks the right file.** ripgrep 16.0.0 comes as 34 files. getRelease downloads the one for your system, unpacks it, and installs the binary.
 - 🔄 **Remembers what you have.** One `getRelease upgrade --all` brings every tool up to date.
 - 🛡️ **Skips brand-new releases.** When a project is hijacked, the bad release is usually caught within days. getRelease waits 10.
+- 🔑 **Installs private tools too.** Signed in to the GitHub CLI? getRelease uses its token to [reach private repositories](docs/authentication.md), on github.com or your company's GitHub Enterprise Cloud host (`*.ghe.com`).
 
 ## Install
 
@@ -22,7 +24,7 @@ On Linux or macOS:
 
 ```sh
 url=https://github.com/JakeTRogers/getRelease/releases/latest/download
-file=getRelease_$(uname -s)_$(uname -m | sed s/aarch64/arm64/).tar.gz
+file=getRelease_$(uname -s)_$(uname -m).tar.gz
 curl -fsSL "$url/$file" | tar xz getRelease
 sudo mkdir -p /usr/local/bin
 sudo install -m 755 getRelease /usr/local/bin/

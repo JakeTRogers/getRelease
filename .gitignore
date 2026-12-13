@@ -21,4 +21,7 @@
 go.work
 
 # Application binary
-getRelease
+/getRelease
+
+# GoReleaser output
+dist/

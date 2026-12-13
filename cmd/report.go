@@ -32,9 +32,10 @@ type reporter struct {
 // newReporter returns a reporter writing to cmd's output in format.
 func newReporter(cmd *cobra.Command, format string, heading func(packages.Event) string) *reporter {
 	return &reporter{
-		liveReport: liveReport{out: cmd.OutOrStdout(), json: format == formatJSON},
-		errOut:     cmd.ErrOrStderr(),
-		heading:    heading,
+		out:     cmd.OutOrStdout(),
+		json:    format == formatJSON,
+		errOut:  cmd.ErrOrStderr(),
+		heading: heading,
 	}
 }
 
