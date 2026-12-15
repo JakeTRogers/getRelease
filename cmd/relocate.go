@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -48,11 +49,12 @@ func runRelocate(cmd *cobra.Command, args []string) error {
 	}
 
 	installCommand := config.InstallCommand.In(cfg)
-	report := &relocateReport{liveReport{out: cmd.OutOrStdout(), json: format == formatJSON}}
+	report := &relocateReport{out: cmd.OutOrStdout(), json: format == formatJSON, errOut: cmd.ErrOrStderr()}
 	result, err := relocate.Relocation{
 		History:    h,
 		Installer:  newBinaryInstaller(installCommand),
 		Remove:     newBinaryRemover(installCommand).Remove,
+		Path:       systemPath(),
 		InstallDir: dir,
 		DryRun:     dryRun,
 		Report:     report.binary,
@@ -81,6 +83,8 @@ func runRelocate(cmd *cobra.Command, args []string) error {
 // once, from the Result, when it is over.
 type relocateReport struct {
 	liveReport
+	// errOut is where notes go.
+	errOut io.Writer
 }
 
 // binary writes what the Relocation did with b as text. Use it as
@@ -114,8 +118,9 @@ func (r *relocateReport) binary(b relocate.BinaryResult) {
 
 // finish ends the report of the Relocation that produced result: it writes
 // the Result as JSON, or says as text what became of the configured Install
-// directory, which updated reports was set. It returns the first error
-// writing any of the report.
+// directory, which updated reports was set, and notes what keeps Binaries from
+// being run by name. It returns the first error writing any of the report but
+// those notes.
 func (r *relocateReport) finish(result relocate.Result, updated bool) error {
 	return r.liveReport.finish(newRelocationJSON(result, updated), func() {
 		switch {
@@ -126,6 +131,8 @@ func (r *relocateReport) finish(result relocate.Result, updated bool) error {
 		default:
 			r.printf("installDir was not changed because some binaries could not be moved; fix them and run relocate again\n")
 		}
+		var notes lookupNotes
+		notes.write(r.errOut, result.Lookup)
 	})
 }
 
@@ -135,6 +142,7 @@ type relocationJSON struct {
 	InstallDir        string                `json:"installDir"`
 	InstallDirUpdated bool                  `json:"installDirUpdated"`
 	Binaries          []relocatedBinaryJSON `json:"binaries"`
+	lookupJSON
 }
 
 // relocatedBinaryJSON is the JSON form of what a Relocation did with one
@@ -160,6 +168,7 @@ func newRelocationJSON(result relocate.Result, updated bool) relocationJSON {
 		InstallDir:        result.InstallDir,
 		InstallDirUpdated: updated,
 		Binaries:          make([]relocatedBinaryJSON, len(result.Binaries)),
+		lookupJSON:        newLookupJSON(result.Lookup),
 	}
 	for i, b := range result.Binaries {
 		entry := relocatedBinaryJSON{Package: b.Label(), Binary: b.Binary, From: b.From, To: b.To, Status: string(b.Status), Hint: removalHint(b)}

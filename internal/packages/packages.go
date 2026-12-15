@@ -14,6 +14,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/pipeline"
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
@@ -70,6 +71,8 @@ type Deps struct {
 	Prompts Prompts
 	// Installer puts one Binary file on disk.
 	Installer install.Installer
+	// Path is the PATH that the Binaries put on disk are looked up on.
+	Path lookup.Path
 	// History is the opened History the Manager reads Packages from and
 	// records them in.
 	History *history.History
@@ -95,6 +98,7 @@ type Manager struct {
 	history  *history.History
 	policy   resolve.Policy
 	pipeline pipeline.Pipeline
+	path     lookup.Path
 	events   func(Event)
 	os       string
 	arch     string
@@ -108,6 +112,7 @@ func New(d Deps) *Manager {
 		// The one Cooldown policy: Release resolution checks the Release with
 		// it and the install pipeline the Asset chosen from that Release.
 		policy: resolve.NewPolicy(d.Config.Cooldown, d.Config.TrustedOwners, d.Now),
+		path:   d.Path,
 		events: d.Events,
 	}
 	m.os, m.arch = installPlatform(d.Config)
@@ -185,6 +190,11 @@ func (m *Manager) run(o *Outcome, req pipeline.Request) error {
 			o.From = prev.Tag
 		}
 		o.Untracked = result.Recorded.Untracked
+		installPaths := make([]string, len(o.Binaries))
+		for i, bin := range o.Binaries {
+			installPaths[i] = bin.InstallPath
+		}
+		o.Lookup = m.path.Check(installPaths)
 	}
 	return err
 }

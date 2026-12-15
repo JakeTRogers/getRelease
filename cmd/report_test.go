@@ -3,10 +3,12 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
 )
 
@@ -170,6 +172,47 @@ func TestReporterWritesEachOutcomeAsText(t *testing.T) {
 	}
 }
 
+// TestReporterNotesWhatKeepsBinariesFromBeingRunByName checks the notes on
+// Binaries that are Shadowed or not on PATH: each Shadowed Binary gets one, and
+// each directory that is not on PATH gets one however many Packages of the run
+// are in it.
+func TestReporterNotesWhatKeepsBinariesFromBeingRunByName(t *testing.T) {
+	t.Parallel()
+
+	upgraded := func(found lookup.Findings) packages.Event {
+		o := toolOutcome(packages.Upgraded)
+		o.Release, o.Lookup = &github.Release{TagName: "v2.0.0"}, found
+		return packages.Event{Kind: packages.EventFinished, Outcome: o}
+	}
+	var out, errOut bytes.Buffer
+	r := &reporter{out: &out, errOut: &errOut, heading: upgradeHeading, all: true}
+	r.event(upgraded(lookup.Findings{
+		Shadowed: []lookup.Shadowed{
+			{Name: "bat", InstallPath: "/root/.local/bin/bat", By: "/usr/bin/bat"},
+			{Name: "fd", InstallPath: "/root/.local/bin/fd.exe", By: "/usr/bin/fd.cmd"},
+		},
+		NotOnPath: []string{"/root/.local/bin/gh", "/root/.local/bin/ghx", "/opt/tools/fzf"},
+	}))
+	r.event(upgraded(lookup.Findings{
+		Shadowed:  []lookup.Shadowed{{Name: "rg", InstallPath: "/root/.local/bin/rg", By: "/usr/bin/rg"}},
+		NotOnPath: []string{"/root/.local/bin/jq", "/opt/more/yq"},
+	}))
+
+	want := `Note: bat on your PATH is /usr/bin/bat, not /root/.local/bin/bat
+Note: fd on your PATH is /usr/bin/fd.cmd, not /root/.local/bin/fd.exe
+Note: /root/.local/bin is not on your PATH; add it to run what is installed there by name
+Note: /opt/tools is not on your PATH; add it to run what is installed there by name
+Note: rg on your PATH is /usr/bin/rg, not /root/.local/bin/rg
+Note: /opt/more is not on your PATH; add it to run what is installed there by name
+`
+	if got := errOut.String(); got != want {
+		t.Errorf("stderr =\n%s\nwant\n%s", got, want)
+	}
+	if strings.Contains(out.String(), "Note:") {
+		t.Errorf("stdout =\n%s\nwant no note", out.String())
+	}
+}
+
 func TestReporterFinish(t *testing.T) {
 	t.Parallel()
 
@@ -265,6 +308,10 @@ func TestReporterJSON(t *testing.T) {
 		ExtractDir:   "/work/extracted",
 		Binaries:     []history.Binary{{Name: "tool", InstalledAs: "tool2", InstallPath: "/bin/tool2"}},
 		Untracked:    []string{"/bin/tool"},
+		Lookup: lookup.Findings{
+			Shadowed:  []lookup.Shadowed{{Name: "tool2", InstallPath: "/bin/tool2.exe", By: "/usr/bin/tool2.cmd"}},
+			NotOnPath: []string{"/bin/toolctl", "/bin/toold"},
+		},
 	}
 	unchanged := packages.Outcome{
 		Kind: packages.Unchanged, Host: "acme.ghe.com", Owner: "cli", Repo: "tool", From: "v1.2.3",
@@ -326,6 +373,16 @@ func TestReporterJSON(t *testing.T) {
     ],
     "untracked": [
       "/bin/tool"
+    ],
+    "shadowed": [
+      {
+        "installPath": "/bin/tool2.exe",
+        "by": "/usr/bin/tool2.cmd"
+      }
+    ],
+    "notOnPath": [
+      "/bin/toolctl",
+      "/bin/toold"
     ]
   },
   {
@@ -369,5 +426,58 @@ func TestReporterReturnsTheFirstWriteError(t *testing.T) {
 	r.event(packages.Event{Kind: packages.EventFinished, Outcome: toolOutcome(packages.Unchanged)})
 	if err := r.finish(nil); err == nil || err.Error() != "writing output: disk full" {
 		t.Fatalf("finish() error = %v, want the write failure", err)
+	}
+}
+
+// TestReporterNotesThatCannotBeWritten checks which notes end the command with
+// an error, and cut its report short, when stderr cannot be written to.
+func TestReporterNotesThatCannotBeWritten(t *testing.T) {
+	t.Parallel()
+
+	upgraded := toolOutcome(packages.Upgraded)
+	upgraded.Release = &github.Release{TagName: "v2.0.0"}
+	const upgradedText = "Upgraded cli/tool from v1.0.0 to v2.0.0\nReview the release notes: https://github.com/cli/tool/releases/tag/v2.0.0\n"
+
+	tests := []struct {
+		name string
+		// note gives the Outcome what the note is on.
+		note    func(o *packages.Outcome)
+		wantOut string
+		wantErr string
+	}{
+		{
+			name: "what keeps Binaries from being run by name",
+			note: func(o *packages.Outcome) {
+				o.Lookup = lookup.Findings{
+					Shadowed:  []lookup.Shadowed{{Name: "bat", InstallPath: "/root/.local/bin/bat", By: "/usr/bin/bat"}},
+					NotOnPath: []string{"/root/.local/bin/fd"},
+				}
+			},
+			wantOut: upgradedText + "\nSummary: 1 checked, 1 upgraded, 0 unchanged, 0 failed\n",
+		},
+		{
+			name:    "a Binary that is no longer tracked",
+			note:    func(o *packages.Outcome) { o.Untracked = []string{"/bin/old"} },
+			wantOut: upgradedText,
+			wantErr: "writing output: disk full",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			o := upgraded
+			tt.note(&o)
+			var out bytes.Buffer
+			r := &reporter{out: &out, errOut: failingWriter{}, heading: upgradeHeading, all: true}
+			r.event(packages.Event{Kind: packages.EventFinished, Outcome: o})
+			err := r.finish([]packages.Outcome{o})
+			if (err == nil) != (tt.wantErr == "") || (err != nil && err.Error() != tt.wantErr) {
+				t.Errorf("finish() error = %v, want %q", err, tt.wantErr)
+			}
+			if out.String() != tt.wantOut {
+				t.Errorf("stdout = %q, want %q", out.String(), tt.wantOut)
+			}
+		})
 	}
 }

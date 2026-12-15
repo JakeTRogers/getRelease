@@ -1,3 +1,10 @@
+## v2.2.0 (2026-12-15)
+
+### Feature
+
+- **relocate**: say when a Binary is Shadowed or not on PATH
+- say when a new Binary is Shadowed or not on PATH
+
 ## v2.1.1 (2026-12-12)
 
 ### Fix

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -18,6 +19,8 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
 )
 
 type fakeReleaseClient struct {
@@ -71,8 +74,9 @@ func latestV2Client(t *testing.T) *fakeReleaseClient {
 
 // useTestCommandDeps swaps the seams of deps.go for the test: prompts that
 // take their default, client as the GitHub client when it is not nil, a config
-// file of the test's own with no environment over it, and no sudo on PATH. Use
-// useTestSudo for a test that is to have one.
+// file of the test's own with no environment over it, no sudo on PATH, and an
+// empty PATH to look Binaries up on. Use useTestSudo for a test that is to have
+// a sudo, and usePath for one that is to have directories on PATH.
 func useTestCommandDeps(t *testing.T, client releaseClient) {
 	t.Helper()
 
@@ -80,6 +84,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	oldSelect := selectItems
 	oldConfirm := confirmAction
 	oldSudo := systemSudo
+	oldPath := systemPath
 	oldConfig := openConfig
 
 	if client != nil {
@@ -101,6 +106,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 			return errors.New("no sudo in tests")
 		},
 	})
+	usePath()
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	openConfig = func() (*config.Store, error) {
 		return config.Open(configPath, func(string) (string, bool) { return "", false })
@@ -111,6 +117,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		selectItems = oldSelect
 		confirmAction = oldConfirm
 		systemSudo = oldSudo
+		systemPath = oldPath
 		openConfig = oldConfig
 	})
 }
@@ -119,6 +126,71 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 // with, in place of the system's.
 func useSudo(sudo install.Sudo) {
 	systemSudo = func() install.Sudo { return sudo }
+}
+
+// usePath has the commands under test look Binaries up in dirs, first to last,
+// in place of the directories on the real PATH. Call it after
+// useTestCommandDeps, and after setTestConfig, which puts the Install directory
+// on PATH.
+func usePath(dirs ...string) {
+	systemPath = func() lookup.Path { return lookuptest.Path(dirs...) }
+}
+
+// The notes on a Binary named tool that another file Shadows and on the Install
+// directory not being on PATH, with the placeholders of lookupDirs.
+const (
+	shadowedNote  = "Note: tool on your PATH is {{OTHER}}/tool, not {{BIN}}/tool\n"
+	notOnPathNote = "Note: {{BIN}} is not on your PATH; add it to run what is installed there by name\n"
+)
+
+// foundJSON is the part of a command's JSON that a lookup on PATH fills in.
+type foundJSON struct {
+	Shadowed  []map[string]string `json:"shadowed"`
+	NotOnPath []string            `json:"notOnPath"`
+}
+
+// lookupDirs holds the directories of a test of what typing a Binary's name
+// runs, under the placeholders the test's table has for them: {{BIN}} is where
+// the command puts Binaries, and {{OTHER}} holds another file named tool.
+type lookupDirs map[string]string
+
+// usePath has the command under test look Binaries up in the directories that
+// placeholders stand for, first to last.
+func (d lookupDirs) usePath(placeholders ...string) {
+	dirs := make([]string, len(placeholders))
+	for i, placeholder := range placeholders {
+		dirs[i] = d[placeholder]
+	}
+	usePath(dirs...)
+}
+
+// assertReport checks what a command that wrote stdout and stderr said about
+// its Binaries: wantStderr is all of stderr, and no note is on stdout. wantJSON
+// is what stdout holds as JSON, as a foundJSON or a slice of them, or nil when
+// stdout is text.
+func (d lookupDirs) assertReport(t *testing.T, stdout, stderr, wantStderr string, wantJSON any) {
+	t.Helper()
+
+	for placeholder, dir := range d {
+		stdout = strings.ReplaceAll(stdout, dir, placeholder)
+		stderr = strings.ReplaceAll(stderr, dir, placeholder)
+	}
+	if stderr != wantStderr {
+		t.Errorf("stderr =\n%s\nwant\n%s", stderr, wantStderr)
+	}
+	if strings.Contains(stdout, "Note:") {
+		t.Errorf("stdout =\n%s\nwant no note", stdout)
+	}
+	if wantJSON == nil {
+		return
+	}
+	got := reflect.New(reflect.TypeOf(wantJSON))
+	if err := json.Unmarshal([]byte(stdout), got.Interface()); err != nil {
+		t.Fatalf("stdout is not the JSON wanted: %v\n%s", err, stdout)
+	}
+	if found := got.Elem().Interface(); !reflect.DeepEqual(found, wantJSON) {
+		t.Errorf("JSON found %+v, want %+v", found, wantJSON)
+	}
 }
 
 // useTestSudo puts a sudo on PATH for the commands under test, after
@@ -256,9 +328,12 @@ func configFileContents(t *testing.T) string {
 	return string(data)
 }
 
+// setTestConfig has the commands under test download into downloadDir and
+// install into installDir, which it also puts on PATH.
 func setTestConfig(t *testing.T, downloadDir, installDir string) {
 	t.Helper()
 
+	usePath(installDir)
 	setConfig(t, "downloadDir", downloadDir)
 	setConfig(t, "installDir", installDir)
 	setConfig(t, "installCommand", "")

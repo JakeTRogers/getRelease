@@ -142,6 +142,67 @@ func TestUpgradeEndToEnd(t *testing.T) {
 	}
 }
 
+// TestInstallAndUpgradeSayWhatTypingABinarysNameRuns checks that install and
+// upgrade look the Binaries they put on disk up on PATH, say what is wrong as
+// notes on stderr or as JSON, and succeed all the same. Two Packages, cli/tool
+// and cli/other, are at v1.0.0 in the Install directory, and v2.0.0 is out.
+func TestInstallAndUpgradeSayWhatTypingABinarysNameRuns(t *testing.T) {
+	tests := []struct {
+		name    string
+		upgrade bool
+		args    []string
+		flags   map[string]string
+		// path holds the directories on PATH, as lookupDirs names them.
+		path       []string
+		wantStderr string
+		// wantJSON is what each Outcome found, with --format json.
+		wantJSON any
+	}{
+		{name: "install of a Shadowed Binary", args: []string{"cli/tool"}, path: []string{"{{OTHER}}", "{{BIN}}"}, wantStderr: shadowedNote},
+		{name: "install of a Shadowed Binary off PATH", args: []string{"cli/tool"}, path: []string{"{{OTHER}}"}, wantStderr: shadowedNote},
+		{name: "install off PATH", args: []string{"cli/tool"}, wantStderr: notOnPathNote},
+		{name: "install that comes first on PATH", args: []string{"cli/tool"}, path: []string{"{{BIN}}", "{{OTHER}}"}},
+		{name: "download only", args: []string{"cli/tool"}, flags: map[string]string{"download-only": "true"}},
+		{name: "upgrade of a Shadowed Binary", upgrade: true, args: []string{"cli/tool"}, path: []string{"{{OTHER}}", "{{BIN}}"}, wantStderr: shadowedNote},
+		{name: "upgrade off PATH", upgrade: true, args: []string{"cli/tool"}, wantStderr: notOnPathNote},
+		{name: "upgrade dry run", upgrade: true, args: []string{"cli/tool"}, flags: map[string]string{"dry-run": "true"}},
+		{name: "upgrade --all off PATH", upgrade: true, flags: map[string]string{"all": "true"}, wantStderr: notOnPathNote},
+		{
+			name: "install as JSON", args: []string{"cli/tool"}, flags: map[string]string{"format": "json"}, path: []string{"{{OTHER}}", "{{BIN}}"},
+			wantJSON: []foundJSON{{Shadowed: []map[string]string{{"installPath": "{{BIN}}/tool", "by": "{{OTHER}}/tool"}}}},
+		},
+		{
+			name: "upgrade --all as JSON", upgrade: true, flags: map[string]string{"all": "true", "format": "json"},
+			wantJSON: []foundJSON{{NotOnPath: []string{"{{BIN}}/tool"}}, {NotOnPath: []string{"{{BIN}}/other"}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			baseDir := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
+			useTestCommandDeps(t, latestV2Client(t))
+			binDir, otherDir := filepath.Join(baseDir, "bin"), filepath.Join(baseDir, "other")
+			setTestConfig(t, filepath.Join(baseDir, "downloads"), binDir)
+			writeExecutableFile(t, filepath.Join(otherDir, "tool"))
+			var pkgs []history.Package
+			for _, repo := range []string{"tool", "other"} {
+				path := filepath.Join(binDir, repo)
+				writeExecutableFile(t, path)
+				pkgs = append(pkgs, newHistoryRecord(repo, "cli", repo, "v1.0.0", "tool_linux_amd64", repo, path))
+			}
+			writeHistoryRecords(t, pkgs)
+			dirs := lookupDirs{"{{BIN}}": binDir, "{{OTHER}}": otherDir}
+			dirs.usePath(tt.path...)
+
+			out, errOut, err := runCommand(t, tt.upgrade, tt.args, tt.flags)
+			if err != nil {
+				t.Fatalf("error = %v, want the command to succeed", err)
+			}
+			dirs.assertReport(t, out, errOut, tt.wantStderr, tt.wantJSON)
+		})
+	}
+}
+
 // TestInstallAndUpgradeExitStatus checks how install, upgrade and upgrade
 // --all end: with status 2 and nothing more reported when a prompt is
 // cancelled, and with status 1, after reporting the Outcome, when one failed.

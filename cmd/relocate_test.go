@@ -12,6 +12,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/relocate"
 )
 
@@ -81,7 +82,7 @@ func TestRelocateReportWritesEachBinaryAsText(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			r := &relocateReport{liveReport{out: &out}}
+			r := &relocateReport{out: &out}
 
 			r.binary(tt.binary)
 
@@ -108,12 +109,26 @@ func TestRelocateReportSumsUpAsText(t *testing.T) {
 			result: relocate.Result{InstallDir: "/new", Binaries: []relocate.BinaryResult{relocated(relocate.Conflict)}},
 			want:   "installDir was not changed because some binaries could not be moved; fix them and run relocate again\n",
 		},
+		{
+			name: "Binaries Shadowed and not on PATH",
+			result: relocate.Result{InstallDir: "/new", Lookup: lookup.Findings{
+				Shadowed:  []lookup.Shadowed{{Name: "bat", InstallPath: "/new/bat", By: "/usr/bin/bat"}, {Name: "fd", InstallPath: "/new/fd", By: "/opt/fd"}},
+				NotOnPath: []string{"/new/gh", "/new/jq"},
+			}},
+			updated: true,
+			want: `Set installDir to /new
+Note: bat on your PATH is /usr/bin/bat, not /new/bat
+Note: fd on your PATH is /opt/fd, not /new/fd
+Note: /new is not on your PATH; add it to run what is installed there by name
+`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			r := &relocateReport{liveReport{out: &out}}
+			// One buffer for both, as on a terminal.
+			r := &relocateReport{out: &out, errOut: &out}
 
 			if err := r.finish(tt.result, tt.updated); err != nil {
 				t.Fatalf("finish() error = %v", err)
@@ -136,9 +151,16 @@ func TestRelocateReportWritesJSONOnceAtTheEnd(t *testing.T) {
 	notRemoved.From, notRemoved.Err = "/old/my tools/tool", fs.ErrPermission
 	invalid := relocated(relocate.Invalid)
 	invalid.To, invalid.Err = "", errors.New("not absolute")
-	result := relocate.Result{InstallDir: "/new", Binaries: []relocate.BinaryResult{enterprise, failed, notRemoved, invalid}}
-	var out bytes.Buffer
-	r := &relocateReport{liveReport{out: &out, json: true}}
+	result := relocate.Result{
+		InstallDir: "/new",
+		Binaries:   []relocate.BinaryResult{enterprise, failed, notRemoved, invalid},
+		Lookup: lookup.Findings{
+			Shadowed:  []lookup.Shadowed{{Name: "tool", InstallPath: "/new/tool.exe", By: "/usr/bin/tool.cmd"}},
+			NotOnPath: []string{"/new/toolctl", "/new/toold"},
+		},
+	}
+	var out, errOut bytes.Buffer
+	r := &relocateReport{out: &out, errOut: &errOut, json: true}
 
 	for _, b := range result.Binaries {
 		r.binary(b)
@@ -187,17 +209,30 @@ func TestRelocateReportWritesJSONOnceAtTheEnd(t *testing.T) {
       "status": "invalid",
       "error": "not absolute"
     }
+  ],
+  "shadowed": [
+    {
+      "installPath": "/new/tool.exe",
+      "by": "/usr/bin/tool.cmd"
+    }
+  ],
+  "notOnPath": [
+    "/new/toolctl",
+    "/new/toold"
   ]
 }
 `
 	if got := out.String(); got != want {
 		t.Errorf("output =\n%s\nwant\n%s", got, want)
 	}
+	if errOut.Len() != 0 {
+		t.Errorf("stderr = %q, want no note", errOut.String())
+	}
 }
 
 func TestRelocateReportReturnsTheFirstWriteError(t *testing.T) {
 	t.Parallel()
-	r := &relocateReport{liveReport{out: failingWriter{}}}
+	r := &relocateReport{out: failingWriter{}}
 
 	r.binary(relocated(relocate.Moved))
 
@@ -221,12 +256,13 @@ func setupRelocate(t *testing.T) (oldDir, newDir string) {
 	return oldDir, newDir
 }
 
-func execRelocate(t *testing.T, dir string) (string, error) {
+func execRelocate(t *testing.T, dir string) (stdout, stderr string, err error) {
 	t.Helper()
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	relocateCmd.SetOut(&out)
-	err := relocateCmd.RunE(relocateCmd, []string{dir})
-	return out.String(), err
+	relocateCmd.SetErr(&errOut)
+	err = relocateCmd.RunE(relocateCmd, []string{dir})
+	return out.String(), errOut.String(), err
 }
 
 func TestRelocateMovesBinariesAndSetsInstallDir(t *testing.T) {
@@ -235,7 +271,7 @@ func TestRelocateMovesBinariesAndSetsInstallDir(t *testing.T) {
 	writeExecutableFile(t, oldPath)
 	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 
-	out, err := execRelocate(t, newDir)
+	out, _, err := execRelocate(t, newDir)
 	if err != nil {
 		t.Fatalf("relocate error: %v\noutput: %s", err, out)
 	}
@@ -269,7 +305,7 @@ func TestRelocateKeepsInstallDirWhenBinaryIsBlocked(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 	setCommandFlag(t, relocateCmd, "format", "json")
 
-	out, err := execRelocate(t, newDir)
+	out, _, err := execRelocate(t, newDir)
 	if err == nil || err.Error() != "some binaries were not relocated" {
 		t.Fatalf("relocate error = %v, want the Binaries that need attention to fail the command\noutput: %s", err, out)
 	}
@@ -290,7 +326,7 @@ func TestRelocateDryRunWritesNoConfig(t *testing.T) {
 	setCommandFlag(t, relocateCmd, "dry-run", "true")
 	configBefore := configFileContents(t)
 
-	out, err := execRelocate(t, newDir)
+	out, _, err := execRelocate(t, newDir)
 	if err != nil {
 		t.Fatalf("relocate error: %v\noutput: %s", err, out)
 	}
@@ -309,7 +345,7 @@ func TestRelocateRejectsFileAsDirectory(t *testing.T) {
 	writeExecutableFile(t, newDir)
 	configBefore := configFileContents(t)
 
-	out, err := execRelocate(t, newDir)
+	out, _, err := execRelocate(t, newDir)
 	if err == nil || !strings.Contains(err.Error(), "is not a directory") {
 		t.Fatalf("relocate error = %v, want it to refuse a file\noutput: %s", err, out)
 	}
@@ -336,7 +372,7 @@ func TestRelocateRemovesOldCopyWithSudo(t *testing.T) {
 	setConfig(t, "installCommand", "auto")
 	ran := useTestSudo(t)
 
-	out, err := execRelocate(t, newDir)
+	out, _, err := execRelocate(t, newDir)
 	if err != nil {
 		t.Fatalf("relocate error: %v\noutput: %s", err, out)
 	}
@@ -369,7 +405,7 @@ func TestRelocateKeepsOldCopyItMayNotRemove(t *testing.T) {
 			setConfig(t, "installCommand", tt.installCommand)
 			tt.sudo(t)
 
-			out, err := execRelocate(t, newDir)
+			out, _, err := execRelocate(t, newDir)
 			if err == nil {
 				t.Errorf("relocate error = nil, want the old copy to fail the command")
 			}
@@ -402,7 +438,7 @@ func TestRelocateUndoesMoveWithSudo(t *testing.T) {
 	setConfig(t, "installCommand", "auto")
 	ran := useTestSudo(t)
 
-	out, err := execRelocate(t, newDir)
+	out, _, err := execRelocate(t, newDir)
 	if err == nil || !strings.HasPrefix(out, "Failed acme/tool: saving history") {
 		t.Fatalf("relocate error = %v, output %q; want the move to fail on History", err, out)
 	}
@@ -415,5 +451,135 @@ func TestRelocateUndoesMoveWithSudo(t *testing.T) {
 	}
 	if _, err := os.Lstat(oldPath); err != nil {
 		t.Errorf("old copy: %v", err)
+	}
+}
+
+// TestRelocateSaysWhatTypingABinarysNameRuns checks that relocate and its dry
+// run say what keeps the Binaries in the new Install directory from being run by
+// name, as notes on stderr or as JSON, and succeed all the same. Two Packages,
+// acme/tool and acme/other, are in the old directory.
+func TestRelocateSaysWhatTypingABinarysNameRuns(t *testing.T) {
+	tests := []struct {
+		name  string
+		flags map[string]string
+		// path holds the directories on PATH, as lookupDirs names them. {{OLD}}
+		// is the old directory.
+		path       []string
+		wantStderr string
+		// wantJSON is what was found, with --format json.
+		wantJSON any
+	}{
+		{name: "on PATH", path: []string{"{{BIN}}", "{{OTHER}}"}},
+		{name: "off PATH", path: []string{"{{OLD}}"}, wantStderr: notOnPathNote},
+		{name: "a Shadowed Binary", path: []string{"{{OTHER}}", "{{BIN}}"}, wantStderr: shadowedNote},
+		{name: "a Shadowed Binary, and another off PATH", path: []string{"{{OTHER}}"}, wantStderr: shadowedNote + notOnPathNote},
+		{name: "dry run on PATH", flags: map[string]string{"dry-run": "true"}, path: []string{"{{OTHER}}", "{{BIN}}"}},
+		{name: "dry run off PATH", flags: map[string]string{"dry-run": "true"}, path: []string{"{{OTHER}}"}, wantStderr: notOnPathNote},
+		{name: "on PATH, as JSON", flags: map[string]string{"format": "json"}, path: []string{"{{BIN}}"}, wantJSON: foundJSON{}},
+		{
+			name: "a Shadowed Binary, and another off PATH, as JSON", flags: map[string]string{"format": "json"}, path: []string{"{{OTHER}}"},
+			wantJSON: foundJSON{Shadowed: []map[string]string{{"installPath": "{{BIN}}/tool", "by": "{{OTHER}}/tool"}}, NotOnPath: []string{"{{BIN}}/other"}},
+		},
+		{
+			name: "dry run off PATH, as JSON", flags: map[string]string{"format": "json", "dry-run": "true"}, path: []string{"{{OTHER}}"},
+			wantJSON: foundJSON{NotOnPath: []string{"{{BIN}}/tool", "{{BIN}}/other"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oldDir, newDir := setupRelocate(t)
+			otherDir := t.TempDir()
+			writeExecutableFile(t, filepath.Join(otherDir, "tool"))
+			var pkgs []history.Package
+			for _, name := range []string{"tool", "other"} {
+				path := filepath.Join(oldDir, name)
+				writeExecutableFile(t, path)
+				pkgs = append(pkgs, newHistoryRecord(name, "acme", name, "v1.0.0", name, name, path))
+			}
+			writeHistoryRecords(t, pkgs)
+			for name, value := range tt.flags {
+				setCommandFlag(t, relocateCmd, name, value)
+			}
+			dirs := lookupDirs{"{{OLD}}": oldDir, "{{BIN}}": newDir, "{{OTHER}}": otherDir}
+			dirs.usePath(tt.path...)
+
+			out, errOut, err := execRelocate(t, newDir)
+			if err != nil {
+				t.Errorf("relocate error = %v, want it to succeed", err)
+			}
+			dirs.assertReport(t, out, errOut, tt.wantStderr, tt.wantJSON)
+		})
+	}
+}
+
+// TestRelocateAgainRepeatsNotesUntilTheyAreFixed checks relocate on a Binary
+// that stays in place.
+func TestRelocateAgainRepeatsNotesUntilTheyAreFixed(t *testing.T) {
+	oldDir, newDir := setupRelocate(t)
+	oldPath, newPath := filepath.Join(oldDir, "tool"), filepath.Join(newDir, "tool")
+	writeExecutableFile(t, oldPath)
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	elsewhere := t.TempDir()
+	writeExecutableFile(t, filepath.Join(elsewhere, "tool"))
+	if _, _, err := execRelocate(t, newDir); err != nil {
+		t.Fatalf("relocate error: %v", err)
+	}
+
+	runs := []struct {
+		path       []string
+		wantStderr string
+	}{
+		{path: nil, wantStderr: "Note: " + newDir + " is not on your PATH; add it to run what is installed there by name\n"},
+		{path: []string{elsewhere, newDir}, wantStderr: "Note: tool on your PATH is " + filepath.Join(elsewhere, "tool") + ", not " + newPath + "\n"},
+		{path: []string{newDir, elsewhere}},
+	}
+	for _, run := range runs {
+		usePath(run.path...)
+
+		out, errOut, err := execRelocate(t, newDir)
+		if err != nil || !strings.HasPrefix(out, "Already in place acme/tool: "+newPath+"\n") {
+			t.Errorf("with PATH %q: relocate error = %v, stdout = %q; want the Binary left in place", run.path, err, out)
+		}
+		if errOut != run.wantStderr {
+			t.Errorf("with PATH %q: stderr = %q, want %q", run.path, errOut, run.wantStderr)
+		}
+	}
+}
+
+// relocate succeeds when the notes are all it cannot write.
+func TestRelocateSucceedsWhenNotesCannotBeWritten(t *testing.T) {
+	oldDir, newDir := setupRelocate(t)
+	oldPath := filepath.Join(oldDir, "tool")
+	writeExecutableFile(t, oldPath)
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+	usePath()
+	var out bytes.Buffer
+	relocateCmd.SetOut(&out)
+	relocateCmd.SetErr(failingWriter{})
+
+	if err := relocateCmd.RunE(relocateCmd, []string{newDir}); err != nil {
+		t.Errorf("relocate error = %v, want it to succeed", err)
+	}
+	if want := "Moved acme/tool: " + oldPath + " -> " + filepath.Join(newDir, "tool") + "\nSet installDir to " + newDir + "\n"; out.String() != want {
+		t.Errorf("stdout = %q, want %q", out.String(), want)
+	}
+}
+
+// An old copy that cannot be deleted and comes first on PATH Shadows the new
+// one. relocate says so beside how to delete it, and fails as it does without
+// the note.
+func TestRelocateNotesOldCopyThatShadowsTheNewOne(t *testing.T) {
+	oldPath, newDir := setupReadOnlyOldCopy(t)
+	usePath(filepath.Dir(oldPath), newDir)
+
+	out, errOut, err := execRelocate(t, newDir)
+	if err == nil || err.Error() != "some binaries were not relocated" {
+		t.Errorf("relocate error = %v, want the old copy to fail the command", err)
+	}
+	if !strings.Contains(out, "\n  remove it yourself: sudo rm "+oldPath+"\n") {
+		t.Errorf("stdout does not say how to delete the old copy:\n%s", out)
+	}
+	if want := "Note: tool on your PATH is " + oldPath + ", not " + filepath.Join(newDir, "tool") + "\n"; errOut != want {
+		t.Errorf("stderr = %q, want %q", errOut, want)
 	}
 }

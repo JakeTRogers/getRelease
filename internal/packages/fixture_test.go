@@ -15,6 +15,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
 )
 
 // testNow is what the one injected clock reads in every test.
@@ -170,6 +171,9 @@ type fixture struct {
 	cfg Config
 	// binDir is the Install directory.
 	binDir string
+	// path holds the directories on PATH, first to last: the Install
+	// directory, unless a test changes it.
+	path []string
 	// events are the events reported so far.
 	events []Event
 }
@@ -191,6 +195,7 @@ func newFixture(t *testing.T) *fixture {
 		Arch:        "amd64",
 		Formats:     []string{"tar.gz", "zip"},
 	}
+	f.path = []string{f.binDir}
 	h, err := history.Open(f.historyPath, history.WithClock(clock))
 	if err != nil {
 		t.Fatalf("open History: %v", err)
@@ -205,6 +210,7 @@ func (f *fixture) manager() *Manager {
 		Client:    f.github.client,
 		Prompts:   f.prompts,
 		Installer: copyInstaller{},
+		Path:      lookuptest.Path(f.path...),
 		History:   f.history,
 		Now:       clock,
 		Config:    f.cfg,
