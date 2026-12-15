@@ -35,7 +35,8 @@ func TestDefaultInstallCommand(t *testing.T) {
 			oldPath := filepath.Join(t.TempDir(), "tool")
 			writeExecutableFile(t, oldPath)
 			writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "cli", "tool", "v1.0.0", "tool_linux_amd64", "tool", oldPath)})
-			return execRelocate(t, binDir)
+			out, _, err := execRelocate(t, binDir)
+			return out, err
 		}},
 	}
 	for _, command := range commands {

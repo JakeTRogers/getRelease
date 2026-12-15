@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
 )
 
 type fakeReleaseClient struct {
@@ -131,16 +133,63 @@ func useSudo(sudo install.Sudo) {
 // useTestCommandDeps, and after setTestConfig, which puts the Install directory
 // on PATH.
 func usePath(dirs ...string) {
-	systemPath = func() lookup.Path {
-		return lookup.Path{GOOS: "linux", LookPath: func(file string) (string, error) {
-			for _, dir := range dirs {
-				path := filepath.Join(dir, file)
-				if _, err := os.Stat(path); err == nil {
-					return path, nil
-				}
-			}
-			return "", &exec.Error{Name: file, Err: exec.ErrNotFound}
-		}}
+	systemPath = func() lookup.Path { return lookuptest.Path(dirs...) }
+}
+
+// The notes on a Binary named tool that another file Shadows and on the Install
+// directory not being on PATH, with the placeholders of lookupDirs.
+const (
+	shadowedNote  = "Note: tool on your PATH is {{OTHER}}/tool, not {{BIN}}/tool\n"
+	notOnPathNote = "Note: {{BIN}} is not on your PATH; add it to run what is installed there by name\n"
+)
+
+// foundJSON is the part of a command's JSON that a lookup on PATH fills in.
+type foundJSON struct {
+	Shadowed  []map[string]string `json:"shadowed"`
+	NotOnPath []string            `json:"notOnPath"`
+}
+
+// lookupDirs holds the directories of a test of what typing a Binary's name
+// runs, under the placeholders the test's table has for them: {{BIN}} is where
+// the command puts Binaries, and {{OTHER}} holds another file named tool.
+type lookupDirs map[string]string
+
+// usePath has the command under test look Binaries up in the directories that
+// placeholders stand for, first to last.
+func (d lookupDirs) usePath(placeholders ...string) {
+	dirs := make([]string, len(placeholders))
+	for i, placeholder := range placeholders {
+		dirs[i] = d[placeholder]
+	}
+	usePath(dirs...)
+}
+
+// assertReport checks what a command that wrote stdout and stderr said about
+// its Binaries: wantStderr is all of stderr, and no note is on stdout. wantJSON
+// is what stdout holds as JSON, as a foundJSON or a slice of them, or nil when
+// stdout is text.
+func (d lookupDirs) assertReport(t *testing.T, stdout, stderr, wantStderr string, wantJSON any) {
+	t.Helper()
+
+	for placeholder, dir := range d {
+		stdout = strings.ReplaceAll(stdout, dir, placeholder)
+		stderr = strings.ReplaceAll(stderr, dir, placeholder)
+	}
+	if stderr != wantStderr {
+		t.Errorf("stderr =\n%s\nwant\n%s", stderr, wantStderr)
+	}
+	if strings.Contains(stdout, "Note:") {
+		t.Errorf("stdout =\n%s\nwant no note", stdout)
+	}
+	if wantJSON == nil {
+		return
+	}
+	got := reflect.New(reflect.TypeOf(wantJSON))
+	if err := json.Unmarshal([]byte(stdout), got.Interface()); err != nil {
+		t.Fatalf("stdout is not the JSON wanted: %v\n%s", err, stdout)
+	}
+	if found := got.Elem().Interface(); !reflect.DeepEqual(found, wantJSON) {
+		t.Errorf("JSON found %+v, want %+v", found, wantJSON)
 	}
 }
 

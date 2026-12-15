@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -19,11 +20,13 @@ type Path struct {
 	GOOS string
 	// LookPath finds a command on PATH, as exec.LookPath does.
 	LookPath func(file string) (string, error)
+	// Dirs are the entries of PATH, first to last.
+	Dirs []string
 }
 
 // SystemPath returns the PATH of the system getRelease runs on.
 func SystemPath() Path {
-	return Path{GOOS: runtime.GOOS, LookPath: exec.LookPath}
+	return Path{GOOS: runtime.GOOS, LookPath: exec.LookPath, Dirs: filepath.SplitList(os.Getenv("PATH"))}
 }
 
 // Shadowed is a Binary whose name leads to a different file on PATH.
@@ -40,8 +43,10 @@ type Shadowed struct {
 type Findings struct {
 	// Shadowed are the Binaries whose name leads to a different file.
 	Shadowed []Shadowed
-	// NotOnPath are the install paths of the Binaries whose name leads to
-	// nothing.
+	// NotOnPath are the install paths of the Binaries that are not on PATH.
+	// Check lists those whose name leads to nothing. A caller that uses Lacks
+	// instead lists those that would be in a directory PATH lacks, whatever
+	// their names lead to.
 	NotOnPath []string
 }
 
@@ -74,6 +79,38 @@ func (p Path) Check(installPaths []string) Findings {
 		f.Shadowed = append(f.Shadowed, Shadowed{Name: name, InstallPath: installPath, By: by})
 	}
 	return f
+}
+
+// Lacks reports whether dir, an absolute path, is not on PATH. It is for a
+// directory that Binaries are still to be put in, when there is nothing for
+// Check to look up. A directory that can be examined is compared with those on
+// PATH, so a link to it counts. One that cannot be, such as one that does not
+// exist yet, can only be compared by its path.
+func (p Path) Lacks(dir string) bool {
+	want, err := os.Stat(dir)
+	examined := err == nil
+	return !slices.ContainsFunc(p.Dirs, func(entry string) bool {
+		// An entry that is empty or relative is another directory each time
+		// the current one changes.
+		if !filepath.IsAbs(entry) {
+			return false
+		}
+		if examined {
+			found, err := os.Stat(entry)
+			return err == nil && os.SameFile(want, found)
+		}
+		return p.samePath(dir, entry)
+	})
+}
+
+// samePath reports whether a and b are the same path, which on Windows they are
+// whatever their case.
+func (p Path) samePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if p.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // command returns what the user types to run the file at installPath: its name,

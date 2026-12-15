@@ -6,7 +6,6 @@ import (
 	"compress/gzip"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,7 +15,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
-	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
 )
 
 // testNow is what the one injected clock reads in every test.
@@ -211,22 +210,12 @@ func (f *fixture) manager() *Manager {
 		Client:    f.github.client,
 		Prompts:   f.prompts,
 		Installer: copyInstaller{},
-		Path:      lookup.Path{GOOS: "linux", LookPath: f.lookPath},
+		Path:      lookuptest.Path(f.path...),
 		History:   f.history,
 		Now:       clock,
 		Config:    f.cfg,
 		Events:    func(e Event) { f.events = append(f.events, e) },
 	})
-}
-
-// lookPath finds a command in f.path.
-func (f *fixture) lookPath(file string) (string, error) {
-	for _, dir := range f.path {
-		if path := filepath.Join(dir, file); exists(path) {
-			return path, nil
-		}
-	}
-	return "", &exec.Error{Name: file, Err: exec.ErrNotFound}
 }
 
 // serve makes host-independent owner/repo offer releases, most recent first.

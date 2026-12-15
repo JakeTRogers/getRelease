@@ -1,11 +1,13 @@
 package lookup
 
 import (
+	"cmp"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -161,7 +163,70 @@ func TestCheckLooksUpTheNameTheUserTypes(t *testing.T) {
 	}
 }
 
-// TestSystemPath checks Check against the real lookup. It is the one test that
+// TestLacks checks whether a directory counts as being on PATH. In each test
+// bin and other exist, link leads to bin, and new does not exist.
+func TestLacks(t *testing.T) {
+	t.Parallel()
+
+	// No file system takes a name this long, so looking at it fails with an
+	// error other than that it does not exist.
+	unexaminable := strings.Repeat("x", 300)
+	tests := []struct {
+		name string
+		goos string
+		// dir is the directory asked about, and entries are the entries of
+		// PATH. DIR in either stands for the test's own directory, and CWD for
+		// the current one.
+		dir     string
+		entries []string
+		want    bool
+	}{
+		{name: "an empty PATH", dir: "DIR/bin", want: true},
+		{name: "only other directories", dir: "DIR/bin", entries: []string{"DIR/other", "DIR/gone"}, want: true},
+		{name: "the directory", dir: "DIR/bin", entries: []string{"DIR/other", "DIR/bin"}},
+		{name: "a link to the directory", dir: "DIR/bin", entries: []string{"DIR/link"}},
+		{name: "the directory a link leads to", dir: "DIR/link", entries: []string{"DIR/bin"}},
+		{name: "a directory that does not exist yet", dir: "DIR/new", entries: []string{"DIR/bin", "DIR/new"}},
+		{name: "a directory that does not exist yet, spelled another way", dir: "DIR/new", entries: []string{"DIR/bin/..//new/"}},
+		{name: "a directory that does not exist yet, off PATH", dir: "DIR/new", entries: []string{"DIR/bin", "DIR/newer"}, want: true},
+		{name: "a directory that does not exist yet, in another case", dir: "DIR/new", entries: []string{"DIR/NEW"}, want: true},
+		{name: "a directory that does not exist yet, in another case on Windows", goos: "windows", dir: "DIR/new", entries: []string{"DIR/NEW"}},
+		{name: "relative and empty entries that lead to the directory", dir: "CWD", entries: []string{".", ""}, want: true},
+		{name: "relative and empty entries, before a directory that does not exist yet", dir: "DIR/new", entries: []string{"new", "", "DIR/new"}},
+		{name: "a directory that cannot be examined, off PATH", dir: "DIR/" + unexaminable, entries: []string{"DIR/bin"}, want: true},
+		{name: "a directory that cannot be examined, on PATH", dir: "DIR/" + unexaminable, entries: []string{"DIR/bin", "DIR/" + unexaminable + "/"}},
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			for _, name := range []string{"bin", "other"} {
+				if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := symlink(filepath.Join(dir, "bin"), filepath.Join(dir, "link")); err != nil {
+				t.Fatal(err)
+			}
+			placeholders := strings.NewReplacer("DIR", dir, "CWD", cwd)
+			path := Path{GOOS: cmp.Or(tt.goos, "linux")}
+			for _, entry := range tt.entries {
+				path.Dirs = append(path.Dirs, placeholders.Replace(entry))
+			}
+
+			if got := path.Lacks(placeholders.Replace(tt.dir)); got != tt.want {
+				t.Errorf("Lacks() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestSystemPath checks Check and Lacks against the real PATH. It is the one test that
 // sets PATH.
 func TestSystemPath(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -190,8 +255,12 @@ func TestSystemPath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("PATH", strings.Join(tt.path, string(filepath.ListSeparator)))
 
-			if got := SystemPath().Check([]string{installPath}); !reflect.DeepEqual(got, tt.want) {
+			path := SystemPath()
+			if got := path.Check([]string{installPath}); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("Check() = %+v, want %+v", got, tt.want)
+			}
+			if got, want := path.Lacks(bin), !slices.Contains(tt.path, bin); got != want {
+				t.Errorf("Lacks(%q) = %v, want %v", bin, got, want)
 			}
 		})
 	}

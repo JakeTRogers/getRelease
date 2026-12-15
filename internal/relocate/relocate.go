@@ -3,7 +3,8 @@
 // there, records the new path in History and removes the old copy. It writes
 // no output and reads nothing but what a Relocation is given: it reports
 // each Binary's result as it is produced, and returns the whole Result,
-// which says whether the configured Install directory may now change.
+// which says whether the configured Install directory may now change and which
+// Binaries in the new one cannot be run by name.
 package relocate
 
 import (
@@ -17,6 +18,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
@@ -31,6 +33,9 @@ type Relocation struct {
 	// copy whose move could not be recorded. install.Remover does it by the
 	// sudo rule.
 	Remove func(path string) error
+	// Path is the PATH that the Binaries in the new Install directory, or in
+	// a dry run that directory, are looked up on.
+	Path lookup.Path
 	// InstallDir is the new Install directory, as an absolute path.
 	InstallDir string
 	// DryRun reports what a Relocation would do and changes nothing.
@@ -84,6 +89,12 @@ func (s Status) needsAttention() bool {
 	return s.blocks() || s == RemoveFailed
 }
 
+// inInstallDir reports whether a Binary with this Status is in the new Install
+// directory, or would be had this not been a dry run.
+func (s Status) inInstallDir() bool {
+	return s == Moved || s == RemoveFailed || s == InPlace || s == WouldMove
+}
+
 // BinaryResult is what a Relocation did with one Binary.
 type BinaryResult struct {
 	// Host, Owner and Repo name the Binary's Package. Host is never empty.
@@ -123,6 +134,11 @@ type Result struct {
 	// Binaries holds the result for every Binary in History, in recorded
 	// order.
 	Binaries []BinaryResult
+	// Lookup is what keeps the Binaries in the new Install directory from
+	// being run by name: those that are Shadowed or not on PATH. A dry run
+	// looks only for that directory on PATH: without it, every Binary that
+	// would be there is not on PATH, and none is ever Shadowed.
+	Lookup lookup.Findings
 }
 
 // InstallDirMayChange reports whether the configured Install directory should
@@ -134,6 +150,19 @@ func (r Result) InstallDirMayChange() bool {
 // NeedsAttention reports whether any Binary needs the user to act.
 func (r Result) NeedsAttention() bool {
 	return slices.ContainsFunc(r.Binaries, func(b BinaryResult) bool { return b.Status.needsAttention() })
+}
+
+// pathsInInstallDir returns the paths of the Binaries that are in the new
+// Install directory, or would be after a dry run. A file that several Packages
+// share is in it once.
+func (r Result) pathsInInstallDir() []string {
+	var paths []string
+	for _, b := range r.Binaries {
+		if b.Status.inInstallDir() && !slices.Contains(paths, b.To) {
+			paths = append(paths, b.To)
+		}
+	}
+	return paths
 }
 
 // Run performs the Relocation. The error it returns is one that stops the
@@ -156,7 +185,24 @@ func (r Relocation) Run() (Result, error) {
 			}
 		}
 	}
+	// A later move can remove the file that Shadowed an earlier Binary, so
+	// nothing is looked up before every move is over.
+	result.Lookup = r.lookUp(result.pathsInInstallDir())
 	return result, nil
+}
+
+// lookUp returns what keeps the Binaries at installPaths, in the new Install
+// directory, from being run by name. In a dry run they are not all there to
+// look up yet, so it only finds out whether that directory is on PATH.
+func (r Relocation) lookUp(installPaths []string) lookup.Findings {
+	switch {
+	case !r.DryRun:
+		return r.Path.Check(installPaths)
+	case r.Path.Lacks(r.InstallDir):
+		return lookup.Findings{NotOnPath: installPaths}
+	default:
+		return lookup.Findings{}
+	}
 }
 
 // prepareInstallDir makes sure the new Install directory is a directory,

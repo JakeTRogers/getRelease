@@ -181,6 +181,13 @@ func (r *liveReport) printfTo(w io.Writer, format string, args ...any) {
 	}
 }
 
+// print writes each line to w, keeping the first error.
+func (r *liveReport) print(w io.Writer, lines ...string) {
+	for _, line := range lines {
+		r.printfTo(w, "%s\n", line)
+	}
+}
+
 // finish ends the report: as JSON it writes view, and as text it calls text
 // to write whatever closes the report. It returns the first error writing any
 // of the report.

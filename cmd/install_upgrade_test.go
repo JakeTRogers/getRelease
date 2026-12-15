@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -148,26 +147,16 @@ func TestUpgradeEndToEnd(t *testing.T) {
 // notes on stderr or as JSON, and succeed all the same. Two Packages, cli/tool
 // and cli/other, are at v1.0.0 in the Install directory, and v2.0.0 is out.
 func TestInstallAndUpgradeSayWhatTypingABinarysNameRuns(t *testing.T) {
-	const (
-		shadowedNote  = "Note: tool on your PATH is {{OTHER}}/tool, not {{BIN}}/tool\n"
-		notOnPathNote = "Note: {{BIN}} is not on your PATH; add it to run what is installed there by name\n"
-	)
-	// found is the part of a JSON Outcome that a lookup on PATH fills in.
-	type found struct {
-		Shadowed  []map[string]string `json:"shadowed"`
-		NotOnPath []string            `json:"notOnPath"`
-	}
 	tests := []struct {
 		name    string
 		upgrade bool
 		args    []string
 		flags   map[string]string
-		// path holds the directories on PATH: BIN is the Install directory,
-		// and OTHER holds another file named tool.
+		// path holds the directories on PATH, as lookupDirs names them.
 		path       []string
 		wantStderr string
 		// wantJSON is what each Outcome found, with --format json.
-		wantJSON []found
+		wantJSON any
 	}{
 		{name: "install of a Shadowed Binary", args: []string{"cli/tool"}, path: []string{"{{OTHER}}", "{{BIN}}"}, wantStderr: shadowedNote},
 		{name: "install of a Shadowed Binary off PATH", args: []string{"cli/tool"}, path: []string{"{{OTHER}}"}, wantStderr: shadowedNote},
@@ -180,11 +169,11 @@ func TestInstallAndUpgradeSayWhatTypingABinarysNameRuns(t *testing.T) {
 		{name: "upgrade --all off PATH", upgrade: true, flags: map[string]string{"all": "true"}, wantStderr: notOnPathNote},
 		{
 			name: "install as JSON", args: []string{"cli/tool"}, flags: map[string]string{"format": "json"}, path: []string{"{{OTHER}}", "{{BIN}}"},
-			wantJSON: []found{{Shadowed: []map[string]string{{"installPath": "{{BIN}}/tool", "by": "{{OTHER}}/tool"}}}},
+			wantJSON: []foundJSON{{Shadowed: []map[string]string{{"installPath": "{{BIN}}/tool", "by": "{{OTHER}}/tool"}}}},
 		},
 		{
 			name: "upgrade --all as JSON", upgrade: true, flags: map[string]string{"all": "true", "format": "json"},
-			wantJSON: []found{{NotOnPath: []string{"{{BIN}}/tool"}}, {NotOnPath: []string{"{{BIN}}/other"}}},
+			wantJSON: []foundJSON{{NotOnPath: []string{"{{BIN}}/tool"}}, {NotOnPath: []string{"{{BIN}}/other"}}},
 		},
 	}
 	for _, tt := range tests {
@@ -202,33 +191,14 @@ func TestInstallAndUpgradeSayWhatTypingABinarysNameRuns(t *testing.T) {
 				pkgs = append(pkgs, newHistoryRecord(repo, "cli", repo, "v1.0.0", "tool_linux_amd64", repo, path))
 			}
 			writeHistoryRecords(t, pkgs)
-			placeholders := strings.NewReplacer("{{BIN}}", binDir, "{{OTHER}}", otherDir)
-			var dirs []string
-			for _, dir := range tt.path {
-				dirs = append(dirs, placeholders.Replace(dir))
-			}
-			usePath(dirs...)
+			dirs := lookupDirs{"{{BIN}}": binDir, "{{OTHER}}": otherDir}
+			dirs.usePath(tt.path...)
 
 			out, errOut, err := runCommand(t, tt.upgrade, tt.args, tt.flags)
 			if err != nil {
 				t.Fatalf("error = %v, want the command to succeed", err)
 			}
-			if want := placeholders.Replace(tt.wantStderr); errOut != want {
-				t.Errorf("stderr =\n%s\nwant\n%s", errOut, want)
-			}
-			if strings.Contains(out, "Note:") {
-				t.Errorf("stdout =\n%s\nwant no note", out)
-			}
-			if tt.wantJSON == nil {
-				return
-			}
-			var got []found
-			if err := json.Unmarshal([]byte(strings.NewReplacer(binDir, "{{BIN}}", otherDir, "{{OTHER}}").Replace(out)), &got); err != nil {
-				t.Fatalf("output is not a JSON array: %v\n%s", err, out)
-			}
-			if !reflect.DeepEqual(got, tt.wantJSON) {
-				t.Errorf("JSON Outcomes found %+v, want %+v", got, tt.wantJSON)
-			}
+			dirs.assertReport(t, out, errOut, tt.wantStderr, tt.wantJSON)
 		})
 	}
 }

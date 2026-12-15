@@ -154,5 +154,9 @@ If a binary is `failed`, the exit status is 1. No JSON is printed if the [whole 
 | `installDir` | The new directory |
 | `installDirUpdated` | Whether the `installDir` setting was changed to it |
 | `binaries` | One entry for each binary, with its `package`, `binary`, `from`, `to` and `status`. When the status is `invalid`, `failed` or `remove-failed`, `error` says why. When it's `remove-failed`, `hint` is a command that finishes the job, except on Windows |
+| `shadowed` | The binaries in the new directory whose name [runs another file](installing.md#another-file-comes-first): the `installPath` of each, and the file that runs instead in `by`. Left out when there are none, and always with `--dry-run` |
+| `notOnPath` | Paths of the binaries in the new directory whose name [isn't found](installing.md#the-directory-isnt-on-your-path) on your `PATH`. With `--dry-run`, if that directory isn't on your `PATH`, the path each binary would have there. Left out when there are none |
+
+A file that several packages share is listed once in `shadowed` and `notOnPath`.
 
 `status` is `moved`, `would-move` (with `--dry-run`), `in-place`, `missing`, `conflict`, `invalid`, `failed` or `remove-failed`. [When something is in the way](upgrades.md#when-something-is-in-the-way) explains the last four.

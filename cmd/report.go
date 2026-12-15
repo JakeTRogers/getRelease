@@ -147,13 +147,6 @@ func unchangedMessage(o packages.Outcome) string {
 	}
 }
 
-// print writes each line to w, keeping the first error.
-func (r *reporter) print(w io.Writer, lines ...string) {
-	for _, line := range lines {
-		r.printfTo(w, "%s\n", line)
-	}
-}
-
 // finish ends the report of a run that produced outcomes: it writes them as
 // a JSON array, or sums up upgrade --all as text. It returns the error the
 // command ends with: the first error writing any of the report but the

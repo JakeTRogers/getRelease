@@ -7,12 +7,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
 )
 
 const script = "#!/bin/sh\nexit 0\n"
@@ -21,14 +24,20 @@ const script = "#!/bin/sh\nexit 0\n"
 // old directory the recorded Binaries live in, and a new Install directory
 // that does not exist yet.
 type fixture struct {
-	t           *testing.T
-	oldDir      string
-	newDir      string
+	t      *testing.T
+	oldDir string
+	newDir string
+	// otherDir is for files getRelease did not install. It does not exist
+	// yet either.
+	otherDir    string
 	historyPath string
 	// installer and remove are what the Relocation is given: a copying
 	// installer and os.Remove unless a test replaces them.
 	installer install.Installer
 	remove    func(path string) error
+	// path holds the directories on PATH, first to last: the new Install
+	// directory, unless a test changes it.
+	path []string
 	// reported are the results reported while the Relocation ran.
 	reported []BinaryResult
 }
@@ -40,16 +49,19 @@ func newFixture(t *testing.T) *fixture {
 		t:           t,
 		oldDir:      filepath.Join(root, "old"),
 		newDir:      filepath.Join(root, "new"),
+		otherDir:    filepath.Join(root, "other"),
 		historyPath: filepath.Join(root, "data", "history.json"),
 		installer:   &install.CopyInstaller{},
 		remove:      os.Remove,
+		path:        []string{filepath.Join(root, "new")},
 	}
 }
 
-// old returns the path of name in the old directory, and new its path in the
-// new Install directory.
-func (f *fixture) old(name string) string { return filepath.Join(f.oldDir, name) }
-func (f *fixture) new(name string) string { return filepath.Join(f.newDir, name) }
+// old returns the path of name in the old directory, new its path in the new
+// Install directory and other its path in the directory of other files.
+func (f *fixture) old(name string) string   { return filepath.Join(f.oldDir, name) }
+func (f *fixture) new(name string) string   { return filepath.Join(f.newDir, name) }
+func (f *fixture) other(name string) string { return filepath.Join(f.otherDir, name) }
 
 // record writes pkgs as the History file.
 func (f *fixture) record(pkgs ...history.Package) {
@@ -79,6 +91,7 @@ func (f *fixture) relocate(dryRun bool) (Result, error) {
 		History:    h,
 		Installer:  f.installer,
 		Remove:     f.remove,
+		Path:       lookuptest.Path(f.path...),
 		InstallDir: f.newDir,
 		DryRun:     dryRun,
 		Report:     func(b BinaryResult) { f.reported = append(f.reported, b) },
@@ -849,4 +862,291 @@ func TestRunFailsBinaryWhoseInstallerLeavesNoNewCopy(t *testing.T) {
 	assertExists(t, f.old("tool"), true)
 	f.assertRecorded(f.old("tool"))
 	assertBlocked(t, result)
+}
+
+// TestRunSaysWhatTypingABinarysNameRuns checks that the Binaries that are in
+// the new Install directory when a Relocation ends are looked up on PATH, and
+// no others.
+func TestRunSaysWhatTypingABinarysNameRuns(t *testing.T) {
+	t.Parallel()
+
+	// recorded puts the Binary tool at path and in History, and another file
+	// named tool in otherDir, which comes first on PATH.
+	recorded := func(t *testing.T, f *fixture, path string) {
+		writeBinary(t, path)
+		f.record(pkg("acme", "tool", "tool", path))
+		writeBinary(t, f.other("tool"))
+		f.path = []string{f.otherDir, f.newDir}
+	}
+	shadowedBy := func(by func(f *fixture) string) func(*fixture) lookup.Findings {
+		return func(f *fixture) lookup.Findings {
+			return lookup.Findings{Shadowed: []lookup.Shadowed{{Name: "tool", InstallPath: f.new("tool"), By: by(f)}}}
+		}
+	}
+	byOther := shadowedBy(func(f *fixture) string { return f.other("tool") })
+	nothing := func(*fixture) lookup.Findings { return lookup.Findings{} }
+
+	tests := []struct {
+		name string
+		// arrange sets up History, the files on disk and PATH.
+		arrange      func(t *testing.T, f *fixture)
+		wantStatuses []Status
+		want         func(f *fixture) lookup.Findings
+	}{
+		{
+			name:         "moved, and another file comes first",
+			arrange:      func(t *testing.T, f *fixture) { recorded(t, f, f.old("tool")) },
+			wantStatuses: []Status{Moved},
+			want:         byOther,
+		},
+		{
+			name: "moved off PATH, where another file is",
+			arrange: func(t *testing.T, f *fixture) {
+				recorded(t, f, f.old("tool"))
+				f.path = []string{f.otherDir}
+			},
+			wantStatuses: []Status{Moved},
+			want:         byOther,
+		},
+		{
+			name: "moved to a directory on PATH",
+			arrange: func(t *testing.T, f *fixture) {
+				recorded(t, f, f.old("tool"))
+				f.path = []string{f.newDir, f.otherDir}
+			},
+			wantStatuses: []Status{Moved},
+			want:         nothing,
+		},
+		{
+			name:         "already in place, and another file comes first",
+			arrange:      func(t *testing.T, f *fixture) { recorded(t, f, f.new("tool")) },
+			wantStatuses: []Status{InPlace},
+			want:         byOther,
+		},
+		{
+			name: "the old copy cannot be removed, and comes first",
+			arrange: func(t *testing.T, f *fixture) {
+				recorded(t, f, f.old("tool"))
+				f.remove = func(string) error { return fs.ErrPermission }
+				f.path = []string{f.oldDir, f.newDir}
+			},
+			wantStatuses: []Status{RemoveFailed},
+			want:         shadowedBy(func(f *fixture) string { return f.old("tool") }),
+		},
+		{
+			name: "a conflict with what is in the new Install directory",
+			arrange: func(t *testing.T, f *fixture) {
+				recorded(t, f, f.old("tool"))
+				writeBinary(t, f.new("tool"))
+			},
+			wantStatuses: []Status{Conflict},
+			want:         nothing,
+		},
+		{
+			name: "missing, where the new Install directory has a file of that name",
+			arrange: func(t *testing.T, f *fixture) {
+				recorded(t, f, f.old("tool"))
+				writeBinary(t, f.new("tool"))
+				if err := os.Remove(f.old("tool")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantStatuses: []Status{Missing},
+			want:         nothing,
+		},
+		{
+			name: "failed, leaving a copy in the new Install directory",
+			arrange: func(t *testing.T, f *fixture) {
+				recorded(t, f, f.old("tool"))
+				f.installer = installerFunc(func(_, target string) error {
+					writeBinary(t, target)
+					return errors.New("installed, and then failed")
+				})
+			},
+			wantStatuses: []Status{Failed},
+			want:         nothing,
+		},
+		{
+			// The second Binary was recorded under another name than its
+			// Install-as name, so its old copy Shadows the first until it
+			// moves too.
+			name: "another file comes first until a later move removes it",
+			arrange: func(t *testing.T, f *fixture) {
+				writeBinary(t, f.old("a/tool"))
+				writeBinary(t, f.old("b/tool"))
+				renamed := pkg("acme", "renamed", "renamed", f.old("b/tool"))
+				f.record(pkg("acme", "tool", "tool", f.old("a/tool")), renamed)
+				f.path = []string{f.old("b"), f.newDir}
+			},
+			wantStatuses: []Status{Moved, Moved},
+			want:         nothing,
+		},
+		{
+			name: "two Binaries moved off PATH",
+			arrange: func(t *testing.T, f *fixture) {
+				writeBinary(t, f.old("tool"))
+				writeBinary(t, f.old("other"))
+				f.record(pkg("acme", "tool", "tool", f.old("tool")), pkg("acme", "other", "other", f.old("other")))
+				f.path = nil
+			},
+			wantStatuses: []Status{Moved, Moved},
+			want: func(f *fixture) lookup.Findings {
+				return lookup.Findings{NotOnPath: []string{f.new("tool"), f.new("other")}}
+			},
+		},
+		{
+			name: "a file that two Packages share, and another file comes first",
+			arrange: func(t *testing.T, f *fixture) {
+				recorded(t, f, f.old("tool"))
+				f.record(sharing(f.old("tool"))...)
+			},
+			wantStatuses: []Status{Moved, Moved},
+			want:         byOther,
+		},
+		{
+			name: "a file that two Packages share, off PATH",
+			arrange: func(t *testing.T, f *fixture) {
+				writeBinary(t, f.new("tool"))
+				f.record(sharing(f.new("tool"))...)
+				f.path = nil
+			},
+			wantStatuses: []Status{InPlace, InPlace},
+			want:         func(f *fixture) lookup.Findings { return lookup.Findings{NotOnPath: []string{f.new("tool")}} },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tt.arrange(t, f)
+
+			result := f.mustRelocate(false)
+
+			if got := statuses(result); !slices.Equal(got, tt.wantStatuses) {
+				t.Errorf("statuses = %v, want %v", got, tt.wantStatuses)
+			}
+			if want := tt.want(f); !reflect.DeepEqual(result.Lookup, want) {
+				t.Errorf("Lookup = %+v, want %+v", result.Lookup, want)
+			}
+		})
+	}
+}
+
+// TestRunDryRunSaysWhetherTheInstallDirIsOnPath checks that a dry run, with no
+// Binaries in the new Install directory to look up yet, looks for the directory
+// itself on PATH, and never reports a Binary as Shadowed.
+func TestRunDryRunSaysWhetherTheInstallDirIsOnPath(t *testing.T) {
+	t.Parallel()
+
+	notOnPath := func(names ...string) func(*fixture) []string {
+		return func(f *fixture) []string {
+			var paths []string
+			for _, name := range names {
+				paths = append(paths, f.new(name))
+			}
+			return paths
+		}
+	}
+	tests := []struct {
+		name string
+		// arrange sets up History, the files on disk and PATH. Nothing is on
+		// PATH until it puts it there.
+		arrange      func(t *testing.T, f *fixture)
+		wantStatuses []Status
+		// wantNotOnPath is all that is found.
+		wantNotOnPath func(f *fixture) []string
+	}{
+		{
+			name: "a directory that does not exist yet",
+			arrange: func(t *testing.T, f *fixture) {
+				writeBinary(t, f.old("tool"))
+				f.record(pkg("acme", "tool", "tool", f.old("tool")))
+			},
+			wantStatuses:  []Status{WouldMove},
+			wantNotOnPath: notOnPath("tool"),
+		},
+		{
+			name: "a directory that cannot be examined, under a regular file",
+			arrange: func(t *testing.T, f *fixture) {
+				writeBinary(t, f.old("tool"))
+				f.record(pkg("acme", "tool", "tool", f.old("tool")))
+				f.newDir = f.old("tool/bin")
+			},
+			wantStatuses:  []Status{WouldMove},
+			wantNotOnPath: notOnPath("tool"),
+		},
+		{
+			name: "a directory with a Binary in it, where another file has its name",
+			arrange: func(t *testing.T, f *fixture) {
+				writeBinary(t, f.old("tool"))
+				writeBinary(t, f.new("other"))
+				f.record(pkg("acme", "tool", "tool", f.old("tool")), pkg("acme", "other", "other", f.new("other")))
+				writeBinary(t, f.other("other"))
+				f.path = []string{f.otherDir}
+			},
+			wantStatuses:  []Status{WouldMove, InPlace},
+			wantNotOnPath: notOnPath("tool", "other"),
+		},
+		{
+			name: "a file that two Packages share",
+			arrange: func(t *testing.T, f *fixture) {
+				writeBinary(t, f.old("tool"))
+				f.record(sharing(f.old("tool"))...)
+			},
+			wantStatuses:  []Status{WouldMove, WouldMove},
+			wantNotOnPath: notOnPath("tool"),
+		},
+		{
+			name: "a directory on PATH that does not exist yet",
+			arrange: func(t *testing.T, f *fixture) {
+				writeBinary(t, f.old("tool"))
+				f.record(pkg("acme", "tool", "tool", f.old("tool")))
+				f.path = []string{f.oldDir, f.newDir}
+			},
+			wantStatuses:  []Status{WouldMove},
+			wantNotOnPath: notOnPath(),
+		},
+		{
+			name: "a directory on PATH through a link, where another file comes first",
+			arrange: func(t *testing.T, f *fixture) {
+				writeBinary(t, f.new("tool"))
+				f.record(pkg("acme", "tool", "tool", f.new("tool")))
+				writeBinary(t, f.other("tool"))
+				link := filepath.Join(t.TempDir(), "link")
+				if err := os.Symlink(f.newDir, link); err != nil {
+					t.Fatal(err)
+				}
+				f.path = []string{f.otherDir, link}
+			},
+			wantStatuses:  []Status{InPlace},
+			wantNotOnPath: notOnPath(),
+		},
+		{
+			name: "no Binary that would be in the directory",
+			arrange: func(t *testing.T, f *fixture) {
+				writeBinary(t, f.old("tool"))
+				writeBinary(t, f.new("tool"))
+				f.record(pkg("acme", "gone", "gone", f.old("gone")), pkg("acme", "tool", "tool", f.old("tool")))
+			},
+			wantStatuses:  []Status{Missing, Conflict},
+			wantNotOnPath: notOnPath(),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.path = nil
+			tt.arrange(t, f)
+
+			result := f.mustRelocate(true)
+
+			if got := statuses(result); !slices.Equal(got, tt.wantStatuses) {
+				t.Errorf("statuses = %v, want %v", got, tt.wantStatuses)
+			}
+			if want := (lookup.Findings{NotOnPath: tt.wantNotOnPath(f)}); !reflect.DeepEqual(result.Lookup, want) {
+				t.Errorf("Lookup = %+v, want %+v", result.Lookup, want)
+			}
+		})
+	}
 }

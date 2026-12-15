@@ -102,6 +102,10 @@ getRelease relocate ~/.local/bin
 
 It creates the directory if needed. Then, for each binary, it makes a copy there with the current [`installCommand`](configuration.md#when-sudo-is-used), updates history, and deletes the old copy, with `sudo` [if it has to](configuration.md#deleting-with-sudo). Nothing is downloaded. It reports on each binary, as JSON with `--format json`.
 
+When every move is over, `relocate` looks up on your `PATH` the name of each binary that's now in the new directory, including any that were there already. It prints the same notes as an install when a name [runs another file, or none](installing.md#when-another-file-runs-or-none). An old copy that couldn't be deleted counts as another file. The notes don't change the exit status.
+
+With `--dry-run`, it only checks whether the new directory is on your `PATH`, and prints [the note about that](installing.md#the-directory-isnt-on-your-path) if it isn't. It can't tell you yet whether another file would run instead.
+
 If you've set an `installCommand` of your own that uses `sudo`, and the new directory doesn't need it, run `getRelease config reset installCommand` first.
 
 ### When something is in the way
