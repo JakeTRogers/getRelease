@@ -90,9 +90,10 @@ func TestLoggedWarningsAreColoredInATerminal(t *testing.T) {
 	}
 }
 
-// TestVerboseInstallPrintsNoLogRecord checks that the log an install writes is
-// debug records, which only -vv shows.
-func TestVerboseInstallPrintsNoLogRecord(t *testing.T) {
+// TestVerboseInstall checks that -v adds the details of each step of an install
+// to stdout and nothing to stderr, and that the log, which is debug records,
+// comes with -vv.
+func TestVerboseInstall(t *testing.T) {
 	for _, tt := range []struct {
 		verbose string
 		want    []string
@@ -105,9 +106,12 @@ func TestVerboseInstallPrintsNoLogRecord(t *testing.T) {
 			useTestCommandDeps(t, latestV2Client(t))
 			setTestConfig(t, t.TempDir(), t.TempDir())
 
-			_, errOut, err := runCommand(t, false, []string{"cli/tool"}, map[string]string{"verbose": tt.verbose})
+			out, errOut, err := runCommand(t, false, []string{"cli/tool"}, map[string]string{"verbose": tt.verbose})
 			if err != nil {
 				t.Fatalf("runRoot() error: %v", err)
+			}
+			if want := "\n  Release: v2.0.0\n  -> tool_linux_amd64 (0 B, auto-selected, single match)\n"; !strings.Contains(out, want) {
+				t.Errorf("stdout =\n%s\nwant it to hold %s", out, want)
 			}
 			if tt.want == nil && errOut != "" {
 				t.Errorf("stderr = %q, want no log record", errOut)

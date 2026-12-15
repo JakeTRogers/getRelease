@@ -3,6 +3,8 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,155 +20,471 @@ func toolOutcome(kind packages.Kind) packages.Outcome {
 	return packages.Outcome{Kind: kind, Host: "github.com", Owner: "cli", Repo: "tool", From: "v1.0.0"}
 }
 
-func TestReporterWritesEachEventAsText(t *testing.T) {
-	t.Parallel()
-
-	release := &github.Release{TagName: "v1.2.3", Name: "Tool 1.2.3"}
-	installed := toolOutcome(packages.Installed)
-	installed.Release = release
-	installed.Binaries = []history.Binary{{Name: "tool", InstalledAs: "tool", InstallPath: "/bin/tool"}, {Name: "toolctl", InstalledAs: "toolctl", InstallPath: "/bin/toolctl"}}
-	installed.Untracked = []string{"/bin/old"}
-
-	r := &reporter{out: &bytes.Buffer{}, errOut: &bytes.Buffer{}, heading: installHeading}
-	for _, e := range []packages.Event{
-		{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool", RequestedTag: "1.2.3"},
-		{Kind: packages.EventPinLevel, PinLevel: history.PinMinor, PinRange: "within v1.2.x"},
-		{Kind: packages.EventRelease, Release: release, RequestedTag: "1.2.3", Skipped: &packages.Skipped{Tag: "v1.3.0", AgeDays: 2, CooldownDays: 10}},
-		{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, AssetChoice: packages.OnlyMatch},
-		{Kind: packages.EventDownloading, Asset: github.Asset{Name: "tool.tar.gz"}},
-		{Kind: packages.EventDownloaded, Path: "/work/tool.tar.gz", Size: 20},
-		{Kind: packages.EventExtracted, Path: "/work/extracted"},
-		{Kind: packages.EventInstalling, Binary: installed.Binaries[0]},
-		{Kind: packages.EventRemoved, Path: "/work"},
-		{Kind: packages.EventFinished, Outcome: installed},
-	} {
-		r.event(e)
-	}
-
-	wantOut := `Fetching 1.2.3 release for cli/tool...
-  Pin level: minor (within v1.2.x)
-  tag 1.2.3 not found, using v1.2.3
-  release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3
-  Release: Tool 1.2.3 (v1.2.3)
-  -> tool.tar.gz (2.0 KB, auto-selected, single match)
-Downloading tool.tar.gz...
-  Downloaded 20 B
-  Extracted to /work/extracted
-  Installing tool -> /bin/tool
-  Removed download directory /work
-Installed cli/tool v1.2.3 -> /bin/tool, /bin/toolctl
-Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
-`
-	wantErr := "⚠️ Note: /bin/old from the previous cli/tool install (v1.0.0) is no longer tracked; it was left in place\n"
-	if got := r.out.(*bytes.Buffer).String(); got != wantOut {
-		t.Errorf("stdout =\n%s\nwant\n%s", got, wantOut)
-	}
-	if got := r.errOut.(*bytes.Buffer).String(); got != wantErr {
-		t.Errorf("stderr = %q, want %q", got, wantErr)
-	}
-	if err := r.finish([]packages.Outcome{installed}); err != nil {
-		t.Errorf("finish() error = %v, want none", err)
+// finished returns the Events of a Package of which only o is known.
+func finished(o packages.Outcome) []packages.Event {
+	return []packages.Event{
+		{Kind: packages.EventStarted, Host: o.Host, Owner: o.Owner, Repo: o.Repo, From: o.From},
+		{Kind: packages.EventFinished, Outcome: o},
 	}
 }
 
-func TestReporterWritesEachOutcomeAsText(t *testing.T) {
+// stepsTo returns the Events of an Install or Upgrade to release up to the
+// download of its Asset, as release resolution and the Asset choice report
+// them.
+func stepsTo(release *github.Release, requestedTag string, skipped *packages.Skipped) []packages.Event {
+	return []packages.Event{
+		{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool", From: "v1.0.0", RequestedTag: requestedTag},
+		{Kind: packages.EventPinLevel, PinLevel: history.PinMajor, PinRange: "within v1.x"},
+		{Kind: packages.EventRelease, Host: "github.com", Owner: "cli", Repo: "tool", Release: release, RequestedTag: requestedTag, Skipped: skipped},
+		{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, AssetChoice: packages.Recorded},
+	}
+}
+
+// TestReporterWritesARunAsText checks every line about one Package, by default
+// and with -v.
+func TestReporterWritesARunAsText(t *testing.T) {
 	t.Parallel()
 
-	release := &github.Release{TagName: "v2.0.0", HTMLURL: "https://acme.ghe.com/cli/tool/releases/v2"}
-	with := func(o packages.Outcome, change func(*packages.Outcome)) packages.Outcome {
-		change(&o)
-		return o
+	release := &github.Release{TagName: "v1.2.3", Name: "Tool 1.2.3"}
+	untitled := &github.Release{TagName: "v1.2.3", Name: "v1.2.3"}
+	skipped := &packages.Skipped{Tag: "v1.3.0", AgeDays: 2, CooldownDays: 10}
+	binary := history.Binary{Name: "tool", InstalledAs: "tool", InstallPath: "/bin/tool"}
+	outcome := func(kind packages.Kind, change func(*packages.Outcome)) packages.Event {
+		o := toolOutcome(kind)
+		o.Release = release
+		if change != nil {
+			change(&o)
+		}
+		return packages.Event{Kind: packages.EventFinished, Outcome: o}
 	}
+	downloaded := []packages.Event{
+		{Kind: packages.EventDownloading, Asset: github.Asset{Name: "tool.tar.gz"}},
+		{Kind: packages.EventDownloaded, Path: "/work/tool.tar.gz", Size: 2048},
+		{Kind: packages.EventExtracted, Path: "/work/extracted"},
+	}
+	installing := packages.Event{Kind: packages.EventInstalling, Binary: binary}
+	removed := packages.Event{Kind: packages.EventRemoved, Path: "/work"}
+
 	tests := []struct {
 		name    string
-		outcome packages.Outcome
-		all     bool
-		wantOut string
-		wantErr string
+		opening openingLine
+		dryRun  bool
+		events  []packages.Event
+		want    string
+		// wantVerbose is what -v prints.
+		wantVerbose string
+		wantErr     string
 	}{
 		{
-			name: "upgraded",
-			outcome: with(toolOutcome(packages.Upgraded), func(o *packages.Outcome) {
-				o.Host, o.Release = "acme.ghe.com", release
-			}),
-			wantOut: "Upgraded acme.ghe.com/cli/tool from v1.0.0 to v2.0.0\nReview the release notes: https://acme.ghe.com/cli/tool/releases/v2\n",
+			name:    "Install of a Fallback release",
+			opening: installOpening,
+			events: slices.Concat(stepsTo(release, "", skipped), downloaded, []packages.Event{installing, removed, outcome(packages.Installed, func(o *packages.Outcome) {
+				o.Binaries = []history.Binary{binary, {Name: "toolctl", InstalledAs: "toolctl", InstallPath: "/bin/toolctl"}}
+				o.Untracked = []string{"/bin/old"}
+			})}),
+			want: `🔄 Installing cli/tool v1.2.3
+⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3
+  Downloading tool.tar.gz...
+  Installing tool -> /bin/tool
+📦 Installed cli/tool v1.2.3 -> /bin/tool, /bin/toolctl
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔄 Installing cli/tool v1.2.3
+  Pin level: major (within v1.x)
+⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3
+  Release: Tool 1.2.3 (v1.2.3)
+  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  Downloading tool.tar.gz...
+  Downloaded 2.0 KB
+  Extracted to /work/extracted
+  Installing tool -> /bin/tool
+  Removed download directory /work
+📦 Installed cli/tool v1.2.3 -> /bin/tool, /bin/toolctl
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantErr: "⚠️ Note: /bin/old from the previous cli/tool install (v1.0.0) is no longer tracked; it was left in place\n",
 		},
 		{
-			name: "downloaded",
-			outcome: with(toolOutcome(packages.Downloaded), func(o *packages.Outcome) {
-				o.Release, o.DownloadPath = release, "/work/tool.tar.gz"
-			}),
-			wantOut: "Downloaded to /work/tool.tar.gz\n",
+			name:    "Upgrade to a Release named after its tag",
+			opening: upgradeOpening,
+			events:  slices.Concat(stepsTo(untitled, "", nil), downloaded, []packages.Event{installing, removed, outcome(packages.Upgraded, nil)}),
+			want: `🔄 Upgrading cli/tool to v1.2.3
+  Downloading tool.tar.gz...
+  Installing tool -> /bin/tool
+✅ Upgraded cli/tool from v1.0.0 to v1.2.3
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔄 Upgrading cli/tool to v1.2.3
+  Pin level: major (within v1.x)
+  Release: v1.2.3
+  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  Downloading tool.tar.gz...
+  Downloaded 2.0 KB
+  Extracted to /work/extracted
+  Installing tool -> /bin/tool
+  Removed download directory /work
+✅ Upgraded cli/tool from v1.0.0 to v1.2.3
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
 		},
 		{
-			name: "would upgrade",
-			outcome: with(toolOutcome(packages.WouldUpgrade), func(o *packages.Outcome) {
-				o.Release, o.Asset = &github.Release{TagName: "v2.0.0"}, &github.Asset{DownloadURL: "https://example.invalid/tool"}
-			}),
-			wantOut: "Would upgrade cli/tool from v1.0.0 to v2.0.0\nDownload URL: https://example.invalid/tool\nReview the release notes: https://github.com/cli/tool/releases/tag/v2.0.0\n",
+			name:    "download of a tag found under another spelling",
+			opening: downloadOpening,
+			events:  slices.Concat(stepsTo(release, "1.2.3", nil), downloaded, []packages.Event{outcome(packages.Downloaded, func(o *packages.Outcome) { o.DownloadPath = "/work/tool.tar.gz" })}),
+			want: `🔄 Downloading cli/tool v1.2.3
+  Downloading tool.tar.gz...
+📥 Downloaded to /work/tool.tar.gz
+`,
+			wantVerbose: `🔄 Downloading cli/tool v1.2.3
+  Pin level: major (within v1.x)
+  tag 1.2.3 not found, using v1.2.3
+  Release: Tool 1.2.3 (v1.2.3)
+  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  Downloading tool.tar.gz...
+  Downloaded 2.0 KB
+  Extracted to /work/extracted
+📥 Downloaded to /work/tool.tar.gz
+`,
 		},
 		{
-			name:    "unchanged, already newest",
-			outcome: with(toolOutcome(packages.Unchanged), func(o *packages.Outcome) { o.Reason = packages.AlreadyNewest }),
-			wantOut: "Already at the latest release (v1.0.0)\n",
+			name:   "dry run",
+			dryRun: true,
+			events: append(stepsTo(release, "", nil), outcome(packages.WouldUpgrade, func(o *packages.Outcome) {
+				o.Asset = &github.Asset{DownloadURL: "https://example.invalid/tool"}
+			})),
+			want: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
+  Pin level: major (within v1.x)
+  Release: Tool 1.2.3 (v1.2.3)
+  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  Download URL: https://example.invalid/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
 		},
 		{
-			name: "unchanged, would downgrade",
-			outcome: with(toolOutcome(packages.Unchanged), func(o *packages.Outcome) {
-				o.Reason, o.Latest = packages.WouldDowngrade, "v0.9.0"
-			}),
-			wantOut: "Installed v1.0.0 is newer than the latest release (v0.9.0); not downgrading\n",
+			name:   "dry run with a Fallback release",
+			dryRun: true,
+			events: append(stepsTo(untitled, "", skipped), outcome(packages.WouldUpgrade, func(o *packages.Outcome) {
+				o.Asset = &github.Asset{DownloadURL: "https://example.invalid/tool"}
+			})),
+			want: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
+⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
+  Pin level: major (within v1.x)
+⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3
+  Release: v1.2.3
+  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  Download URL: https://example.invalid/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
 		},
 		{
-			name: "unchanged, blocked by the Cooldown",
-			outcome: with(toolOutcome(packages.Unchanged), func(o *packages.Outcome) {
+			name:    "unchanged, with a Pin level",
+			opening: upgradeOpening,
+			events: append(stepsTo(nil, "", nil)[:2], outcome(packages.Unchanged, func(o *packages.Outcome) {
+				o.Release, o.Reason = nil, packages.Pinned
+			})),
+			want:        "🔒 cli/tool: staying at v1.0.0, nothing newer within the Pin level\n",
+			wantVerbose: "🔒 cli/tool: staying at v1.0.0, nothing newer within the Pin level\n",
+		},
+		{
+			// The error itself is the command's, which Execute prints.
+			name:    "failed with the download left on disk",
+			opening: upgradeOpening,
+			events: slices.Concat(stepsTo(untitled, "", nil)[2:], downloaded, []packages.Event{installing, outcome(packages.Failed, func(o *packages.Outcome) {
+				o.DownloadPath, o.Err = "/work/tool.tar.gz", errors.New("boom")
+			})}),
+			want: `🔄 Upgrading cli/tool to v1.2.3
+  Downloading tool.tar.gz...
+  Installing tool -> /bin/tool
+  The download was kept in /work
+`,
+			wantVerbose: `🔄 Upgrading cli/tool to v1.2.3
+  Release: v1.2.3
+  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  Downloading tool.tar.gz...
+  Downloaded 2.0 KB
+  Extracted to /work/extracted
+  Installing tool -> /bin/tool
+  The download was kept in /work
+`,
+		},
+		{
+			name:    "failed while downloading",
+			opening: upgradeOpening,
+			events: append(stepsTo(untitled, "", nil)[2:3], downloaded[0], outcome(packages.Failed, func(o *packages.Outcome) {
+				o.Err = errors.New("boom")
+			})),
+			want:        "🔄 Upgrading cli/tool to v1.2.3\n  Downloading tool.tar.gz...\n",
+			wantVerbose: "🔄 Upgrading cli/tool to v1.2.3\n  Release: v1.2.3\n  Downloading tool.tar.gz...\n",
+		},
+		{
+			name:    "failed before a Release was chosen",
+			opening: upgradeOpening,
+			events:  append(stepsTo(nil, "", nil)[:2], outcome(packages.Failed, func(o *packages.Outcome) { o.Release, o.Err = nil, errors.New("boom") })),
+		},
+		{
+			name:        "dry run that failed after a Fallback release was chosen",
+			dryRun:      true,
+			events:      append(stepsTo(untitled, "", skipped)[2:3], outcome(packages.Failed, func(o *packages.Outcome) { o.Err = errors.New("boom") })),
+			want:        "⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3\n",
+			wantVerbose: "⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3\n  Release: v1.2.3\n",
+		},
+	}
+	for _, tt := range tests {
+		for _, verbose := range []bool{false, true} {
+			name, want := tt.name, tt.want
+			if verbose {
+				name, want = tt.name+" with -v", tt.wantVerbose
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				var out, errOut bytes.Buffer
+				r := &reporter{out: &out, errOut: &errOut, opening: tt.opening, dryRun: tt.dryRun, verbose: verbose}
+				for _, e := range tt.events {
+					r.event(e)
+				}
+				if out.String() != want {
+					t.Errorf("stdout =\n%s\nwant\n%s", out.String(), want)
+				}
+				if errOut.String() != tt.wantErr {
+					t.Errorf("stderr = %q, want %q", errOut.String(), tt.wantErr)
+				}
+			})
+		}
+	}
+}
+
+// TestReporterSaysWhyAPackageIsUnchanged checks that each Reason gets one line,
+// which names the Package.
+func TestReporterSaysWhyAPackageIsUnchanged(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		change func(*packages.Outcome)
+		want   string
+	}{
+		{
+			name:   "already newest",
+			change: func(o *packages.Outcome) { o.Reason = packages.AlreadyNewest },
+			want:   "✓  cli/tool: already at the latest release (v1.0.0)\n",
+		},
+		{
+			name:   "would downgrade",
+			change: func(o *packages.Outcome) { o.Reason, o.Latest = packages.WouldDowngrade, "v0.9.0" },
+			want:   "✓  cli/tool: v1.0.0 is newer than the latest release (v0.9.0), not downgrading\n",
+		},
+		{
+			name: "blocked by the Cooldown",
+			change: func(o *packages.Outcome) {
 				o.Reason, o.BlockedByCooldown, o.CooldownDays = packages.BlockedByCooldown, 2, 10
-			}),
-			wantOut: "Staying at v1.0.0: 2 newer release(s) inside the 10-day cooldown\n",
+			},
+			want: "⏳ cli/tool: staying at v1.0.0, 2 newer releases inside the 10-day cooldown\n",
 		},
 		{
-			name:    "unchanged, pinned",
-			outcome: with(toolOutcome(packages.Unchanged), func(o *packages.Outcome) { o.Reason = packages.Pinned }),
-			wantOut: "Staying at v1.0.0: nothing newer within the Pin level\n",
+			name: "blocked by the Cooldown from one Release",
+			change: func(o *packages.Outcome) {
+				o.Reason, o.BlockedByCooldown, o.CooldownDays = packages.BlockedByCooldown, 1, 10
+			},
+			want: "⏳ cli/tool: staying at v1.0.0, 1 newer release inside the 10-day cooldown\n",
 		},
 		{
-			name:    "unchanged, for a reason no message names",
-			outcome: with(toolOutcome(packages.Unchanged), func(o *packages.Outcome) { o.Reason = "held-back" }),
-			wantOut: "Staying at v1.0.0\n",
+			name:   "pinned",
+			change: func(o *packages.Outcome) { o.Reason = packages.Pinned },
+			want:   "🔒 cli/tool: staying at v1.0.0, nothing newer within the Pin level\n",
 		},
 		{
-			name:    "unchanged, no Binary on disk",
-			outcome: with(toolOutcome(packages.Unchanged), func(o *packages.Outcome) { o.Reason = packages.NoBinaryOnDisk }),
-			all:     true,
-			wantOut: "No Binary on disk; run getRelease cli/tool to install it again\n\n",
+			name:   "no Binary on disk, on another Host",
+			change: func(o *packages.Outcome) { o.Host, o.Reason = "acme.ghe.com", packages.NoBinaryOnDisk },
+			want:   "⚠️ acme.ghe.com/cli/tool: no Binary on disk; run getRelease acme.ghe.com/cli/tool to install it again\n",
 		},
 		{
-			name:    "unchanged, no Binary on disk, on another Host",
-			outcome: with(toolOutcome(packages.Unchanged), func(o *packages.Outcome) { o.Host, o.Reason = "acme.ghe.com", packages.NoBinaryOnDisk }),
-			all:     true,
-			wantOut: "No Binary on disk; run getRelease acme.ghe.com/cli/tool to install it again\n\n",
-		},
-		{
-			name:    "failed alone is left to the command's error",
-			outcome: with(toolOutcome(packages.Failed), func(o *packages.Outcome) { o.Err = errors.New("boom") }),
-		},
-		{
-			name:    "failed among all Packages is reported as it happens",
-			outcome: with(toolOutcome(packages.Failed), func(o *packages.Outcome) { o.Err = errors.New("boom") }),
-			all:     true,
-			wantOut: "\n",
-			wantErr: "Failed upgrading cli/tool: boom\n",
+			name:   "a Reason no message names",
+			change: func(o *packages.Outcome) { o.Reason = "held-back" },
+			want:   "⚪ cli/tool: staying at v1.0.0\n",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
+			o := toolOutcome(packages.Unchanged)
+			tt.change(&o)
 			var out, errOut bytes.Buffer
-			r := &reporter{out: &out, errOut: &errOut, heading: upgradeHeading, all: tt.all}
-			r.event(packages.Event{Kind: packages.EventFinished, Outcome: tt.outcome})
-			if out.String() != tt.wantOut || errOut.String() != tt.wantErr {
-				t.Fatalf("stdout = %q, stderr = %q; want %q, %q", out.String(), errOut.String(), tt.wantOut, tt.wantErr)
+			r := &reporter{out: &out, errOut: &errOut, opening: upgradeOpening, all: true}
+			for _, e := range finished(o) {
+				r.event(e)
+			}
+			if out.String() != tt.want || errOut.Len() != 0 {
+				t.Errorf("stdout = %q, stderr = %q; want %q and nothing", out.String(), errOut.String(), tt.want)
+			}
+		})
+	}
+}
+
+// TestReporterSetsPackagesApart checks where upgrade --all puts blank lines:
+// around a Package that takes several lines, and before the summary.
+func TestReporterSetsPackagesApart(t *testing.T) {
+	t.Parallel()
+
+	unchanged := toolOutcome(packages.Unchanged)
+	unchanged.Reason = packages.AlreadyNewest
+	failed := toolOutcome(packages.Failed)
+	failed.Err = errors.New("boom")
+	upgraded := toolOutcome(packages.Upgraded)
+	upgraded.Release = &github.Release{TagName: "v1.2.3"}
+	upgrade := append(stepsTo(upgraded.Release, "", nil), packages.Event{Kind: packages.EventFinished, Outcome: upgraded})
+
+	// One buffer for both streams, as on a terminal.
+	var out bytes.Buffer
+	r := &reporter{out: &out, errOut: &out, opening: upgradeOpening, all: true}
+	for _, events := range [][]packages.Event{upgrade, upgrade, finished(unchanged), finished(failed), finished(unchanged), upgrade, finished(unchanged)} {
+		for _, e := range events {
+			r.event(e)
+		}
+	}
+	if err := r.finish([]packages.Outcome{upgraded, upgraded, unchanged, failed, unchanged, upgraded, unchanged}); err == nil {
+		t.Error("finish() error = nil, want the failure")
+	}
+
+	const (
+		upgradeText = `🔄 Upgrading cli/tool to v1.2.3
+✅ Upgraded cli/tool from v1.0.0 to v1.2.3
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`
+		unchangedText = "✓  cli/tool: already at the latest release (v1.0.0)\n"
+	)
+	want := upgradeText + "\n" + upgradeText + "\n" +
+		unchangedText + "🔴 Failed upgrading cli/tool: boom\n" + unchangedText + "\n" +
+		upgradeText + "\n" + unchangedText + "\n" +
+		"📊 Summary: 7 checked, 3 upgraded, 3 unchanged, 1 failed\n"
+	if out.String() != want {
+		t.Errorf("output =\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+// TestReporterSetsAFailureOverSeveralLinesApart checks that upgrade --all puts
+// blank lines around a failure whose error spans several lines, as one that
+// quotes an HTTP response body can, and only one when that body ends in a
+// newline.
+func TestReporterSetsAFailureOverSeveralLinesApart(t *testing.T) {
+	t.Parallel()
+
+	const unchangedText = "✓  cli/tool: already at the latest release (v1.0.0)\n"
+	tests := []struct {
+		name string
+		err  string
+		want string
+	}{
+		{
+			name: "several lines",
+			err:  "unexpected status 502: <html>\n</html>",
+			want: unchangedText + "\n🔴 Failed upgrading cli/tool: unexpected status 502: <html>\n</html>\n\n" + unchangedText,
+		},
+		{
+			name: "several lines and a newline at the end",
+			err:  "unexpected status 502: <html>\r\n</html>\r\n",
+			want: unchangedText + "\n🔴 Failed upgrading cli/tool: unexpected status 502: <html>\r\n</html>\n\n" + unchangedText,
+		},
+		{
+			name: "one line and a newline at the end",
+			err:  "unexpected status 502: Bad Gateway\n",
+			want: unchangedText + "🔴 Failed upgrading cli/tool: unexpected status 502: Bad Gateway\n" + unchangedText,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			unchanged := toolOutcome(packages.Unchanged)
+			unchanged.Reason = packages.AlreadyNewest
+			failed := toolOutcome(packages.Failed)
+			failed.Err = errors.New(tt.err)
+
+			// One buffer for both streams, as on a terminal.
+			var out bytes.Buffer
+			r := &reporter{out: &out, errOut: &out, opening: upgradeOpening, all: true}
+			for _, e := range slices.Concat(finished(unchanged), finished(failed), finished(unchanged)) {
+				r.event(e)
+			}
+			if out.String() != tt.want {
+				t.Errorf("output =\n%q\nwant\n%q", out.String(), tt.want)
+			}
+		})
+	}
+}
+
+// TestReporterPutsAFailedDryRunAboveItsDetails checks that upgrade --all
+// --dry-run names a Package that fails once its Release is known before it
+// writes what led up to the failure, each line on its own stream.
+func TestReporterPutsAFailedDryRunAboveItsDetails(t *testing.T) {
+	t.Parallel()
+
+	release := &github.Release{TagName: "v1.2.3"}
+	skipped := &packages.Skipped{Tag: "v1.3.0", AgeDays: 2, CooldownDays: 10}
+	unchanged := toolOutcome(packages.Unchanged)
+	unchanged.Reason = packages.AlreadyNewest
+
+	const (
+		unchangedText = "✓  cli/tool: already at the latest release (v1.0.0)\n"
+		failedText    = "🔴 Failed upgrading cli/tool: boom\n"
+		fallbackText  = "⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3\n"
+	)
+	tests := []struct {
+		name    string
+		skipped *packages.Skipped
+		verbose bool
+		// want is what a terminal shows, and wantOut what of it is on stdout.
+		want    string
+		wantOut string
+	}{
+		{
+			name:    "nothing but the failure",
+			want:    unchangedText + failedText + unchangedText,
+			wantOut: unchangedText + unchangedText,
+		},
+		{
+			name:    "a Fallback release",
+			skipped: skipped,
+			want:    unchangedText + "\n" + failedText + fallbackText + "\n" + unchangedText,
+			wantOut: unchangedText + "\n" + fallbackText + "\n" + unchangedText,
+		},
+		{
+			name:    "the details of -v",
+			verbose: true,
+			want: unchangedText + "\n" + failedText + `  Pin level: major (within v1.x)
+  Release: v1.2.3
+  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+` + "\n" + unchangedText,
+			wantOut: unchangedText + "\n" + `  Pin level: major (within v1.x)
+  Release: v1.2.3
+  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+` + "\n" + unchangedText,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var out, errOut, terminal bytes.Buffer
+			r := &reporter{out: io.MultiWriter(&out, &terminal), errOut: io.MultiWriter(&errOut, &terminal), dryRun: true, verbose: tt.verbose, all: true}
+			failed := toolOutcome(packages.Failed)
+			failed.Release, failed.Skipped, failed.Err = release, tt.skipped, errors.New("boom")
+			failure := append(stepsTo(release, "", tt.skipped), packages.Event{Kind: packages.EventFinished, Outcome: failed})
+			for _, e := range slices.Concat(finished(unchanged), failure, finished(unchanged)) {
+				r.event(e)
+			}
+			if terminal.String() != tt.want {
+				t.Errorf("output =\n%s\nwant\n%s", terminal.String(), tt.want)
+			}
+			if out.String() != tt.wantOut || errOut.String() != failedText {
+				t.Errorf("stdout =\n%s\nwant\n%s\nstderr = %q, want %q", out.String(), tt.wantOut, errOut.String(), failedText)
 			}
 		})
 	}
@@ -185,7 +503,7 @@ func TestReporterNotesWhatKeepsBinariesFromBeingRunByName(t *testing.T) {
 		return packages.Event{Kind: packages.EventFinished, Outcome: o}
 	}
 	var out, errOut bytes.Buffer
-	r := &reporter{out: &out, errOut: &errOut, heading: upgradeHeading, all: true}
+	r := &reporter{out: &out, errOut: &errOut, opening: upgradeOpening, all: true}
 	r.event(upgraded(lookup.Findings{
 		Shadowed: []lookup.Shadowed{
 			{Name: "bat", InstallPath: "/root/.local/bin/bat", By: "/usr/bin/bat"},
@@ -241,16 +559,16 @@ func TestReporterFinish(t *testing.T) {
 			name:     "upgrade --all sums up",
 			outcomes: []packages.Outcome{upgraded, unchanged, missing, upgraded},
 			all:      true,
-			wantOut:  "Summary: 4 checked, 2 upgraded, 2 unchanged, 0 failed (1 unchanged with no Binary on disk)\n",
+			wantOut:  "\n📊 Summary: 4 checked, 2 upgraded, 2 unchanged, 0 failed (1 unchanged with no Binary on disk)\n",
 		},
 		{
 			name:     "upgrade --all dry run names every failure",
 			outcomes: []packages.Outcome{wouldUpgrade, failed, unchanged, failedToo},
 			all:      true,
-			wantOut:  "Summary: 4 checked, 1 would upgrade, 1 unchanged, 2 failed\n",
+			wantOut:  "\n📊 Summary: 4 checked, 1 would upgrade, 1 unchanged, 2 failed\n",
 			wantErr:  "upgrade --all completed with failures:\ncli/tool: boom\ncli/other: bang",
 		},
-		{name: "upgrade --all with an empty History", all: true, wantOut: "No Packages in History.\n"},
+		{name: "upgrade --all with an empty History", all: true, wantOut: "⚪ No Packages in History.\n"},
 		{name: "JSON with an empty History", all: true, json: true, wantOut: "[]\n"},
 		{
 			name:     "JSON failure is rendered and is the command's error",
@@ -276,7 +594,7 @@ func TestReporterFinish(t *testing.T) {
 			t.Parallel()
 
 			var out, errOut bytes.Buffer
-			r := &reporter{out: &out, json: tt.json, errOut: &errOut, heading: upgradeHeading, all: tt.all}
+			r := &reporter{out: &out, json: tt.json, errOut: &errOut, opening: upgradeOpening, all: tt.all}
 			err := r.finish(tt.outcomes)
 			if (err == nil) != (tt.wantErr == "") || (err != nil && err.Error() != tt.wantErr) {
 				t.Errorf("finish() error = %v, want %q", err, tt.wantErr)
@@ -324,7 +642,7 @@ func TestReporterJSON(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	r := &reporter{out: &out, json: true, errOut: &out, all: true, heading: upgradeHeading}
+	r := &reporter{out: &out, json: true, errOut: &out, all: true, opening: upgradeOpening}
 	// JSON is written once, at the end: events write nothing.
 	r.event(packages.Event{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool"})
 	r.event(packages.Event{Kind: packages.EventFinished, Outcome: installed})
@@ -421,7 +739,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk ful
 func TestReporterReturnsTheFirstWriteError(t *testing.T) {
 	t.Parallel()
 
-	r := &reporter{out: failingWriter{}, errOut: failingWriter{}, heading: upgradeHeading, all: true}
+	r := &reporter{out: failingWriter{}, errOut: failingWriter{}, opening: upgradeOpening, all: true}
 	r.event(packages.Event{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool"})
 	r.event(packages.Event{Kind: packages.EventFinished, Outcome: toolOutcome(packages.Unchanged)})
 	if err := r.finish(nil); err == nil || err.Error() != "writing output: disk full" {
@@ -436,7 +754,7 @@ func TestReporterNotesThatCannotBeWritten(t *testing.T) {
 
 	upgraded := toolOutcome(packages.Upgraded)
 	upgraded.Release = &github.Release{TagName: "v2.0.0"}
-	const upgradedText = "Upgraded cli/tool from v1.0.0 to v2.0.0\nReview the release notes: https://github.com/cli/tool/releases/tag/v2.0.0\n"
+	const upgradedText = "✅ Upgraded cli/tool from v1.0.0 to v2.0.0\n📰 Review the release notes: https://github.com/cli/tool/releases/tag/v2.0.0\n"
 
 	tests := []struct {
 		name string
@@ -453,7 +771,7 @@ func TestReporterNotesThatCannotBeWritten(t *testing.T) {
 					NotOnPath: []string{"/root/.local/bin/fd"},
 				}
 			},
-			wantOut: upgradedText + "\nSummary: 1 checked, 1 upgraded, 0 unchanged, 0 failed\n",
+			wantOut: upgradedText + "\n📊 Summary: 1 checked, 1 upgraded, 0 unchanged, 0 failed\n",
 		},
 		{
 			name:    "a Binary that is no longer tracked",
@@ -469,7 +787,7 @@ func TestReporterNotesThatCannotBeWritten(t *testing.T) {
 			o := upgraded
 			tt.note(&o)
 			var out bytes.Buffer
-			r := &reporter{out: &out, errOut: failingWriter{}, heading: upgradeHeading, all: true}
+			r := &reporter{out: &out, errOut: failingWriter{}, opening: upgradeOpening, all: true}
 			r.event(packages.Event{Kind: packages.EventFinished, Outcome: o})
 			err := r.finish([]packages.Outcome{o})
 			if (err == nil) != (tt.wantErr == "") || (err != nil && err.Error() != tt.wantErr) {

@@ -7,10 +7,14 @@ A brand-new release is the riskiest one to install. When someone takes over a pr
 getRelease installs the newest release that's old enough instead, called the fallback release, and says so:
 
 ```text
-release v1.4.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.3.2
+⏳ Release v1.4.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.3.2
 ```
 
-`upgrade` does the same. If nothing newer than what you have is old enough, it leaves the package alone.
+`upgrade` does the same. If nothing newer than what you have is old enough, it leaves the package alone:
+
+```text
+⏳ cli/cli: staying at v2.106.0, 2 newer releases inside the 10-day cooldown
+```
 
 ## When you ask for a release by tag
 

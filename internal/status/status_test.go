@@ -29,7 +29,7 @@ func TestLineStartsWithItsMarker(t *testing.T) {
 		{name: "Configured", marker: Configured, want: "🔧 text", color: green},
 		{name: "Forgotten", marker: Forgotten, want: "🧹 text", color: green},
 		{name: "Cooldown", marker: Cooldown, want: "⏳ text", color: yellow},
-		{name: "PinLevel", marker: PinLevel, want: "🔒 text", color: yellow},
+		{name: "HeldByPin", marker: HeldByPin, want: "🔒 text", color: yellow},
 		{name: "Warning", marker: Warning, want: "⚠️ text", color: yellow},
 		{name: "Skipped", marker: Skipped, want: "⚪ text", color: yellow},
 		{name: "Failed", marker: Failed, want: "🔴 text", color: red},

@@ -52,8 +52,9 @@ type Client interface {
 // Chooser asks the user to decide what Run cannot.
 type Chooser interface {
 	// Asset returns the index of the Asset to download among candidates,
-	// which match the platform equally well.
-	Asset(candidates []github.Asset) (int, error)
+	// which match the platform equally well. label names the Package they are
+	// for, as history.PackageLabel does.
+	Asset(label string, candidates []github.Asset) (int, error)
 	// Binaries returns which of found, the Binaries in a new install's
 	// Asset, to install.
 	Binaries(found []string) ([]string, error)
@@ -311,7 +312,7 @@ func (p Pipeline) chooseAsset(req Request) (github.Asset, AssetChoice, error) {
 		}
 		return github.Asset{}, 0, fmt.Errorf("%w for %s/%s in release %s; available: %s", ErrNoMatchingAsset, req.OS, req.Arch, req.Release.TagName, strings.Join(names, ", "))
 	}
-	i, err := p.Chooser.Asset(candidates)
+	i, err := p.Chooser.Asset(history.PackageLabel(req.Host, req.Owner, req.Repo), candidates)
 	if err != nil {
 		return github.Asset{}, 0, fmt.Errorf("choosing asset: %w", err)
 	}
@@ -336,7 +337,7 @@ func (p Pipeline) record(req Request, asset github.Asset, result *Result) error 
 	}
 	recorded, err := p.History.RecordInstall(in)
 	if err != nil {
-		return fmt.Errorf("recording the install: %w; the download is kept in %s", err, result.WorkDir)
+		return fmt.Errorf("recording the install: %w", err)
 	}
 	result.Recorded = recorded
 	return nil

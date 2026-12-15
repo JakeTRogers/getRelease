@@ -50,8 +50,8 @@ var (
 	// Cooldown: the Cooldown held a Release back, or had a Fallback release
 	// used instead.
 	Cooldown = Marker{"⏳", yellow}
-	// PinLevel: the Pin level held a Package back.
-	PinLevel = Marker{"🔒", yellow}
+	// HeldByPin: the Pin level held a Package back.
+	HeldByPin = Marker{"🔒", yellow}
 	// Warning: something the user may want to act on, though the command goes
 	// on.
 	Warning = Marker{"⚠️", yellow}

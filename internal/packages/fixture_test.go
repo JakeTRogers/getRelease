@@ -133,7 +133,7 @@ type fakePrompts struct {
 	asked []string
 }
 
-func (p *fakePrompts) Asset([]github.Asset) (int, error) {
+func (p *fakePrompts) Asset(string, []github.Asset) (int, error) {
 	p.asked = append(p.asked, "asset")
 	return p.asset, p.err
 }

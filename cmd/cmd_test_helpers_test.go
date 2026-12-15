@@ -425,6 +425,21 @@ func writeHistoryFile(t *testing.T, path string, records []history.Package) {
 	}
 }
 
+// writeUnreadableHistory puts a History file in place that cannot be read, and
+// returns what it holds.
+func writeUnreadableHistory(t *testing.T) []byte {
+	t.Helper()
+
+	path, corrupt := historyPathForTest(t), []byte("{not json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("create history dir: %v", err)
+	}
+	if err := os.WriteFile(path, corrupt, 0o644); err != nil {
+		t.Fatalf("write history: %v", err)
+	}
+	return corrupt
+}
+
 func loadHistoryRecords(t *testing.T) []history.Package {
 	t.Helper()
 

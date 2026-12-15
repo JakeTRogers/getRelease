@@ -19,7 +19,7 @@ getRelease can only ask questions on a terminal. Without one, these fail instead
 
 ## JSON output
 
-Add `--format json` to any of these:
+Text output is for people: it has emoji in it, in a pipe too, and its wording can change. For a script, add `--format json` to any of these:
 
 | Command | What it prints |
 | --- | --- |

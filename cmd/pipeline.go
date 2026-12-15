@@ -10,12 +10,12 @@ import (
 // packages.Prompts.
 type promptChooser struct{}
 
-func (promptChooser) Asset(candidates []github.Asset) (int, error) {
+func (promptChooser) Asset(label string, candidates []github.Asset) (int, error) {
 	items := make([]string, len(candidates))
 	for i, a := range candidates {
 		items[i] = fmt.Sprintf("%s (%s)", a.Name, formatBytes(a.Size))
 	}
-	return selectItems(items, "Select an asset to download")
+	return selectItems(items, "Select an asset to download for "+label)
 }
 
 func (promptChooser) Binaries(found []string) ([]string, error) {

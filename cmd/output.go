@@ -185,28 +185,16 @@ func (r *liveReport) failedWithHint(verb, hint, format string, args ...any) {
 
 // statusTo writes a status line to w, keeping the first error.
 func (r *liveReport) statusTo(w io.Writer, marker status.Marker, format string, args ...any) {
+	r.line(w, statusLine(w, marker, format, args...))
+}
+
+// line writes text as a line to w, keeping the first error.
+func (r *liveReport) line(w io.Writer, text string) {
 	if r.err != nil {
 		return
 	}
-	if err := printStatus(w, marker, format, args...); err != nil {
+	if _, err := fmt.Fprintln(w, text); err != nil {
 		r.err = fmt.Errorf("writing output: %w", err)
-	}
-}
-
-// printfTo writes text to w, keeping the first error.
-func (r *liveReport) printfTo(w io.Writer, format string, args ...any) {
-	if r.err != nil {
-		return
-	}
-	if _, err := fmt.Fprintf(w, format, args...); err != nil {
-		r.err = fmt.Errorf("writing output: %w", err)
-	}
-}
-
-// print writes each line to w, keeping the first error.
-func (r *liveReport) print(w io.Writer, lines ...string) {
-	for _, line := range lines {
-		r.printfTo(w, "%s\n", line)
 	}
 }
 

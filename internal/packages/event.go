@@ -17,9 +17,10 @@ const (
 	// EventPinLevel: the Package's PinLevel limits Release resolution to
 	// PinRange.
 	EventPinLevel
-	// EventRelease: Release resolution chose Release. RequestedTag is the tag
-	// an Install asked for, and Skipped is set when Release is a Fallback
-	// release.
+	// EventRelease: Release resolution chose Release for Owner/Repo on Host,
+	// in GitHub's spelling, so it is now known that there is something to
+	// install. RequestedTag is the tag an Install asked for, and Skipped is
+	// set when Release is a Fallback release.
 	EventRelease
 	// EventAsset: Asset is chosen, in the way AssetChoice says.
 	EventAsset
@@ -76,8 +77,8 @@ type Event struct {
 	Outcome     Outcome
 }
 
-// Label names the repository an EventStarted is about, as Outcome.Label
-// does.
+// Label names the repository an EventStarted or EventRelease is about, as
+// Outcome.Label does.
 func (e Event) Label() string {
 	return history.PackageLabel(e.Host, e.Owner, e.Repo)
 }

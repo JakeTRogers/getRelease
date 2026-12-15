@@ -14,8 +14,13 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
-// verboseLog is the number of -v that prints the debug log.
-const verboseLog = 2
+// What each number of -v adds to the output.
+const (
+	// verboseSteps prints the details of each step of an Install or Upgrade.
+	verboseSteps = iota + 1
+	// verboseLog prints the debug log too.
+	verboseLog
+)
 
 // verbosity returns how many times cmd was given --verbose.
 func verbosity(cmd *cobra.Command) int {

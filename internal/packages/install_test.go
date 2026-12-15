@@ -666,6 +666,9 @@ func TestInstallRecordsGitHubsSpellingOfTheRepository(t *testing.T) {
 			if got.Owner != tt.wantOwner || got.Repo != tt.wantRepo || pkg.Owner != tt.wantOwner || pkg.Repo != tt.wantRepo {
 				t.Errorf("Outcome names %s/%s, History %s/%s; want %s/%s in both", got.Owner, got.Repo, pkg.Owner, pkg.Repo, tt.wantOwner, tt.wantRepo)
 			}
+			if e, _ := f.event(EventRelease); e.Host != tt.ref.Host || e.Owner != tt.wantOwner || e.Repo != tt.wantRepo {
+				t.Errorf("Release event names %s/%s/%s, want %s/%s/%s", e.Host, e.Owner, e.Repo, tt.ref.Host, tt.wantOwner, tt.wantRepo)
+			}
 		})
 	}
 }

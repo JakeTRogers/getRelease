@@ -83,7 +83,7 @@ func reportError(w io.Writer, err error) int {
 
 func init() {
 	// Persistent flags (available to all subcommands)
-	rootCmd.PersistentFlags().CountP("verbose", "v", "increase log verbosity: -vv for debug")
+	rootCmd.PersistentFlags().CountP("verbose", "v", "print more: -v for the details of each step, -vv for the debug log too")
 
 	addInstallFlags(rootCmd)
 
@@ -277,7 +277,11 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	report := newReporter(cmd, format, installHeading)
+	opening := installOpening
+	if downloadOnly {
+		opening = downloadOpening
+	}
+	report := newReporter(cmd, format, opening)
 	outcome, err := newManager(cmd, cfg, h, report.event).Install(ref, packages.InstallOptions{DownloadOnly: downloadOnly, InstallAs: installAs})
 	if err != nil {
 		return err

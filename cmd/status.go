@@ -8,11 +8,16 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
-// printStatus writes a status line to w: the text that format and args make,
-// after marker and, where w shows color, in marker's color.
+// printStatus writes a status line to w.
 func printStatus(w io.Writer, marker status.Marker, format string, args ...any) error {
-	_, err := fmt.Fprintln(w, marker.Line(fmt.Sprintf(format, args...), showsColor(w)))
+	_, err := fmt.Fprintln(w, statusLine(w, marker, format, args...))
 	return err
+}
+
+// statusLine returns the text that format and args make as a status line for
+// w: after marker and, where w shows color, in marker's color.
+func statusLine(w io.Writer, marker status.Marker, format string, args ...any) string {
+	return marker.Line(fmt.Sprintf(format, args...), showsColor(w))
 }
 
 // showsColor reports whether a status line written to w is in color: when w
