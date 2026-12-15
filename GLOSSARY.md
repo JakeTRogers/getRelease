@@ -70,6 +70,10 @@ _Avoid_: Executable, program, tool (the README may say "tool" for what a newcome
 The name a Binary has once installed on disk. It equals the original name unless the user renamed it.
 _Avoid_: Alias, installed name, rename
 
+**Shadowed**:
+Said of a **Binary** whose **Install-as name** leads to a different file on `PATH`, so that typing the name runs that file instead.
+_Avoid_: Masked, hidden, overridden
+
 **Install directory**:
 The directory new Binaries are installed into. Changing it does not move Binaries already installed; History keeps each one at the path where it was installed until a Relocation.
 _Avoid_: Install path (that is where one Binary lives), target directory, bin dir
