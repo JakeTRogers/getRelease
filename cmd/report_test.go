@@ -57,7 +57,7 @@ Downloading tool.tar.gz...
 Installed cli/tool v1.2.3 -> /bin/tool, /bin/toolctl
 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
 `
-	wantErr := "Note: /bin/old from the previous cli/tool install (v1.0.0) is no longer tracked; it was left in place\n"
+	wantErr := "⚠️ Note: /bin/old from the previous cli/tool install (v1.0.0) is no longer tracked; it was left in place\n"
 	if got := r.out.(*bytes.Buffer).String(); got != wantOut {
 		t.Errorf("stdout =\n%s\nwant\n%s", got, wantOut)
 	}
@@ -198,12 +198,12 @@ func TestReporterNotesWhatKeepsBinariesFromBeingRunByName(t *testing.T) {
 		NotOnPath: []string{"/root/.local/bin/jq", "/opt/more/yq"},
 	}))
 
-	want := `Note: bat on your PATH is /usr/bin/bat, not /root/.local/bin/bat
-Note: fd on your PATH is /usr/bin/fd.cmd, not /root/.local/bin/fd.exe
-Note: /root/.local/bin is not on your PATH; add it to run what is installed there by name
-Note: /opt/tools is not on your PATH; add it to run what is installed there by name
-Note: rg on your PATH is /usr/bin/rg, not /root/.local/bin/rg
-Note: /opt/more is not on your PATH; add it to run what is installed there by name
+	want := `⚠️ Note: bat on your PATH is /usr/bin/bat, not /root/.local/bin/bat
+⚠️ Note: fd on your PATH is /usr/bin/fd.cmd, not /root/.local/bin/fd.exe
+⚠️ Note: /root/.local/bin is not on your PATH; add it to run what is installed there by name
+⚠️ Note: /opt/tools is not on your PATH; add it to run what is installed there by name
+⚠️ Note: rg on your PATH is /usr/bin/rg, not /root/.local/bin/rg
+⚠️ Note: /opt/more is not on your PATH; add it to run what is installed there by name
 `
 	if got := errOut.String(); got != want {
 		t.Errorf("stderr =\n%s\nwant\n%s", got, want)

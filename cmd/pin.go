@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
 var pinCmd = &cobra.Command{
@@ -75,7 +76,7 @@ func runPin(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Pinned %s at %s\n", pkg.Label(), pinLevelSummary(level, allowed.String())); err != nil {
+	if err := printStatus(cmd.OutOrStdout(), status.PinChanged, "Pinned %s at %s", pkg.Label(), pinLevelSummary(level, allowed.String())); err != nil {
 		return fmt.Errorf("writing pin confirmation: %w", err)
 	}
 	return nil
@@ -94,7 +95,7 @@ func runUnpin(cmd *cobra.Command, args []string) error {
 	}
 
 	if pkg.PinLevel == history.PinNone {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s is not pinned\n", pkg.Label()); err != nil {
+		if err := printStatus(cmd.OutOrStdout(), status.Skipped, "%s is not pinned", pkg.Label()); err != nil {
 			return fmt.Errorf("writing unpin status: %w", err)
 		}
 		return nil
@@ -104,7 +105,7 @@ func runUnpin(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed pin from %s; future upgrades will track the latest release\n", pkg.Label()); err != nil {
+	if err := printStatus(cmd.OutOrStdout(), status.PinChanged, "Removed pin from %s; future upgrades will track the latest release", pkg.Label()); err != nil {
 		return fmt.Errorf("writing unpin confirmation: %w", err)
 	}
 	return nil

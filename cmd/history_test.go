@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
@@ -29,7 +31,7 @@ func TestHistoryListEmpty(t *testing.T) {
 	if err := historyListCmd.RunE(historyListCmd, nil); err != nil {
 		t.Fatalf("history list error: %v", err)
 	}
-	if strings.TrimSpace(out.String()) != "No history records found." {
+	if strings.TrimSpace(out.String()) != "⚪ No history records found." {
 		t.Fatalf("history list output = %q, want empty message", out.String())
 	}
 }
@@ -267,8 +269,8 @@ func TestHistoryRemoveByID(t *testing.T) {
 	if err := historyRemoveCmd.RunE(historyRemoveCmd, []string{"rec1"}); err != nil {
 		t.Fatalf("history remove error: %v", err)
 	}
-	if !strings.Contains(out.String(), "Removed history record rec1") {
-		t.Fatalf("history remove output = %q, want removal confirmation", out.String())
+	if want := "🧹 Removed history record rec1 (cli/tool)\n"; out.String() != want {
+		t.Fatalf("history remove output = %q, want %q", out.String(), want)
 	}
 	if records := loadHistoryRecords(t); len(records) != 0 {
 		t.Fatalf("history records after remove = %d, want 0", len(records))
@@ -290,10 +292,10 @@ func TestHistoryRemoveByTarget(t *testing.T) {
 		wantRemoved string
 		wantOutput  string
 	}{
-		{name: "record ID", arg: "other", wantRemoved: "other", wantOutput: "Removed history record other (ops/helper)"},
-		{name: "owner/repo", arg: "ops/helper", wantRemoved: "other", wantOutput: "Removed history record other (ops/helper)"},
-		{name: "host/owner/repo", arg: "acme.ghe.com/cli/tool", wantRemoved: "ghe", wantOutput: "Removed history record ghe (acme.ghe.com/cli/tool)"},
-		{name: "binary name", arg: "tool-ghe", wantRemoved: "ghe", wantOutput: "Removed history record ghe (acme.ghe.com/cli/tool)"},
+		{name: "record ID", arg: "other", wantRemoved: "other", wantOutput: "🧹 Removed history record other (ops/helper)"},
+		{name: "owner/repo", arg: "ops/helper", wantRemoved: "other", wantOutput: "🧹 Removed history record other (ops/helper)"},
+		{name: "host/owner/repo", arg: "acme.ghe.com/cli/tool", wantRemoved: "ghe", wantOutput: "🧹 Removed history record ghe (acme.ghe.com/cli/tool)"},
+		{name: "binary name", arg: "tool-ghe", wantRemoved: "ghe", wantOutput: "🧹 Removed history record ghe (acme.ghe.com/cli/tool)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -412,8 +414,8 @@ func TestHistoryClearForce(t *testing.T) {
 	if err := historyClearCmd.RunE(historyClearCmd, nil); err != nil {
 		t.Fatalf("history clear error: %v", err)
 	}
-	if !strings.Contains(out.String(), "Cleared 1 history records.") {
-		t.Fatalf("history clear output = %q, want clear confirmation", out.String())
+	if want := "🧹 Cleared 1 history records.\n"; out.String() != want {
+		t.Fatalf("history clear output = %q, want %q", out.String(), want)
 	}
 	if records := loadHistoryRecords(t); len(records) != 0 {
 		t.Fatalf("history records after clear = %d, want 0", len(records))
@@ -431,7 +433,7 @@ func TestHistoryClearConfirmation(t *testing.T) {
 		{
 			name:        "declined",
 			confirm:     func(string, bool) (bool, error) { return false, nil },
-			wantOutput:  "Aborted.",
+			wantOutput:  "⚪ Aborted.\n",
 			wantRecords: 1,
 		},
 		{
@@ -443,7 +445,7 @@ func TestHistoryClearConfirmation(t *testing.T) {
 		{
 			name:        "confirmed",
 			confirm:     func(string, bool) (bool, error) { return true, nil },
-			wantOutput:  "Cleared 1 history records.",
+			wantOutput:  "🧹 Cleared 1 history records.\n",
 			wantRecords: 0,
 		},
 	}
@@ -473,7 +475,7 @@ func TestHistoryClearConfirmation(t *testing.T) {
 			} else if err != nil {
 				t.Fatalf("history clear error: %v", err)
 			}
-			if !strings.Contains(out.String(), tt.wantOutput) {
+			if out.String() != tt.wantOutput {
 				t.Errorf("history clear output = %q, want %q", out.String(), tt.wantOutput)
 			}
 			if gotDefault == nil || *gotDefault {
@@ -506,8 +508,8 @@ func TestHistoryPruneDryRunAndApply(t *testing.T) {
 	if err := historyPruneCmd.RunE(historyPruneCmd, nil); err != nil {
 		t.Fatalf("history prune dry-run error: %v", err)
 	}
-	if !strings.Contains(dryRunOut.String(), "The following records would be removed:") || !strings.Contains(dryRunOut.String(), "rec2") {
-		t.Fatalf("history prune dry-run output = %q, want removed record preview", dryRunOut.String())
+	if want := "🔵 The following records would be removed:\nrec2\tcli/missing\n\n🔵 1 record(s) would be removed.\n"; dryRunOut.String() != want {
+		t.Fatalf("history prune dry-run output = %q, want %q", dryRunOut.String(), want)
 	}
 
 	if err := historyPruneCmd.Flags().Set("dry-run", "false"); err != nil {
@@ -520,12 +522,44 @@ func TestHistoryPruneDryRunAndApply(t *testing.T) {
 	if err := historyPruneCmd.RunE(historyPruneCmd, nil); err != nil {
 		t.Fatalf("history prune error: %v", err)
 	}
-	if !strings.Contains(applyOut.String(), "Removed 1 history record(s).") {
-		t.Fatalf("history prune output = %q, want prune summary", applyOut.String())
+	if want := "🧹 Removed 1 history record(s).\nrec2\tcli/missing\n"; applyOut.String() != want {
+		t.Fatalf("history prune output = %q, want %q", applyOut.String(), want)
 	}
 	records := loadHistoryRecords(t)
 	if len(records) != 1 || records[0].ID != "rec1" {
 		t.Fatalf("history records after prune = %+v, want only present record", records)
+	}
+}
+
+// TestHistoryCommandsSayThereIsNothingToDo checks what each command says about
+// a History with no records.
+func TestHistoryCommandsSayThereIsNothingToDo(t *testing.T) {
+	tests := []struct {
+		name  string
+		cmd   *cobra.Command
+		flags map[string]string
+		want  string
+	}{
+		{name: "clear", cmd: historyClearCmd, want: "⚪ No history records found.\n"},
+		{name: "prune", cmd: historyPruneCmd, want: "⚪ No history records to prune.\n"},
+		{name: "prune --dry-run", cmd: historyPruneCmd, flags: map[string]string{"dry-run": "true"}, want: "⚪ No history records would be pruned.\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+			for name, value := range tt.flags {
+				setCommandFlag(t, tt.cmd, name, value)
+			}
+			var out bytes.Buffer
+			tt.cmd.SetOut(&out)
+
+			if err := tt.cmd.RunE(tt.cmd, nil); err != nil {
+				t.Fatalf("history %s error: %v", tt.name, err)
+			}
+			if out.String() != tt.want {
+				t.Errorf("history %s output = %q, want %q", tt.name, out.String(), tt.want)
+			}
+		})
 	}
 }
 

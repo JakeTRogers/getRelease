@@ -98,7 +98,7 @@ func TestUninstallTakesEveryTargetForm(t *testing.T) {
 				t.Fatalf("uninstall error: %v\noutput: %s", err, out)
 			}
 
-			want := "Deleted tool: {{BIN}}/tool\nDeleted helper: {{BIN}}/helper\nRemoved acme.ghe.com/acme/tool from history\n"
+			want := "🗑️ Deleted tool: {{BIN}}/tool\n🗑️ Deleted helper: {{BIN}}/helper\n🗑️ Removed acme.ghe.com/acme/tool from history\n"
 			if out != want {
 				t.Errorf("output = %q, want %q", out, want)
 			}
@@ -133,7 +133,7 @@ func TestUninstallAsksWhichPackageABinaryNameMeans(t *testing.T) {
 		binDir := setup(t)
 		selectItems = func([]string, string) (int, error) { return 1, nil }
 
-		if out, err := execUninstall(t, binDir, []string{"tool"}, nil); err != nil || !strings.HasSuffix(out, "Removed fork/tool from history\n") {
+		if out, err := execUninstall(t, binDir, []string{"tool"}, nil); err != nil || !strings.HasSuffix(out, "🗑️ Removed fork/tool from history\n") {
 			t.Errorf("uninstall error = %v, output %q; want the chosen fork/tool uninstalled", err, out)
 		}
 		assertThere(t, filepath.Join(binDir, "tool"))
@@ -201,9 +201,9 @@ func TestUninstallFollowsTheSudoRule(t *testing.T) {
 	})
 
 	const (
-		failed = "Failed tool: remove {{BIN}}/tool: permission denied\n"
+		failed = "🔴 Failed tool: remove {{BIN}}/tool: permission denied\n"
 		hint   = "  delete it yourself: sudo rm {{BIN}}/tool\n"
-		stays  = "acme/tool stays in history because some binaries could not be deleted; fix them and run uninstall again\n"
+		stays  = "⚠️ acme/tool stays in history because some binaries could not be deleted; fix them and run uninstall again\n"
 	)
 	for _, tt := range []struct {
 		name           string
@@ -264,7 +264,7 @@ func TestUninstallAgainFinishesWhereTheUserMayNotSearch(t *testing.T) {
 	}
 
 	useSudo(refusing)
-	if out, err := execUninstall(t, binDir, []string{"tool"}, nil); err == nil || !strings.HasPrefix(out, "Deleted tool: {{BIN}}/tool\nFailed helper: ") {
+	if out, err := execUninstall(t, binDir, []string{"tool"}, nil); err == nil || !strings.HasPrefix(out, "🗑️ Deleted tool: {{BIN}}/tool\n🔴 Failed helper: ") {
 		t.Fatalf("first uninstall error = %v, output %q; want only helper to fail", err, out)
 	}
 	useSudo(working)
@@ -295,10 +295,10 @@ func TestUninstallSkipsWhatIsMissingOrShared(t *testing.T) {
 		t.Fatalf("uninstall error: %v\noutput: %s", err, out)
 	}
 
-	want := "Kept shared: {{BIN}}/shared also belongs to fork/tool\n" +
-		"Skipped gone: {{BIN}}/gone is missing\n" +
-		"Skipped unrecorded: the recorded path is missing\n" +
-		"Removed acme/tool from history\n"
+	want := "⚪ Kept shared: {{BIN}}/shared also belongs to fork/tool\n" +
+		"⚠️ Skipped gone: {{BIN}}/gone is missing\n" +
+		"⚠️ Skipped unrecorded: the recorded path is missing\n" +
+		"🗑️ Removed acme/tool from history\n"
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
@@ -320,7 +320,7 @@ func TestUninstallDryRunChangesNothing(t *testing.T) {
 		t.Fatalf("uninstall error: %v\noutput: %s", err, out)
 	}
 
-	if want := "Would delete tool: {{BIN}}/tool\nWould remove acme/tool from history\n"; out != want {
+	if want := "🔵 Would delete tool: {{BIN}}/tool\n🔵 Would remove acme/tool from history\n"; out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
 	if len(*ran) != 0 {
@@ -424,7 +424,7 @@ func TestUninstallReportsHistoryItCannotSave(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "saving history") {
 		t.Errorf("uninstall error = %v, want the error saving History", err)
 	}
-	if want := "Deleted tool: {{BIN}}/tool\nacme/tool stays in history because history could not be saved; fix that and run uninstall again\n"; out != want {
+	if want := "🗑️ Deleted tool: {{BIN}}/tool\n⚠️ acme/tool stays in history because history could not be saved; fix that and run uninstall again\n"; out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
 }

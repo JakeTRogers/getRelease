@@ -16,6 +16,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
+	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
 // rootCmd represents the base command when called without any subcommands.
@@ -76,7 +77,7 @@ func reportError(w io.Writer, err error) int {
 		err = rateLimitErr
 	}
 	// The process exits next either way, so a failed write is not reported.
-	_, _ = fmt.Fprintf(w, "Error: %s\n", err)
+	_ = printStatus(w, status.Failed, "Error: %s", err)
 	return 1
 }
 

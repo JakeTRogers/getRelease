@@ -11,6 +11,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/relocate"
+	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
 var relocateCmd = &cobra.Command{
@@ -95,24 +96,21 @@ func (r *relocateReport) binary(b relocate.BinaryResult) {
 	}
 	switch b.Status {
 	case relocate.WouldMove:
-		r.printf("Would move %s: %s -> %s\n", b.Label(), b.From, b.To)
+		r.status(status.DryRun, "Would move %s: %s -> %s", b.Label(), b.From, b.To)
 	case relocate.Moved:
-		r.printf("Moved %s: %s -> %s\n", b.Label(), b.From, b.To)
+		r.status(status.Moved, "Moved %s: %s -> %s", b.Label(), b.From, b.To)
 	case relocate.InPlace:
-		r.printf("Already in place %s: %s\n", b.Label(), b.From)
+		r.status(status.Settled, "Already in place %s: %s", b.Label(), b.From)
 	case relocate.Missing:
-		r.printf("Skipped %s: %s is missing\n", b.Label(), cmp.Or(b.From, "the recorded path"))
+		r.status(status.Warning, "Skipped %s: %s is missing", b.Label(), cmp.Or(b.From, "the recorded path"))
 	case relocate.Conflict:
-		r.printf("Skipped %s: conflict, %s already exists\n", b.Label(), b.To)
+		r.status(status.Failed, "Skipped %s: conflict, %s already exists", b.Label(), b.To)
 	case relocate.Invalid:
-		r.printf("Skipped %s: %v\n", b.Label(), b.Err)
+		r.status(status.Failed, "Skipped %s: %v", b.Label(), b.Err)
 	case relocate.Failed:
-		r.printf("Failed %s: %v\n", b.Label(), b.Err)
+		r.status(status.Failed, "Failed %s: %v", b.Label(), b.Err)
 	case relocate.RemoveFailed:
-		r.printf("Moved %s: %s -> %s, but the old copy could not be removed: %v\n", b.Label(), b.From, b.To, b.Err)
-		if hint := removalHint(b); hint != "" {
-			r.printf("  remove it yourself: %s\n", hint)
-		}
+		r.failedWithHint("remove", removalHint(b), "Moved %s: %s -> %s, but the old copy could not be removed: %v", b.Label(), b.From, b.To, b.Err)
 	}
 }
 
@@ -125,11 +123,11 @@ func (r *relocateReport) finish(result relocate.Result, updated bool) error {
 	return r.liveReport.finish(newRelocationJSON(result, updated), func() {
 		switch {
 		case result.DryRun:
-			r.printf("Would set installDir to %s\n", result.InstallDir)
+			r.status(status.DryRun, "Would set installDir to %s", result.InstallDir)
 		case updated:
-			r.printf("Set installDir to %s\n", result.InstallDir)
+			r.status(status.Configured, "Set installDir to %s", result.InstallDir)
 		default:
-			r.printf("installDir was not changed because some binaries could not be moved; fix them and run relocate again\n")
+			r.status(status.Warning, "installDir was not changed because some binaries could not be moved; fix them and run relocate again")
 		}
 		var notes lookupNotes
 		notes.write(r.errOut, result.Lookup)

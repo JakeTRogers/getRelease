@@ -34,48 +34,48 @@ func TestRelocateReportWritesEachBinaryAsText(t *testing.T) {
 		binary relocate.BinaryResult
 		want   string
 	}{
-		{name: "would move", binary: relocated(relocate.WouldMove), want: "Would move acme/tool: /old/tool -> /new/tool\n"},
-		{name: "moved", binary: relocated(relocate.Moved), want: "Moved acme/tool: /old/tool -> /new/tool\n"},
+		{name: "would move", binary: relocated(relocate.WouldMove), want: "🔵 Would move acme/tool: /old/tool -> /new/tool\n"},
+		{name: "moved", binary: relocated(relocate.Moved), want: "🚚 Moved acme/tool: /old/tool -> /new/tool\n"},
 		{
 			name:   "moved, on another Host",
 			binary: with(relocated(relocate.Moved), func(b *relocate.BinaryResult) { b.Host = "acme.ghe.com" }),
-			want:   "Moved acme.ghe.com/acme/tool: /old/tool -> /new/tool\n",
+			want:   "🚚 Moved acme.ghe.com/acme/tool: /old/tool -> /new/tool\n",
 		},
 		{
 			name:   "in place",
 			binary: with(relocated(relocate.InPlace), func(b *relocate.BinaryResult) { b.From = b.To }),
-			want:   "Already in place acme/tool: /new/tool\n",
+			want:   "✓  Already in place acme/tool: /new/tool\n",
 		},
-		{name: "missing", binary: relocated(relocate.Missing), want: "Skipped acme/tool: /old/tool is missing\n"},
+		{name: "missing", binary: relocated(relocate.Missing), want: "⚠️ Skipped acme/tool: /old/tool is missing\n"},
 		{
 			name:   "missing, with no recorded path",
 			binary: with(relocated(relocate.Missing), func(b *relocate.BinaryResult) { b.From, b.To = "", "" }),
-			want:   "Skipped acme/tool: the recorded path is missing\n",
+			want:   "⚠️ Skipped acme/tool: the recorded path is missing\n",
 		},
-		{name: "conflict", binary: relocated(relocate.Conflict), want: "Skipped acme/tool: conflict, /new/tool already exists\n"},
+		{name: "conflict", binary: relocated(relocate.Conflict), want: "🔴 Skipped acme/tool: conflict, /new/tool already exists\n"},
 		{
 			name: "invalid",
 			binary: with(relocated(relocate.Invalid), func(b *relocate.BinaryResult) {
 				b.From, b.To, b.Err = "bin/tool", "", errors.New(`binary tool: invalid recorded install path "bin/tool": not absolute`)
 			}),
-			want: "Skipped acme/tool: binary tool: invalid recorded install path \"bin/tool\": not absolute\n",
+			want: "🔴 Skipped acme/tool: binary tool: invalid recorded install path \"bin/tool\": not absolute\n",
 		},
 		{
 			name:   "failed",
 			binary: with(relocated(relocate.Failed), func(b *relocate.BinaryResult) { b.Err = errors.New("installing /new/tool: permission denied") }),
-			want:   "Failed acme/tool: installing /new/tool: permission denied\n",
+			want:   "🔴 Failed acme/tool: installing /new/tool: permission denied\n",
 		},
 		{
 			name:   "old copy not removed",
 			binary: with(relocated(relocate.RemoveFailed), func(b *relocate.BinaryResult) { b.Err = fs.ErrPermission }),
-			want:   "Moved acme/tool: /old/tool -> /new/tool, but the old copy could not be removed: permission denied\n  remove it yourself: sudo rm /old/tool\n",
+			want:   "🔴 Moved acme/tool: /old/tool -> /new/tool, but the old copy could not be removed: permission denied\n  remove it yourself: sudo rm /old/tool\n",
 		},
 		{
 			name: "old copy not removed, at a path that needs quoting",
 			binary: with(relocated(relocate.RemoveFailed), func(b *relocate.BinaryResult) {
 				b.From, b.Err = "/old/my tool's/tool", fs.ErrPermission
 			}),
-			want: "Moved acme/tool: /old/my tool's/tool -> /new/tool, but the old copy could not be removed: permission denied\n  remove it yourself: sudo rm '/old/my tool'\\''s/tool'\n",
+			want: "🔴 Moved acme/tool: /old/my tool's/tool -> /new/tool, but the old copy could not be removed: permission denied\n  remove it yourself: sudo rm '/old/my tool'\\''s/tool'\n",
 		},
 	}
 	for _, tt := range tests {
@@ -102,12 +102,12 @@ func TestRelocateReportSumsUpAsText(t *testing.T) {
 		updated bool
 		want    string
 	}{
-		{name: "installDir set", result: relocate.Result{InstallDir: "/new"}, updated: true, want: "Set installDir to /new\n"},
-		{name: "dry run", result: relocate.Result{InstallDir: "/new", DryRun: true}, want: "Would set installDir to /new\n"},
+		{name: "installDir set", result: relocate.Result{InstallDir: "/new"}, updated: true, want: "🔧 Set installDir to /new\n"},
+		{name: "dry run", result: relocate.Result{InstallDir: "/new", DryRun: true}, want: "🔵 Would set installDir to /new\n"},
 		{
 			name:   "blocked",
 			result: relocate.Result{InstallDir: "/new", Binaries: []relocate.BinaryResult{relocated(relocate.Conflict)}},
-			want:   "installDir was not changed because some binaries could not be moved; fix them and run relocate again\n",
+			want:   "⚠️ installDir was not changed because some binaries could not be moved; fix them and run relocate again\n",
 		},
 		{
 			name: "Binaries Shadowed and not on PATH",
@@ -116,10 +116,10 @@ func TestRelocateReportSumsUpAsText(t *testing.T) {
 				NotOnPath: []string{"/new/gh", "/new/jq"},
 			}},
 			updated: true,
-			want: `Set installDir to /new
-Note: bat on your PATH is /usr/bin/bat, not /new/bat
-Note: fd on your PATH is /opt/fd, not /new/fd
-Note: /new is not on your PATH; add it to run what is installed there by name
+			want: `🔧 Set installDir to /new
+⚠️ Note: bat on your PATH is /usr/bin/bat, not /new/bat
+⚠️ Note: fd on your PATH is /opt/fd, not /new/fd
+⚠️ Note: /new is not on your PATH; add it to run what is installed there by name
 `,
 		},
 	}
@@ -276,7 +276,7 @@ func TestRelocateMovesBinariesAndSetsInstallDir(t *testing.T) {
 		t.Fatalf("relocate error: %v\noutput: %s", err, out)
 	}
 
-	want := "Moved acme/tool: " + oldPath + " -> " + newPath + "\nSet installDir to " + newDir + "\n"
+	want := "🚚 Moved acme/tool: " + oldPath + " -> " + newPath + "\n🔧 Set installDir to " + newDir + "\n"
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
@@ -331,7 +331,7 @@ func TestRelocateDryRunWritesNoConfig(t *testing.T) {
 		t.Fatalf("relocate error: %v\noutput: %s", err, out)
 	}
 
-	want := "Would move acme/tool: " + oldPath + " -> " + filepath.Join(newDir, "tool") + "\nWould set installDir to " + newDir + "\n"
+	want := "🔵 Would move acme/tool: " + oldPath + " -> " + filepath.Join(newDir, "tool") + "\n🔵 Would set installDir to " + newDir + "\n"
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}
@@ -383,7 +383,7 @@ func TestRelocateRemovesOldCopyWithSudo(t *testing.T) {
 	if _, err := os.Lstat(oldPath); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("old copy still there (%v), want it removed", err)
 	}
-	if want := "Moved acme/tool: " + oldPath + " -> " + filepath.Join(newDir, "tool") + "\n"; !strings.HasPrefix(out, want) {
+	if want := "🚚 Moved acme/tool: " + oldPath + " -> " + filepath.Join(newDir, "tool") + "\n"; !strings.HasPrefix(out, want) {
 		t.Errorf("output = %q, want it to start with %q", out, want)
 	}
 }
@@ -439,7 +439,7 @@ func TestRelocateUndoesMoveWithSudo(t *testing.T) {
 	ran := useTestSudo(t)
 
 	out, _, err := execRelocate(t, newDir)
-	if err == nil || !strings.HasPrefix(out, "Failed acme/tool: saving history") {
+	if err == nil || !strings.HasPrefix(out, "🔴 Failed acme/tool: saving history") {
 		t.Fatalf("relocate error = %v, output %q; want the move to fail on History", err, out)
 	}
 
@@ -529,15 +529,15 @@ func TestRelocateAgainRepeatsNotesUntilTheyAreFixed(t *testing.T) {
 		path       []string
 		wantStderr string
 	}{
-		{path: nil, wantStderr: "Note: " + newDir + " is not on your PATH; add it to run what is installed there by name\n"},
-		{path: []string{elsewhere, newDir}, wantStderr: "Note: tool on your PATH is " + filepath.Join(elsewhere, "tool") + ", not " + newPath + "\n"},
+		{path: nil, wantStderr: "⚠️ Note: " + newDir + " is not on your PATH; add it to run what is installed there by name\n"},
+		{path: []string{elsewhere, newDir}, wantStderr: "⚠️ Note: tool on your PATH is " + filepath.Join(elsewhere, "tool") + ", not " + newPath + "\n"},
 		{path: []string{newDir, elsewhere}},
 	}
 	for _, run := range runs {
 		usePath(run.path...)
 
 		out, errOut, err := execRelocate(t, newDir)
-		if err != nil || !strings.HasPrefix(out, "Already in place acme/tool: "+newPath+"\n") {
+		if err != nil || !strings.HasPrefix(out, "✓  Already in place acme/tool: "+newPath+"\n") {
 			t.Errorf("with PATH %q: relocate error = %v, stdout = %q; want the Binary left in place", run.path, err, out)
 		}
 		if errOut != run.wantStderr {
@@ -560,7 +560,7 @@ func TestRelocateSucceedsWhenNotesCannotBeWritten(t *testing.T) {
 	if err := relocateCmd.RunE(relocateCmd, []string{newDir}); err != nil {
 		t.Errorf("relocate error = %v, want it to succeed", err)
 	}
-	if want := "Moved acme/tool: " + oldPath + " -> " + filepath.Join(newDir, "tool") + "\nSet installDir to " + newDir + "\n"; out.String() != want {
+	if want := "🚚 Moved acme/tool: " + oldPath + " -> " + filepath.Join(newDir, "tool") + "\n🔧 Set installDir to " + newDir + "\n"; out.String() != want {
 		t.Errorf("stdout = %q, want %q", out.String(), want)
 	}
 }
@@ -579,7 +579,7 @@ func TestRelocateNotesOldCopyThatShadowsTheNewOne(t *testing.T) {
 	if !strings.Contains(out, "\n  remove it yourself: sudo rm "+oldPath+"\n") {
 		t.Errorf("stdout does not say how to delete the old copy:\n%s", out)
 	}
-	if want := "Note: tool on your PATH is " + oldPath + ", not " + filepath.Join(newDir, "tool") + "\n"; errOut != want {
+	if want := "⚠️ Note: tool on your PATH is " + oldPath + ", not " + filepath.Join(newDir, "tool") + "\n"; errOut != want {
 		t.Errorf("stderr = %q, want %q", errOut, want)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
+	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
 // reporter renders Installs and Upgrades in the format a command was asked
@@ -123,7 +124,7 @@ func (r *reporter) outcome(o packages.Outcome) {
 		}
 	}
 	for _, path := range o.Untracked {
-		r.print(r.errOut, fmt.Sprintf("Note: %s from the previous %s install (%s) is no longer tracked; it was left in place", path, o.Label(), o.From))
+		r.statusTo(r.errOut, status.Warning, "Note: %s from the previous %s install (%s) is no longer tracked; it was left in place", path, o.Label(), o.From)
 	}
 	r.lookupNotes.write(r.errOut, o.Lookup)
 }

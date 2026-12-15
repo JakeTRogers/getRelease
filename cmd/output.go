@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
 // option is one value an enum flag accepts.
@@ -166,9 +167,30 @@ type liveReport struct {
 	err error
 }
 
-// printf writes text to the report's output, keeping the first error.
-func (r *liveReport) printf(format string, args ...any) {
-	r.printfTo(r.out, format, args...)
+// status writes a status line to the report's output, keeping the first error.
+func (r *liveReport) status(marker status.Marker, format string, args ...any) {
+	r.statusTo(r.out, marker, format, args...)
+}
+
+// failedWithHint writes a status line about a file that could not be deleted,
+// and under it hint, the command with which the user can do so, when there is
+// one. verb names what that does: "remove" or "delete".
+func (r *liveReport) failedWithHint(verb, hint, format string, args ...any) {
+	text := fmt.Sprintf(format, args...)
+	if hint != "" {
+		text += "\n  " + verb + " it yourself: " + hint
+	}
+	r.status(status.Failed, "%s", text)
+}
+
+// statusTo writes a status line to w, keeping the first error.
+func (r *liveReport) statusTo(w io.Writer, marker status.Marker, format string, args ...any) {
+	if r.err != nil {
+		return
+	}
+	if err := printStatus(w, marker, format, args...); err != nil {
+		r.err = fmt.Errorf("writing output: %w", err)
+	}
 }
 
 // printfTo writes text to w, keeping the first error.

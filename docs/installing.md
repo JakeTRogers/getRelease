@@ -84,7 +84,7 @@ With `--format json`, no note is printed. The [outcome](scripting.md#outcomes) l
 ### Another file comes first
 
 ```text
-Note: bat on your PATH is /usr/bin/bat, not /home/me/.local/bin/bat
+⚠️ Note: bat on your PATH is /usr/bin/bat, not /home/me/.local/bin/bat
 ```
 
 The new binary is **shadowed**: when you type `bat`, the other file runs. Often it's a copy that your system's package manager installed. To fix it, do one of these:
@@ -96,7 +96,7 @@ The new binary is **shadowed**: when you type `bat`, the other file runs. Often 
 ### The directory isn't on your PATH
 
 ```text
-Note: /home/me/.local/bin is not on your PATH; add it to run what is installed there by name
+⚠️ Note: /home/me/.local/bin is not on your PATH; add it to run what is installed there by name
 ```
 
 Your shell finds nothing under the binary's name. The note appears once for each directory, however many binaries are in it. To fix it, do one of these:

@@ -3,12 +3,14 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,9 +76,10 @@ func latestV2Client(t *testing.T) *fakeReleaseClient {
 
 // useTestCommandDeps swaps the seams of deps.go for the test: prompts that
 // take their default, client as the GitHub client when it is not nil, a config
-// file of the test's own with no environment over it, no sudo on PATH, and an
-// empty PATH to look Binaries up on. Use useTestSudo for a test that is to have
-// a sudo, and usePath for one that is to have directories on PATH.
+// file of the test's own with no environment over it, no sudo on PATH, an
+// empty PATH to look Binaries up on, and no stream that is a terminal. Use
+// useTestSudo for a test that is to have a sudo, usePath for one that is to
+// have directories on PATH, and useTerminals for one that is to have terminals.
 func useTestCommandDeps(t *testing.T, client releaseClient) {
 	t.Helper()
 
@@ -86,6 +89,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	oldSudo := systemSudo
 	oldPath := systemPath
 	oldConfig := openConfig
+	oldTerminal := isTerminal
 
 	if client != nil {
 		newGitHubClient = func(string, string) (releaseClient, error) {
@@ -107,6 +111,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		},
 	})
 	usePath()
+	isTerminal = func(io.Writer) bool { return false }
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	openConfig = func() (*config.Store, error) {
 		return config.Open(configPath, func(string) (string, bool) { return "", false })
@@ -119,6 +124,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		systemSudo = oldSudo
 		systemPath = oldPath
 		openConfig = oldConfig
+		isTerminal = oldTerminal
 	})
 }
 
@@ -136,11 +142,22 @@ func usePath(dirs ...string) {
 	systemPath = func() lookup.Path { return lookuptest.Path(dirs...) }
 }
 
+// useTerminals has the commands under test take streams, and no others, for
+// terminals, in an environment that says nothing against color. Call it after
+// useTestCommandDeps.
+func useTerminals(t *testing.T, streams ...io.Writer) {
+	t.Helper()
+
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+	isTerminal = func(w io.Writer) bool { return slices.Contains(streams, w) }
+}
+
 // The notes on a Binary named tool that another file Shadows and on the Install
 // directory not being on PATH, with the placeholders of lookupDirs.
 const (
-	shadowedNote  = "Note: tool on your PATH is {{OTHER}}/tool, not {{BIN}}/tool\n"
-	notOnPathNote = "Note: {{BIN}} is not on your PATH; add it to run what is installed there by name\n"
+	shadowedNote  = "⚠️ Note: tool on your PATH is {{OTHER}}/tool, not {{BIN}}/tool\n"
+	notOnPathNote = "⚠️ Note: {{BIN}} is not on your PATH; add it to run what is installed there by name\n"
 )
 
 // foundJSON is the part of a command's JSON that a lookup on PATH fills in.

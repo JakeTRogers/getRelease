@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
+	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
 // lookupNotes words what a lookup on PATH found as notes. The zero value is
@@ -19,7 +20,7 @@ type lookupNotes struct {
 // whether or not a note can be written, so a failed write is not reported.
 func (n *lookupNotes) write(w io.Writer, found lookup.Findings) {
 	for _, line := range n.lines(found) {
-		_, _ = fmt.Fprintln(w, line)
+		_ = printStatus(w, status.Warning, "%s", line)
 	}
 }
 

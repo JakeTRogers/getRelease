@@ -12,6 +12,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
+	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
 // releaseClient is the GitHub client for one Host that the commands use: the
@@ -94,6 +95,9 @@ var systemSudo = install.SystemSudo
 
 // systemPath returns the PATH that Binaries are looked up on.
 var systemPath = lookup.SystemPath
+
+// isTerminal reports whether a stream is a terminal that can show color.
+var isTerminal = status.IsTerminal
 
 // newBinaryInstaller returns what installs Binaries when installCommand is
 // command.

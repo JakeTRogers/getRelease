@@ -16,6 +16,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
 // configCmd is the parent for configuration management subcommands.
@@ -97,7 +99,7 @@ var configSetCmd = &cobra.Command{
 		if change.Normalized {
 			note = fmt.Sprintf(" (normalized from %q)", args[1])
 		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Set %s = %s%s\n", change.Key, formatConfigValue(change.Value), note); err != nil {
+		if err := printStatus(cmd.OutOrStdout(), status.Configured, "Set %s = %s%s", change.Key, formatConfigValue(change.Value), note); err != nil {
 			return fmt.Errorf("writing config set confirmation: %w", err)
 		}
 		return nil
@@ -182,7 +184,7 @@ var configResetCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Reset %s to default\n", key); err != nil {
+			if err := printStatus(cmd.OutOrStdout(), status.Configured, "Reset %s to default", key); err != nil {
 				return fmt.Errorf("writing config reset confirmation: %w", err)
 			}
 			return nil
@@ -191,7 +193,7 @@ var configResetCmd = &cobra.Command{
 		// No key provided: remove config file
 		cfgPath := store.Path()
 		if _, err := os.Stat(cfgPath); errors.Is(err, fs.ErrNotExist) {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Config file does not exist: %s\n", cfgPath); err != nil {
+			if err := printStatus(cmd.OutOrStdout(), status.Skipped, "Config file does not exist: %s", cfgPath); err != nil {
 				return fmt.Errorf("writing missing config message: %w", err)
 			}
 			return nil
@@ -203,7 +205,7 @@ var configResetCmd = &cobra.Command{
 			return err
 		}
 		if !ok {
-			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Aborted."); err != nil {
+			if err := printStatus(cmd.OutOrStdout(), status.Skipped, "Aborted."); err != nil {
 				return fmt.Errorf("writing reset abort message: %w", err)
 			}
 			return nil
@@ -213,7 +215,7 @@ var configResetCmd = &cobra.Command{
 			return err
 		}
 
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed config file: %s\n", cfgPath); err != nil {
+		if err := printStatus(cmd.OutOrStdout(), status.Configured, "Removed config file: %s", cfgPath); err != nil {
 			return fmt.Errorf("writing removed config message: %w", err)
 		}
 		return nil

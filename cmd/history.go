@@ -11,6 +11,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
 var historyCmd = &cobra.Command{
@@ -49,7 +50,7 @@ var historyListCmd = &cobra.Command{
 // writeHistoryTable writes pkgs as a table.
 func writeHistoryTable(out io.Writer, pkgs []history.Package) error {
 	if len(pkgs) == 0 {
-		if _, err := fmt.Fprintln(out, "No history records found."); err != nil {
+		if err := printStatus(out, status.Skipped, "No history records found."); err != nil {
 			return fmt.Errorf("writing empty history message: %w", err)
 		}
 		return nil
@@ -237,7 +238,7 @@ var historyRemoveCmd = &cobra.Command{
 		if err := h.Remove(pkg); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed history record %s (%s)\n", pkg.ID, pkg.Label()); err != nil {
+		if err := printStatus(cmd.OutOrStdout(), status.Forgotten, "Removed history record %s (%s)", pkg.ID, pkg.Label()); err != nil {
 			return fmt.Errorf("writing remove confirmation: %w", err)
 		}
 		return nil
@@ -256,7 +257,7 @@ var historyClearCmd = &cobra.Command{
 		}
 		n := len(h.Packages())
 		if n == 0 {
-			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No history records found."); err != nil {
+			if err := printStatus(cmd.OutOrStdout(), status.Skipped, "No history records found."); err != nil {
 				return fmt.Errorf("writing empty history message: %w", err)
 			}
 			return nil
@@ -267,7 +268,7 @@ var historyClearCmd = &cobra.Command{
 			return err
 		}
 		if !ok {
-			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Aborted."); err != nil {
+			if err := printStatus(cmd.OutOrStdout(), status.Skipped, "Aborted."); err != nil {
 				return fmt.Errorf("writing clear abort message: %w", err)
 			}
 			return nil
@@ -276,7 +277,7 @@ var historyClearCmd = &cobra.Command{
 		if err := h.Clear(); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Cleared %d history records.\n", n); err != nil {
+		if err := printStatus(cmd.OutOrStdout(), status.Forgotten, "Cleared %d history records.", n); err != nil {
 			return fmt.Errorf("writing clear confirmation: %w", err)
 		}
 		return nil
@@ -302,12 +303,12 @@ var historyPruneCmd = &cobra.Command{
 			return writePruneDryRun(cmd.OutOrStdout(), pruned)
 		}
 		if len(pruned) == 0 {
-			if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No history records to prune."); err != nil {
+			if err := printStatus(cmd.OutOrStdout(), status.Skipped, "No history records to prune."); err != nil {
 				return fmt.Errorf("writing prune empty message: %w", err)
 			}
 			return nil
 		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Removed %d history record(s).\n", len(pruned)); err != nil {
+		if err := printStatus(cmd.OutOrStdout(), status.Forgotten, "Removed %d history record(s).", len(pruned)); err != nil {
 			return fmt.Errorf("writing prune summary: %w", err)
 		}
 		return writePruneRows(cmd.OutOrStdout(), pruned)
@@ -317,18 +318,21 @@ var historyPruneCmd = &cobra.Command{
 // writePruneDryRun reports the Packages history prune would remove.
 func writePruneDryRun(w io.Writer, pruned []history.Package) error {
 	if len(pruned) == 0 {
-		if _, err := fmt.Fprintln(w, "No history records would be pruned."); err != nil {
+		if err := printStatus(w, status.Skipped, "No history records would be pruned."); err != nil {
 			return fmt.Errorf("writing prune dry-run empty message: %w", err)
 		}
 		return nil
 	}
-	if _, err := fmt.Fprintln(w, "The following records would be removed:"); err != nil {
+	if err := printStatus(w, status.DryRun, "The following records would be removed:"); err != nil {
 		return fmt.Errorf("writing prune dry-run header: %w", err)
 	}
 	if err := writePruneRows(w, pruned); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(w, "\n%d record(s) would be removed.\n", len(pruned)); err != nil {
+	if _, err := fmt.Fprintln(w); err != nil {
+		return fmt.Errorf("writing prune dry-run summary: %w", err)
+	}
+	if err := printStatus(w, status.DryRun, "%d record(s) would be removed.", len(pruned)); err != nil {
 		return fmt.Errorf("writing prune dry-run summary: %w", err)
 	}
 	return nil
