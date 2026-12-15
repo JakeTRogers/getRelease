@@ -17,6 +17,7 @@ Name a package by one of its binaries, by `owner/repo` or by `host/owner/repo`. 
 - `upgrade --all` reports on every package. One that fails doesn't stop the others.
 - `upgrade --all` leaves a package alone when none of its binaries is on disk any more. `upgrade <name>` puts them back, but only when there's a newer release to move to. `getRelease owner/repo` always installs them again.
 - A package is refused if its recorded path isn't absolute or doesn't end in a valid file name.
+- An upgrade prints the same notes as an install when a binary's name [runs another file, or none](installing.md#when-another-file-runs-or-none). `upgrade --all` names each directory that isn't on your `PATH` only once.
 
 ## Pin a package
 

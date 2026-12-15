@@ -9,6 +9,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
@@ -90,6 +91,9 @@ func confirmDestructive(prompt string, force bool) (bool, error) {
 // systemSudo returns the sudo that the commands install and delete Binaries
 // with.
 var systemSudo = install.SystemSudo
+
+// systemPath returns the PATH that Binaries are looked up on.
+var systemPath = lookup.SystemPath
 
 // newBinaryInstaller returns what installs Binaries when installCommand is
 // command.

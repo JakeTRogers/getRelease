@@ -18,6 +18,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 )
 
 type fakeReleaseClient struct {
@@ -71,8 +72,9 @@ func latestV2Client(t *testing.T) *fakeReleaseClient {
 
 // useTestCommandDeps swaps the seams of deps.go for the test: prompts that
 // take their default, client as the GitHub client when it is not nil, a config
-// file of the test's own with no environment over it, and no sudo on PATH. Use
-// useTestSudo for a test that is to have one.
+// file of the test's own with no environment over it, no sudo on PATH, and an
+// empty PATH to look Binaries up on. Use useTestSudo for a test that is to have
+// a sudo, and usePath for one that is to have directories on PATH.
 func useTestCommandDeps(t *testing.T, client releaseClient) {
 	t.Helper()
 
@@ -80,6 +82,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	oldSelect := selectItems
 	oldConfirm := confirmAction
 	oldSudo := systemSudo
+	oldPath := systemPath
 	oldConfig := openConfig
 
 	if client != nil {
@@ -101,6 +104,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 			return errors.New("no sudo in tests")
 		},
 	})
+	usePath()
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	openConfig = func() (*config.Store, error) {
 		return config.Open(configPath, func(string) (string, bool) { return "", false })
@@ -111,6 +115,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		selectItems = oldSelect
 		confirmAction = oldConfirm
 		systemSudo = oldSudo
+		systemPath = oldPath
 		openConfig = oldConfig
 	})
 }
@@ -119,6 +124,24 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 // with, in place of the system's.
 func useSudo(sudo install.Sudo) {
 	systemSudo = func() install.Sudo { return sudo }
+}
+
+// usePath has the commands under test look Binaries up in dirs, first to last,
+// in place of the directories on the real PATH. Call it after
+// useTestCommandDeps, and after setTestConfig, which puts the Install directory
+// on PATH.
+func usePath(dirs ...string) {
+	systemPath = func() lookup.Path {
+		return lookup.Path{GOOS: "linux", LookPath: func(file string) (string, error) {
+			for _, dir := range dirs {
+				path := filepath.Join(dir, file)
+				if _, err := os.Stat(path); err == nil {
+					return path, nil
+				}
+			}
+			return "", &exec.Error{Name: file, Err: exec.ErrNotFound}
+		}}
+	}
 }
 
 // useTestSudo puts a sudo on PATH for the commands under test, after
@@ -256,9 +279,12 @@ func configFileContents(t *testing.T) string {
 	return string(data)
 }
 
+// setTestConfig has the commands under test download into downloadDir and
+// install into installDir, which it also puts on PATH.
 func setTestConfig(t *testing.T, downloadDir, installDir string) {
 	t.Helper()
 
+	usePath(installDir)
 	setConfig(t, "downloadDir", downloadDir)
 	setConfig(t, "installDir", installDir)
 	setConfig(t, "installCommand", "")

@@ -20,6 +20,7 @@ func newManager(cmd *cobra.Command, cfg *config.Config, h *history.History, even
 		},
 		Prompts:   promptChooser{},
 		Installer: newBinaryInstaller(config.InstallCommand.In(cfg)),
+		Path:      systemPath(),
 		History:   h,
 		Now:       time.Now,
 		Config: packages.Config{

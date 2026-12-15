@@ -27,6 +27,8 @@ type reporter struct {
 	// summed up at the end, and a failed one is reported as it happens, since
 	// the run goes on to the next.
 	all bool
+	// lookupNotes words what keeps Binaries from being run by name.
+	lookupNotes lookupNotes
 }
 
 // newReporter returns a reporter writing to cmd's output in format.
@@ -123,6 +125,7 @@ func (r *reporter) outcome(o packages.Outcome) {
 	for _, path := range o.Untracked {
 		r.print(r.errOut, fmt.Sprintf("Note: %s from the previous %s install (%s) is no longer tracked; it was left in place", path, o.Label(), o.From))
 	}
+	r.lookupNotes.write(r.errOut, o.Lookup)
 }
 
 // unchangedMessage says why an Upgrade left o's Package at its Release. A
@@ -153,8 +156,8 @@ func (r *reporter) print(w io.Writer, lines ...string) {
 
 // finish ends the report of a run that produced outcomes: it writes them as
 // a JSON array, or sums up upgrade --all as text. It returns the error the
-// command ends with: the first error writing any of the report, or else the
-// failure among outcomes.
+// command ends with: the first error writing any of the report but the
+// lookupNotes, or else the failure among outcomes.
 func (r *reporter) finish(outcomes []packages.Outcome) error {
 	views := make([]outcomeJSON, len(outcomes))
 	for i, o := range outcomes {
@@ -248,6 +251,7 @@ type outcomeJSON struct {
 	DownloadRemoved bool             `json:"downloadRemoved,omitempty"`
 	Binaries        []history.Binary `json:"binaries,omitempty"`
 	Untracked       []string         `json:"untracked,omitempty"`
+	lookupJSON
 }
 
 // cooldownJSON is the too-young Release a Fallback release replaced.
@@ -276,6 +280,7 @@ func newOutcomeJSON(o packages.Outcome) outcomeJSON {
 		DownloadRemoved:   o.DownloadRemoved,
 		Binaries:          o.Binaries,
 		Untracked:         o.Untracked,
+		lookupJSON:        newLookupJSON(o.Lookup),
 	}
 	if o.Release != nil {
 		view.To, view.ReleaseName = o.Release.TagName, o.Release.DisplayName()

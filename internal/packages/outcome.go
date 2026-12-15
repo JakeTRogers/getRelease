@@ -3,6 +3,7 @@ package packages
 import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 )
 
 // Kind is which Outcome an Install or Upgrade had.
@@ -104,6 +105,10 @@ type Outcome struct {
 	// Untracked lists the install paths of Binaries a previous Install of the
 	// Package left on disk that History no longer tracks.
 	Untracked []string
+	// Lookup is what keeps Binaries from being run by name: those that are
+	// Shadowed or not on PATH. It is empty unless Kind is Installed or
+	// Upgraded.
+	Lookup lookup.Findings
 }
 
 // Label names the Outcome's Package for people: owner/repo, prefixed with

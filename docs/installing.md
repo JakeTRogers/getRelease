@@ -73,6 +73,49 @@ Do this if your `installCommand` links to the downloaded file instead of copying
 
 If history can't be read, an install or upgrade stops before anything is downloaded.
 
+## When another file runs, or none
+
+After an install or an upgrade, getRelease looks up each binary it put on disk by name on your `PATH`. If the name leads to another file, or to none, getRelease prints a note. The install or upgrade still counts as a success, and the exit status is the same.
+
+A missing note doesn't always mean that the name runs the new binary. getRelease also stays silent when it can't be sure: when it can't look at one of the two files, or when the name is found through an entry in your `PATH` that's relative to the current directory, such as `.`.
+
+With `--format json`, no note is printed. The [outcome](scripting.md#outcomes) lists the binaries in `shadowed` and `notOnPath` instead.
+
+### Another file comes first
+
+```text
+Note: bat on your PATH is /usr/bin/bat, not /home/me/.local/bin/bat
+```
+
+The new binary is **shadowed**: when you type `bat`, the other file runs. Often it's a copy that your system's package manager installed. To fix it, do one of these:
+
+- Put the directory of the new binary before the other one [on your `PATH`](#add-a-directory-to-your-path). On Windows, this doesn't help if the other file is in a directory on the system `Path`, such as `C:\Windows\System32`, because Windows searches those before the ones in your account's `Path`. Keep both files instead, or remove the other one if it didn't come with Windows.
+- Remove the other file, with whatever installed it.
+- Keep both: [uninstall](upgrades.md#uninstall-a-package) the new one, then [install it under another name](#install-under-another-name).
+
+### The directory isn't on your PATH
+
+```text
+Note: /home/me/.local/bin is not on your PATH; add it to run what is installed there by name
+```
+
+Your shell finds nothing under the binary's name. The note appears once for each directory, however many binaries are in it. To fix it, do one of these:
+
+- [Add the directory to your `PATH`](#add-a-directory-to-your-path).
+- [Move everything](upgrades.md#move-everything-to-another-directory) to a directory that's already on it.
+
+### Add a directory to your PATH
+
+On Linux and macOS, add this line to your shell's startup file, such as `~/.bashrc` or `~/.zshrc`, and open a new terminal:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+On Windows, search the Start menu for "Edit environment variables for your account", add the directory to `Path`, and open a new terminal. To put it before another directory in that list, move it up.
+
+If the wrong file still runs and there's no note, look for an alias or a shell function with that name. getRelease can't see those, or the locations your shell remembers until you open a new terminal. It also [stays silent when it can't be sure](#when-another-file-runs-or-none) which file runs.
+
 ## See what a repository offers
 
 ```sh

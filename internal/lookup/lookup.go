@@ -1,0 +1,88 @@
+// Package lookup finds out what typing a Binary's name runs: the Binary, a
+// different file that comes first on PATH, or nothing.
+package lookup
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// Path is the PATH commands are found on. Its fields are what it needs of the
+// system, so that a test can stand in for them instead of reading the real
+// PATH.
+type Path struct {
+	// GOOS is the operating system, as Go names it.
+	GOOS string
+	// LookPath finds a command on PATH, as exec.LookPath does.
+	LookPath func(file string) (string, error)
+}
+
+// SystemPath returns the PATH of the system getRelease runs on.
+func SystemPath() Path {
+	return Path{GOOS: runtime.GOOS, LookPath: exec.LookPath}
+}
+
+// Shadowed is a Binary whose name leads to a different file on PATH.
+type Shadowed struct {
+	// Name is what the user types to run the Binary.
+	Name string
+	// InstallPath is where the Binary is.
+	InstallPath string
+	// By is the file that Name leads to instead.
+	By string
+}
+
+// Findings is what keeps Binaries from being run by name.
+type Findings struct {
+	// Shadowed are the Binaries whose name leads to a different file.
+	Shadowed []Shadowed
+	// NotOnPath are the install paths of the Binaries whose name leads to
+	// nothing.
+	NotOnPath []string
+}
+
+// Check looks up the name of the Binary at each of installPaths on PATH, and
+// returns what it found for each one that typing its name would not run. Files
+// are compared rather than paths, so a link to the Binary is as good as the
+// Binary. It leaves out a Binary it cannot be sure about: one that cannot be
+// examined itself, or whose name leads to a file that cannot be, or to one
+// relative to the current directory.
+func (p Path) Check(installPaths []string) Findings {
+	var f Findings
+	for _, installPath := range installPaths {
+		binary, err := os.Stat(installPath)
+		if err != nil {
+			continue
+		}
+		name := p.command(installPath)
+		by, err := p.LookPath(name)
+		if errors.Is(err, exec.ErrNotFound) {
+			f.NotOnPath = append(f.NotOnPath, installPath)
+			continue
+		}
+		if err != nil { // exec.ErrDot, for a file relative to the current directory
+			continue
+		}
+		found, err := os.Stat(by)
+		if err != nil || os.SameFile(binary, found) {
+			continue
+		}
+		f.Shadowed = append(f.Shadowed, Shadowed{Name: name, InstallPath: installPath, By: by})
+	}
+	return f
+}
+
+// command returns what the user types to run the file at installPath: its name,
+// which on Windows needs no .exe. A lookup of the name without .exe finds what
+// the shell would there, such as a bat.cmd that comes first on PATH.
+func (p Path) command(installPath string) string {
+	name := filepath.Base(installPath)
+	if ext := filepath.Ext(name); p.GOOS == "windows" && strings.EqualFold(ext, ".exe") {
+		return strings.TrimSuffix(name, ext)
+	}
+	return name
+}
