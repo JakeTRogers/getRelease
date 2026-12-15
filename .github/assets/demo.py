@@ -5,34 +5,34 @@ To change the demo, edit LINES and run:
 
     python3 .github/assets/demo.py
 
-LINES is real getRelease output with the noisier lines left out. Check a line
-against the tool before you change it, and update the image's alt text in the
-README to match.
+LINES is real getRelease output without the links to the release notes, which
+are too wide. Check a line against the tool before you change it, and update the
+image's alt text in the README to match.
 """
 
 from html import escape
 from pathlib import Path
 
 # The session: what kind of line it is, its text, and the second it appears.
-# Commands are typed out. None leaves a gap.
+# Commands are typed out. The other kinds are the color of the line in a
+# terminal, where a plain line has none. None leaves a gap.
 LINES = [
     ("command", "getRelease junegunn/fzf", 0.4),
-    ("detail", "Fetching latest release for junegunn/fzf...", 2.2),
-    ("detail", "  Release: 0.75.0 (v0.75.0)", 2.6),
-    ("detail", "  -> fzf-0.75.0-linux_amd64.tar.gz (2.2 MB, auto-selected, single match)", 2.8),
-    ("result", "Installed junegunn/fzf v0.75.0 -> /usr/local/bin/fzf", 3.7),
+    ("blue", "🔄 Installing junegunn/fzf v0.75.0", 2.2),
+    ("plain", "  Downloading fzf-0.75.0-linux_amd64.tar.gz...", 2.3),
+    ("plain", "  Installing fzf -> /usr/local/bin/fzf", 3.2),
+    ("green", "📦 Installed junegunn/fzf v0.75.0 -> /usr/local/bin/fzf", 3.7),
     None,
     ("command", "getRelease upgrade --all", 4.6),
-    ("detail", "==> sharkdp/bat", 6.4),
-    ("result", "Upgraded sharkdp/bat from v0.26.1 to v0.27.0", 7.2),
+    ("blue", "🔄 Upgrading sharkdp/bat to v0.27.0", 6.4),
+    ("plain", "  Downloading bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz...", 6.5),
+    ("plain", "  Installing bat-v0.27.0-x86_64-unknown-linux-gnu/bat -> /usr/local/bin/bat", 7.4),
+    ("green", "✅ Upgraded sharkdp/bat from v0.26.1 to v0.27.0", 7.8),
     None,
-    ("detail", "==> cli/cli", 7.7),
-    ("result", "Staying at v2.106.0: 2 newer release(s) inside the 10-day cooldown", 8.0),
+    ("yellow", "⏳ cli/cli: staying at v2.106.0, 2 newer releases inside the 10-day cooldown", 8.5),
+    ("plain", "✓  junegunn/fzf: already at the latest release (v0.75.0)", 8.9),
     None,
-    ("detail", "==> junegunn/fzf", 8.5),
-    ("result", "Already at the latest release (v0.75.0)", 8.8),
-    None,
-    ("result", "Summary: 3 checked, 1 upgraded, 2 unchanged, 0 failed", 9.3),
+    ("blue", "📊 Summary: 3 checked, 1 upgraded, 2 unchanged, 0 failed", 9.3),
 ]
 
 LOOP = 15.0  # seconds until the demo starts over
@@ -44,8 +44,9 @@ LINE_HEIGHT, GAP = 21, 11.55
 CHAR = 8.43  # width of one character in the 14px font
 
 BACKGROUND, BORDER, TEXT = "#0d1117", "#30363d", "#c9d1d9"
+GREEN, YELLOW, BLUE = "#3fb950", "#d29922", "#58a6ff"
 STYLE = f"""text{{font:14px ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace;fill:{TEXT};white-space:pre}}
-.detail{{fill:#8b949e}}.result{{fill:#f0f6fc}}.command{{fill:#f0f6fc;font-weight:600}}.prompt{{fill:#3fb950;font-weight:600}}.cover{{opacity:0}}"""
+.green{{fill:{GREEN}}}.yellow{{fill:{YELLOW}}}.blue{{fill:{BLUE}}}.command{{fill:#f0f6fc;font-weight:600}}.prompt{{fill:{GREEN};font-weight:600}}.cover{{opacity:0}}"""
 
 
 def at(second):
