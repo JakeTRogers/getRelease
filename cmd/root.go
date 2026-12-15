@@ -83,7 +83,7 @@ func reportError(w io.Writer, err error) int {
 
 func init() {
 	// Persistent flags (available to all subcommands)
-	rootCmd.PersistentFlags().CountP("verbose", "v", "increase log verbosity: -v for info, -vv for debug")
+	rootCmd.PersistentFlags().CountP("verbose", "v", "increase log verbosity: -vv for debug")
 
 	addInstallFlags(rootCmd)
 
@@ -106,28 +106,15 @@ func addInstallFlags(cmd *cobra.Command) {
 
 const hostFlagUsage = "GitHub host for owner/repo or --owner/--repo: github.com (default) or a *.ghe.com host (GitHub Enterprise Cloud with data residency)"
 
-// initConfig stops the command when the config file cannot be read, and
-// configures the slog logger. Every command stops there, whether or not it
-// goes on to use the config; one that does opens the config again.
+// initConfig stops the command when the config file cannot be read, and sets up
+// the log. Every command stops there, whether or not it goes on to use the
+// config; one that does opens the config again.
 func initConfig(cmd *cobra.Command) error {
 	if _, err := openConfig(); err != nil {
 		return err
 	}
 
-	// Set log level based on verbosity count. Warnings are always shown:
-	// they report problems such as skipped history records.
-	verbose, _ := cmd.Flags().GetCount("verbose")
-	var level slog.Level
-	switch {
-	case verbose >= 2:
-		level = slog.LevelDebug
-	case verbose == 1:
-		level = slog.LevelInfo
-	default:
-		level = slog.LevelWarn
-	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
-
+	slog.SetDefault(slog.New(newLogHandler(cmd.ErrOrStderr(), verbosity(cmd))))
 	return nil
 }
 
@@ -283,7 +270,7 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	slog.Info("resolved repository", "owner", ref.Owner, "repo", ref.Repo, "host", ref.Host, "tag", ref.Tag)
+	slog.Debug("resolved repository", "owner", ref.Owner, "repo", ref.Repo, "host", ref.Host, "tag", ref.Tag)
 
 	cfg, err := loadConfig()
 	if err != nil {

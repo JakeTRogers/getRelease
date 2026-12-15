@@ -3,13 +3,13 @@ package cmd
 import (
 	"bytes"
 	"cmp"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
@@ -64,10 +64,10 @@ func TestOpenConfigReadsTheDefaultLocationUnderTheEnvironment(t *testing.T) {
 func TestLoadConfigWarnsOfWhatItIgnored(t *testing.T) {
 	useTestCommandDeps(t, nil)
 	writeConfigFile(t, "trustedOwners: [cli, a/b/c]\n")
-	var logged bytes.Buffer
-	oldLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+	var errOut bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetErr(&errOut)
+	startLog(t, cmd)
 
 	cfg, err := loadConfig()
 	if err != nil {
@@ -77,8 +77,8 @@ func TestLoadConfigWarnsOfWhatItIgnored(t *testing.T) {
 	if got := config.TrustedOwners.In(cfg); len(got) != 1 || got[0].String() != "cli" {
 		t.Errorf("trustedOwners = %v, want only cli", got)
 	}
-	if want := `level=WARN msg="ignoring invalid trustedOwners entry \"a/b/c\": want owner or host/owner"`; !strings.Contains(logged.String(), want) {
-		t.Errorf("log = %q, want it to hold %q", logged.String(), want)
+	if want := "⚠️ Warning: ignoring invalid trustedOwners entry \"a/b/c\": want owner or host/owner\n"; errOut.String() != want {
+		t.Errorf("stderr = %q, want %q", errOut.String(), want)
 	}
 }
 

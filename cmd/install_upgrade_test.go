@@ -29,6 +29,7 @@ func runCommand(t *testing.T, upgrade bool, args []string, flags map[string]stri
 	} else {
 		addInstallFlags(cmd)
 	}
+	cmd.Flags().Count("verbose", "")
 	for name, value := range flags {
 		if err := cmd.Flags().Set(name, value); err != nil {
 			t.Fatalf("set %s: %v", name, err)
@@ -37,6 +38,7 @@ func runCommand(t *testing.T, upgrade bool, args []string, flags map[string]stri
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
+	startLog(t, cmd)
 	err = run(cmd, args)
 	return out.String(), errOut.String(), err
 }

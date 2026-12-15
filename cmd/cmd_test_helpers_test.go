@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -151,6 +152,18 @@ func useTerminals(t *testing.T, streams ...io.Writer) {
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TERM", "xterm-256color")
 	isTerminal = func(w io.Writer) bool { return slices.Contains(streams, w) }
+}
+
+// startLog has cmd set up the log as it does before it runs, and restores the
+// log when the test ends.
+func startLog(t *testing.T, cmd *cobra.Command) {
+	t.Helper()
+
+	oldLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+	if err := initConfig(cmd); err != nil {
+		t.Fatalf("initConfig() error: %v", err)
+	}
 }
 
 // The notes on a Binary named tool that another file Shadows and on the Install

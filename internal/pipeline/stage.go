@@ -37,7 +37,7 @@ func stage(client Client, downloadDir, repo string, now time.Time, asset github.
 	}
 	s := staged{workDir: workDir, payload: workDir}
 	path := filepath.Join(workDir, asset.Name)
-	slog.Info("downloading asset", "url", asset.DownloadURL, "dest", path)
+	slog.Debug("downloading asset", "url", asset.DownloadURL, "dest", path)
 	report(Step{Kind: StepDownloading, Asset: asset})
 	size, err := client.DownloadAsset(asset, path)
 	if err != nil {

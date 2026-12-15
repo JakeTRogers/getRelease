@@ -1,9 +1,11 @@
 package cmd
 
 import (
-	"context"
+	"bytes"
+	"errors"
 	"log/slog"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -26,47 +28,96 @@ func TestInitConfigStopsOnAConfigFileItCannotRead(t *testing.T) {
 	}
 }
 
-func TestInitConfigSetsLogLevel(t *testing.T) {
-	useTestCommandDeps(t, nil)
-
-	oldLogger := slog.Default()
-	t.Cleanup(func() {
-		slog.SetDefault(oldLogger)
-	})
-
+// TestInitConfigLogsByVerbosity checks what each number of -v shows of the log:
+// warnings alone, as status lines, until -vv asks for the log itself.
+func TestInitConfigLogsByVerbosity(t *testing.T) {
+	const warnings = `⚠️ Warning: ignoring invalid trustedOwners entry "bad//x": want owner or host/owner
+⚠️ Warning: leaving download directory in place dir="/my work" err="device busy" try.again=true
+`
+	const records = `level=DEBUG msg="resolved repository" owner=cli
+level=INFO msg="worth knowing"
+level=WARN msg="ignoring invalid trustedOwners entry \"bad//x\": want owner or host/owner"
+level=WARN msg="leaving download directory in place" dir="/my work" err="device busy" try.again=true
+`
 	tests := []struct {
-		name        string
-		verbose     string
-		enableInfo  bool
-		enableDebug bool
+		name    string
+		verbose string
+		want    string
 	}{
-		{name: "default", verbose: "0", enableInfo: false, enableDebug: false},
-		{name: "info", verbose: "1", enableInfo: true, enableDebug: false},
-		{name: "debug", verbose: "2", enableInfo: true, enableDebug: true},
-		{name: "extra -v stays debug", verbose: "3", enableInfo: true, enableDebug: true},
+		{name: "default", verbose: "0", want: warnings},
+		{name: "-v", verbose: "1", want: warnings},
+		{name: "-vv", verbose: "2", want: records},
+		{name: "-vvv", verbose: "3", want: records},
 	}
-
 	for _, tt := range tests {
-		cmd := &cobra.Command{}
-		cmd.Flags().Count("verbose", "")
-		if err := cmd.Flags().Set("verbose", tt.verbose); err != nil {
-			t.Fatalf("%s: set verbose: %v", tt.name, err)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			useTestCommandDeps(t, nil)
+			cmd := &cobra.Command{}
+			cmd.Flags().Count("verbose", "")
+			if err := cmd.Flags().Set("verbose", tt.verbose); err != nil {
+				t.Fatal(err)
+			}
+			var errOut bytes.Buffer
+			cmd.SetErr(&errOut)
+			startLog(t, cmd)
 
-		if err := initConfig(cmd); err != nil {
-			t.Fatalf("%s: initConfig() error: %v", tt.name, err)
-		}
+			slog.Debug("resolved repository", "owner", "cli")
+			slog.Info("worth knowing")
+			slog.Warn(`ignoring invalid trustedOwners entry "bad//x": want owner or host/owner`)
+			slog.With("dir", "/my work").With("err", errors.New("device busy")).WithGroup("try").Warn("leaving download directory in place", "again", true)
 
-		logger := slog.Default()
-		if !logger.Enabled(context.Background(), slog.LevelWarn) {
-			t.Fatalf("%s: warnings disabled, want them shown at every verbosity", tt.name)
-		}
-		if got := logger.Enabled(context.Background(), slog.LevelInfo); got != tt.enableInfo {
-			t.Fatalf("%s: info enabled = %v, want %v", tt.name, got, tt.enableInfo)
-		}
-		if got := logger.Enabled(context.Background(), slog.LevelDebug); got != tt.enableDebug {
-			t.Fatalf("%s: debug enabled = %v, want %v", tt.name, got, tt.enableDebug)
-		}
+			got := regexp.MustCompile(`(?m)^time=\S+ `).ReplaceAllString(errOut.String(), "")
+			if got != tt.want {
+				t.Errorf("stderr =\n%s\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoggedWarningsAreColoredInATerminal(t *testing.T) {
+	useTestCommandDeps(t, nil)
+	cmd := &cobra.Command{}
+	cmd.Flags().Count("verbose", "")
+	var errOut bytes.Buffer
+	cmd.SetErr(&errOut)
+	useTerminals(t, &errOut)
+	startLog(t, cmd)
+
+	slog.Warn("negative cooldown clamped to 0", "value", -1)
+
+	if want := "\x1b[33m⚠️ Warning: negative cooldown clamped to 0 value=-1\x1b[0m\n"; errOut.String() != want {
+		t.Errorf("stderr = %q, want %q", errOut.String(), want)
+	}
+}
+
+// TestVerboseInstallPrintsNoLogRecord checks that the log an install writes is
+// debug records, which only -vv shows.
+func TestVerboseInstallPrintsNoLogRecord(t *testing.T) {
+	for _, tt := range []struct {
+		verbose string
+		want    []string
+	}{
+		{verbose: "1"},
+		{verbose: "2", want: []string{`level=DEBUG msg="resolved repository" owner=cli repo=tool`, `level=DEBUG msg="downloading asset"`}},
+	} {
+		t.Run("verbosity "+tt.verbose, func(t *testing.T) {
+			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+			useTestCommandDeps(t, latestV2Client(t))
+			setTestConfig(t, t.TempDir(), t.TempDir())
+
+			_, errOut, err := runCommand(t, false, []string{"cli/tool"}, map[string]string{"verbose": tt.verbose})
+			if err != nil {
+				t.Fatalf("runRoot() error: %v", err)
+			}
+			if tt.want == nil && errOut != "" {
+				t.Errorf("stderr = %q, want no log record", errOut)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(errOut, want) {
+					t.Errorf("stderr =\n%s\nwant it to hold %s", errOut, want)
+				}
+			}
+		})
 	}
 }
 
