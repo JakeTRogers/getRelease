@@ -1,3 +1,9 @@
+## v2.3.1 (2026-12-15)
+
+### Fix
+
+- **deps**: bump golang.org/x/sys from 0.50.0 to 0.51.0
+
 ## v2.3.0 (2026-12-15)
 
 ### Feature
