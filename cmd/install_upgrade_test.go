@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -21,6 +24,14 @@ import (
 // set and args as its arguments, and returns what it wrote.
 func runCommand(t *testing.T, upgrade bool, args []string, flags map[string]string) (stdout, stderr string, err error) {
 	t.Helper()
+	var out, errOut bytes.Buffer
+	err = runCommandTo(t, &out, &errOut, upgrade, args, flags)
+	return out.String(), errOut.String(), err
+}
+
+// runCommandTo is runCommand writing to stdout and stderr.
+func runCommandTo(t *testing.T, stdout, stderr io.Writer, upgrade bool, args []string, flags map[string]string) error {
+	t.Helper()
 	cmd := &cobra.Command{}
 	run := runRoot
 	if upgrade {
@@ -29,16 +40,23 @@ func runCommand(t *testing.T, upgrade bool, args []string, flags map[string]stri
 	} else {
 		addInstallFlags(cmd)
 	}
+	cmd.Flags().Count("verbose", "")
 	for name, value := range flags {
 		if err := cmd.Flags().Set(name, value); err != nil {
 			t.Fatalf("set %s: %v", name, err)
 		}
 	}
-	var out, errOut bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&errOut)
-	err = run(cmd, args)
-	return out.String(), errOut.String(), err
+	cmd.SetOut(stdout)
+	cmd.SetErr(stderr)
+	startLog(t, cmd)
+	return run(cmd, args)
+}
+
+// withFlag returns flags with name set to value too.
+func withFlag(flags map[string]string, name, value string) map[string]string {
+	with := map[string]string{name: value}
+	maps.Copy(with, flags)
+	return with
 }
 
 // TestInstallEndToEnd is the smoke test of install: flags, the cmd seams, the
@@ -70,15 +88,11 @@ func TestInstallEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runRoot() error: %v", err)
 	}
-	want := `Fetching latest release for cli/tool...
-  Release: Tool 2.0.0 (v2.0.0)
-  -> tool_linux_amd64 (2.0 KB, auto-selected, single match)
-Downloading tool_linux_amd64...
-  Downloaded 20 B
+	want := `🔄 Installing cli/tool v2.0.0
+  Downloading tool_linux_amd64...
   Installing tool_linux_amd64 -> {{BIN}}/tool
-  Removed download directory {{WORK}}
-Installed cli/tool v2.0.0 -> {{BIN}}/tool
-Review the release notes: https://github.com/cli/tool/releases/tag/v2.0.0
+📦 Installed cli/tool v2.0.0 -> {{BIN}}/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v2.0.0
 `
 	if got := strings.NewReplacer(workDir, "{{WORK}}", installDir, "{{BIN}}").Replace(out); got != want || errOut != "" {
 		t.Fatalf("stdout =\n%s\nwant\n%s\nstderr = %q, want none", got, want, errOut)
@@ -88,6 +102,275 @@ Review the release notes: https://github.com/cli/tool/releases/tag/v2.0.0
 	}
 	if pkgs := loadHistoryRecords(t); len(pkgs) != 1 || pkgs[0].Label() != "cli/tool" || pkgs[0].Tag != "v2.0.0" {
 		t.Fatalf("History = %+v, want cli/tool at v2.0.0", pkgs)
+	}
+}
+
+// setupUpgradeAll records a Package for each way an Upgrade can go, and returns
+// the Install directory. A Release that is out is named after its tag.
+func setupUpgradeAll(t *testing.T) (binDir string) {
+	t.Helper()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	daysAgo := func(days int) time.Time { return time.Now().Add(-time.Duration(days)*24*time.Hour - time.Hour) }
+	release := func(tag string, age int) github.Release {
+		return github.Release{TagName: tag, Name: tag, PublishedAt: daysAgo(age), Assets: []github.Asset{{
+			Name: "tool_linux_amd64", Size: 2048, DownloadURL: "https://example.invalid/" + tag,
+		}}}
+	}
+	// releases holds each repository's, most recent first.
+	releases := map[string][]github.Release{
+		"current":  {release("v1.0.0", 30)},
+		"ahead":    {release("v0.9.0", 30)},
+		"waiting":  {release("v1.2.0", 1), release("v1.1.0", 2), release("v1.0.0", 30)},
+		"fallback": {release("v1.2.0", 2), release("v1.1.0", 20), release("v1.0.0", 30)},
+		"pinned":   {release("v2.0.0", 20), release("v1.0.0", 30)},
+		"upgraded": {release("v2.0.0", 20), release("v1.0.0", 30)},
+	}
+	useTestCommandDeps(t, &fakeReleaseClient{
+		getLatestRelease: func(_, repo string) (*github.Release, error) {
+			if repo == "broken" {
+				return nil, errors.New("boom")
+			}
+			return &releases[repo][0], nil
+		},
+		listReleases:  func(_, repo string, _ int) ([]github.Release, error) { return releases[repo], nil },
+		downloadAsset: func(_ github.Asset, destPath string) (int64, error) { return writeDownloadedBinary(t, destPath), nil },
+	})
+	binDir = filepath.Join(t.TempDir(), "bin")
+	setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)
+	setConfig(t, "cooldown", "10")
+	var pkgs []history.Package
+	for _, repo := range []string{"current", "ahead", "upgraded", "waiting", "pinned", "gone", "broken", "fallback"} {
+		path := filepath.Join(binDir, repo)
+		if repo != "gone" {
+			writeExecutableFile(t, path)
+		}
+		pkg := newHistoryRecord(repo, "cli", repo, "v1.0.0", "tool_linux_amd64", repo, path)
+		if repo == "pinned" {
+			pkg.PinLevel = history.PinMinor
+		}
+		pkgs = append(pkgs, pkg)
+	}
+	writeHistoryRecords(t, pkgs)
+	return binDir
+}
+
+// TestUpgradeAllEndToEnd checks what upgrade --all prints on a terminal: one
+// line for each Package that is unchanged, and each status line in the color of
+// its marker.
+func TestUpgradeAllEndToEnd(t *testing.T) {
+	const (
+		red, green, yellow, blue, reset = "\x1b[31m", "\x1b[32m", "\x1b[33m", "\x1b[34m", "\x1b[0m"
+		notes                           = blue + "📰 Review the release notes: https://github.com/cli/"
+	)
+	tests := []struct {
+		name  string
+		flags map[string]string
+		want  string
+	}{
+		{
+			name: "upgrade",
+			want: "✓  cli/current: already at the latest release (v1.0.0)\n" +
+				"✓  cli/ahead: v1.0.0 is newer than the latest release (v0.9.0), not downgrading\n" +
+				"\n" +
+				blue + "🔄 Upgrading cli/upgraded to v2.0.0" + reset + "\n" +
+				"  Downloading tool_linux_amd64...\n" +
+				"  Installing tool_linux_amd64 -> {{BIN}}/upgraded\n" +
+				green + "✅ Upgraded cli/upgraded from v1.0.0 to v2.0.0" + reset + "\n" +
+				notes + "upgraded/releases/tag/v2.0.0" + reset + "\n" +
+				"\n" +
+				yellow + "⏳ cli/waiting: staying at v1.0.0, 2 newer releases inside the 10-day cooldown" + reset + "\n" +
+				yellow + "🔒 cli/pinned: staying at v1.0.0, nothing newer within the Pin level" + reset + "\n" +
+				yellow + "⚠️ cli/gone: no Binary on disk; run getRelease cli/gone to install it again" + reset + "\n" +
+				red + "🔴 Failed upgrading cli/broken: boom" + reset + "\n" +
+				"\n" +
+				blue + "🔄 Upgrading cli/fallback to v1.1.0" + reset + "\n" +
+				yellow + "⏳ Release v1.2.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.1.0" + reset + "\n" +
+				"  Downloading tool_linux_amd64...\n" +
+				"  Installing tool_linux_amd64 -> {{BIN}}/fallback\n" +
+				green + "✅ Upgraded cli/fallback from v1.0.0 to v1.1.0" + reset + "\n" +
+				notes + "fallback/releases/tag/v1.1.0" + reset + "\n" +
+				"\n" +
+				blue + "📊 Summary: 8 checked, 2 upgraded, 5 unchanged, 1 failed (1 unchanged with no Binary on disk)" + reset + "\n",
+		},
+		{
+			name:  "verbose dry run",
+			flags: map[string]string{"dry-run": "true", "verbose": "1"},
+			want: "✓  cli/current: already at the latest release (v1.0.0)\n" +
+				"✓  cli/ahead: v1.0.0 is newer than the latest release (v0.9.0), not downgrading\n" +
+				"\n" +
+				blue + "🔵 Would upgrade cli/upgraded from v1.0.0 to v2.0.0" + reset + "\n" +
+				"  Release: v2.0.0\n" +
+				"  -> tool_linux_amd64 (2.0 KB, same asset as the installed release)\n" +
+				"  Download URL: https://example.invalid/v2.0.0\n" +
+				notes + "upgraded/releases/tag/v2.0.0" + reset + "\n" +
+				"\n" +
+				yellow + "⏳ cli/waiting: staying at v1.0.0, 2 newer releases inside the 10-day cooldown" + reset + "\n" +
+				yellow + "🔒 cli/pinned: staying at v1.0.0, nothing newer within the Pin level" + reset + "\n" +
+				yellow + "⚠️ cli/gone: no Binary on disk; run getRelease cli/gone to install it again" + reset + "\n" +
+				red + "🔴 Failed upgrading cli/broken: boom" + reset + "\n" +
+				"\n" +
+				blue + "🔵 Would upgrade cli/fallback from v1.0.0 to v1.1.0" + reset + "\n" +
+				yellow + "⏳ Release v1.2.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.1.0" + reset + "\n" +
+				"  Release: v1.1.0\n" +
+				"  -> tool_linux_amd64 (2.0 KB, same asset as the installed release)\n" +
+				"  Download URL: https://example.invalid/v1.1.0\n" +
+				notes + "fallback/releases/tag/v1.1.0" + reset + "\n" +
+				"\n" +
+				blue + "📊 Summary: 8 checked, 2 would upgrade, 5 unchanged, 1 failed (1 unchanged with no Binary on disk)" + reset + "\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			binDir := setupUpgradeAll(t)
+			// One stream for both, as on a terminal.
+			var out bytes.Buffer
+			useTerminals(t, &out)
+
+			err := runCommandTo(t, &out, &out, true, nil, withFlag(tt.flags, "all", "true"))
+			if err == nil || err.Error() != "upgrade --all completed with failures:\ncli/broken: boom" {
+				t.Errorf("runUpgrade() error = %v, want the one failure", err)
+			}
+			if got := strings.ReplaceAll(out.String(), binDir, "{{BIN}}"); got != tt.want {
+				t.Errorf("output =\n%s\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestVerboseLeavesJSONAlone checks that -v and -vv add nothing to the JSON on
+// stdout.
+func TestVerboseLeavesJSONAlone(t *testing.T) {
+	setupUpgradeAll(t)
+	flags := map[string]string{"all": "true", "dry-run": "true", "format": "json"}
+
+	want, _, err := runCommand(t, true, nil, flags)
+	if err == nil || !json.Valid([]byte(want)) {
+		t.Fatalf("output = %s (%v), want JSON and the failure in it", want, err)
+	}
+	for _, verbose := range []string{"1", "2"} {
+		if got, _, _ := runCommand(t, true, nil, withFlag(flags, "verbose", verbose)); got != want {
+			t.Errorf("output with verbosity %s =\n%s\nwant\n%s", verbose, got, want)
+		}
+	}
+}
+
+// TestFailedInstallSaysWhereTheDownloadIs checks that only a run that failed
+// after its download names the directory the download is in: once, on stdout, as
+// text or as the JSON's downloadPath, and not in the error.
+func TestFailedInstallSaysWhereTheDownloadIs(t *testing.T) {
+	tests := []struct {
+		name string
+		// download is what downloading the Asset does.
+		download func(t *testing.T, destPath string) (int64, error)
+		wantErr  string
+		// wantKept is how many download directories the run names.
+		wantKept int
+	}{
+		{
+			name: "a download that cannot be installed",
+			download: func(_ *testing.T, destPath string) (int64, error) {
+				return 4, os.WriteFile(destPath, []byte("text"), 0o644)
+			},
+			wantErr:  "does not look like an executable",
+			wantKept: 1,
+		},
+		{
+			name: "an Install that History cannot record",
+			download: func(t *testing.T, destPath string) (int64, error) {
+				writeUnreadableHistory(t)
+				return writeDownloadedBinary(t, destPath), nil
+			},
+			wantErr:  "recording the install: ",
+			wantKept: 1,
+		},
+		{
+			name:     "a download that failed",
+			download: func(*testing.T, string) (int64, error) { return 0, errors.New("connection reset") },
+			wantErr:  "connection reset",
+		},
+	}
+	for _, tt := range tests {
+		// run fails to install cli/tool, and returns what it wrote to stdout.
+		run := func(t *testing.T, flags map[string]string) (out, downloadDir string) {
+			t.Helper()
+			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+			client := latestV2Client(t)
+			client.downloadAsset = func(_ github.Asset, destPath string) (int64, error) { return tt.download(t, destPath) }
+			useTestCommandDeps(t, client)
+			downloadDir = t.TempDir()
+			setTestConfig(t, downloadDir, t.TempDir())
+
+			out, _, err := runCommand(t, false, []string{"cli/tool"}, flags)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("runRoot() error = %v, want %q", err, tt.wantErr)
+			}
+			if strings.Contains(err.Error(), downloadDir) {
+				t.Errorf("runRoot() error = %v, want only stdout to say where the download is", err)
+			}
+			return out, downloadDir
+		}
+
+		t.Run(tt.name, func(t *testing.T) {
+			out, downloadDir := run(t, nil)
+			if got := strings.Count(out, "The download was kept in "); got != tt.wantKept {
+				t.Fatalf("stdout names %d downloads kept, want %d:\n%s", got, tt.wantKept, out)
+			}
+			if tt.wantKept == 0 {
+				return
+			}
+			_, kept, _ := strings.Cut(out, "\n  The download was kept in ")
+			kept = strings.TrimSpace(kept)
+			if _, err := os.Stat(filepath.Join(kept, "tool_linux_amd64")); err != nil || filepath.Dir(kept) != downloadDir {
+				t.Errorf("stdout says the download was kept in %q (%v), want its directory under %s", kept, err, downloadDir)
+			}
+		})
+
+		t.Run(tt.name+" as JSON", func(t *testing.T) {
+			out, downloadDir := run(t, map[string]string{"format": "json"})
+			var got []struct{ Outcome, DownloadPath string }
+			if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != 1 || got[0].Outcome != "failed" {
+				t.Fatalf("output = %s (%v), want the failed Outcome", out, err)
+			}
+			path := got[0].DownloadPath
+			if tt.wantKept == 0 {
+				if path != "" {
+					t.Errorf("downloadPath = %q, want none", path)
+				}
+				return
+			}
+			if _, err := os.Stat(path); err != nil || filepath.Dir(filepath.Dir(path)) != downloadDir {
+				t.Errorf("downloadPath = %q (%v), want the download in a directory under %s", path, err, downloadDir)
+			}
+		})
+	}
+}
+
+// TestInstallSaysWhatItInstallsBeforeItAsksForAPassword checks that the line
+// naming the Binary is written when sudo starts, not when it is done.
+func TestInstallSaysWhatItInstallsBeforeItAsksForAPassword(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, latestV2Client(t))
+	binDir := t.TempDir()
+	setTestConfig(t, t.TempDir(), binDir)
+	setConfig(t, "installCommand", "auto")
+	makeReadOnly(t, binDir)
+	useTestSudo(t)
+	var out bytes.Buffer
+	sudo := systemSudo()
+	run := sudo.Exec
+	sudo.Exec = func(argv ...string) error {
+		if want := "  Installing tool_linux_amd64 -> " + filepath.Join(binDir, "tool") + "\n"; !strings.HasSuffix(out.String(), want) {
+			t.Errorf("stdout when sudo runs = %q, want it to end with %q", out.String(), want)
+		}
+		return run(argv...)
+	}
+	useSudo(sudo)
+
+	if err := runCommandTo(t, &out, &out, false, []string{"cli/tool"}, nil); err != nil {
+		t.Fatalf("runRoot() error: %v", err)
+	}
+	if !strings.Contains(out.String(), "📦 Installed cli/tool v2.0.0") {
+		t.Errorf("stdout = %q, want the Binary installed", out.String())
 	}
 }
 
@@ -203,6 +486,59 @@ func TestInstallAndUpgradeSayWhatTypingABinarysNameRuns(t *testing.T) {
 	}
 }
 
+// TestAssetPromptNamesItsPackage checks that the question which Asset to
+// download says what for, under the name the Outcome has: a dry run has written
+// nothing about the Package by then.
+func TestAssetPromptNamesItsPackage(t *testing.T) {
+	tests := []struct {
+		name    string
+		upgrade bool
+		args    []string
+		flags   map[string]string
+		want    []string
+	}{
+		{name: "install", args: []string{"github.com/CLI/Tool"}, want: []string{"Select an asset to download for cli/tool"}},
+		{
+			name: "upgrade --all --dry-run", upgrade: true, flags: map[string]string{"all": "true", "dry-run": "true"},
+			want: []string{"Select an asset to download for cli/tool", "Select an asset to download for acme.ghe.com/cli/tool"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+			client := latestV2Client(t)
+			client.getLatestRelease = func(_, _ string) (*github.Release, error) {
+				// Two equally good Assets force a prompt.
+				return &github.Release{TagName: "v2.0.0", HTMLURL: "https://github.com/cli/tool/releases/tag/v2.0.0", Assets: []github.Asset{
+					{Name: "tool_linux_amd64"},
+					{Name: "tool-extended_linux_amd64"},
+				}}, nil
+			}
+			useTestCommandDeps(t, client)
+			binDir := filepath.Join(t.TempDir(), "bin")
+			setTestConfig(t, t.TempDir(), binDir)
+			path := filepath.Join(binDir, "tool")
+			writeExecutableFile(t, path)
+			public := newHistoryRecord("pub", "cli", "tool", "v1.0.0", "legacy-name", "tool", path)
+			ghe := public
+			ghe.ID, ghe.Host = "ghe", "acme.ghe.com"
+			writeHistoryRecords(t, []history.Package{public, ghe})
+			var prompts []string
+			selectItems = func(_ []string, prompt string) (int, error) {
+				prompts = append(prompts, prompt)
+				return 0, nil
+			}
+
+			if _, _, err := runCommand(t, tt.upgrade, tt.args, tt.flags); err != nil {
+				t.Fatalf("error = %v, want the command to succeed", err)
+			}
+			if !slices.Equal(prompts, tt.want) {
+				t.Errorf("prompts = %q, want %q", prompts, tt.want)
+			}
+		})
+	}
+}
+
 // TestInstallAndUpgradeExitStatus checks how install, upgrade and upgrade
 // --all end: with status 2 and nothing more reported when a prompt is
 // cancelled, and with status 1, after reporting the Outcome, when one failed.
@@ -295,14 +631,7 @@ func TestInstallAndUpgradeStopOnUnreadableHistory(t *testing.T) {
 				return nil, nil
 			}
 			setTestConfig(t, filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
-			historyPath := historyPathForTest(t)
-			if err := os.MkdirAll(filepath.Dir(historyPath), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			corrupt := []byte("{not json")
-			if err := os.WriteFile(historyPath, corrupt, 0o644); err != nil {
-				t.Fatal(err)
-			}
+			corrupt := writeUnreadableHistory(t)
 
 			_, _, err := runCommand(t, tt.upgrade, tt.args, tt.flags)
 			if _, ok := errors.AsType[*json.SyntaxError](err); !ok {
@@ -313,7 +642,7 @@ func TestInstallAndUpgradeStopOnUnreadableHistory(t *testing.T) {
 					t.Errorf("%s exists (stat err: %v), want nothing written", dir, err)
 				}
 			}
-			if data, err := os.ReadFile(historyPath); err != nil || !bytes.Equal(data, corrupt) {
+			if data, err := os.ReadFile(historyPathForTest(t)); err != nil || !bytes.Equal(data, corrupt) {
 				t.Errorf("History file = %q (%v), want it unchanged", data, err)
 			}
 		})

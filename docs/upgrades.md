@@ -14,7 +14,16 @@ Name a package by one of its binaries, by `owner/repo` or by `host/owner/repo`. 
 
 - New releases have to pass the [cooldown](cooldown.md).
 - Each binary is replaced where it is, even if you've changed `installDir` since, with the current [`installCommand`](configuration.md#when-sudo-is-used).
-- `upgrade --all` reports on every package. One that fails doesn't stop the others.
+- `upgrade --all` reports on every package. One that fails doesn't stop the others. One that stays where it is gets a single line that says why:
+
+  ```text
+  ✓  junegunn/fzf: already at the latest release (v0.75.0)
+  ⏳ cli/cli: staying at v2.106.0, 2 newer releases inside the 10-day cooldown
+  🔒 acme/tool: staying at v1.4.2, nothing newer within the Pin level
+
+  📊 Summary: 3 checked, 0 upgraded, 3 unchanged, 0 failed
+  ```
+
 - `upgrade --all` leaves a package alone when none of its binaries is on disk any more. `upgrade <name>` puts them back, but only when there's a newer release to move to. `getRelease owner/repo` always installs them again.
 - A package is refused if its recorded path isn't absolute or doesn't end in a valid file name.
 - An upgrade prints the same notes as an install when a binary's name [runs another file, or none](installing.md#when-another-file-runs-or-none). `upgrade --all` names each directory that isn't on your `PATH` only once.

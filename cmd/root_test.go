@@ -22,8 +22,12 @@ func TestReportError(t *testing.T) {
 		wantOutput string
 	}{
 		{name: "cancelled prompt", err: fmt.Errorf("selecting asset: %w", selector.ErrCancelled), wantCode: 2},
-		{name: "rate limit drops wrapping", err: fmt.Errorf("fetching release: %w", rateLimit), wantCode: 1, wantOutput: "Error: " + rateLimit.Error() + "\n"},
-		{name: "other error", err: errors.New("boom"), wantCode: 1, wantOutput: "Error: boom\n"},
+		{name: "rate limit drops wrapping", err: fmt.Errorf("fetching release: %w", rateLimit), wantCode: 1, wantOutput: "🔴 Error: " + rateLimit.Error() + "\n"},
+		{
+			name: "several lines have one marker", err: errors.New("upgrade --all completed with failures:\ncli/tool: boom"),
+			wantCode: 1, wantOutput: "🔴 Error: upgrade --all completed with failures:\ncli/tool: boom\n",
+		},
+		{name: "other error", err: errors.New("boom"), wantCode: 1, wantOutput: "🔴 Error: boom\n"},
 	}
 	for _, tt := range tests {
 		var out bytes.Buffer

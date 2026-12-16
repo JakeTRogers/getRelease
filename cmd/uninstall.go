@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/status"
 	"github.com/JakeTRogers/getRelease/v2/internal/uninstall"
 )
 
@@ -85,18 +86,15 @@ func (r *uninstallReport) binary(b uninstall.BinaryResult) {
 	}
 	switch b.Status {
 	case uninstall.Deleted:
-		r.printf("Deleted %s: %s\n", b.Binary, b.Path)
+		r.status(status.Uninstalled, "Deleted %s: %s", b.Binary, b.Path)
 	case uninstall.WouldDelete:
-		r.printf("Would delete %s: %s\n", b.Binary, b.Path)
+		r.status(status.DryRun, "Would delete %s: %s", b.Binary, b.Path)
 	case uninstall.Missing:
-		r.printf("Skipped %s: %s is missing\n", b.Binary, cmp.Or(b.Path, "the recorded path"))
+		r.status(status.Warning, "Skipped %s: %s is missing", b.Binary, cmp.Or(b.Path, "the recorded path"))
 	case uninstall.Kept:
-		r.printf("Kept %s: %s also belongs to %s\n", b.Binary, b.Path, strings.Join(b.KeptFor, ", "))
+		r.status(status.Skipped, "Kept %s: %s also belongs to %s", b.Binary, b.Path, strings.Join(b.KeptFor, ", "))
 	case uninstall.Failed:
-		r.printf("Failed %s: %v\n", b.Binary, b.Err)
-		if hint := deletionHint(b); hint != "" {
-			r.printf("  delete it yourself: %s\n", hint)
-		}
+		r.failedWithHint("delete", deletionHint(b), "Failed %s: %v", b.Binary, b.Err)
 	}
 }
 
@@ -108,13 +106,13 @@ func (r *uninstallReport) finish(result uninstall.Result) error {
 		label := result.Package.Label()
 		switch {
 		case result.DryRun:
-			r.printf("Would remove %s from history\n", label)
+			r.status(status.DryRun, "Would remove %s from history", label)
 		case result.Removed:
-			r.printf("Removed %s from history\n", label)
+			r.status(status.Uninstalled, "Removed %s from history", label)
 		case result.BinaryFailed():
-			r.printf("%s stays in history because some binaries could not be deleted; fix them and run uninstall again\n", label)
+			r.status(status.Warning, "%s stays in history because some binaries could not be deleted; fix them and run uninstall again", label)
 		default:
-			r.printf("%s stays in history because history could not be saved; fix that and run uninstall again\n", label)
+			r.status(status.Warning, "%s stays in history because history could not be saved; fix that and run uninstall again", label)
 		}
 	})
 }

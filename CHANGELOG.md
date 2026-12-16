@@ -1,3 +1,11 @@
+## v2.3.0 (2026-12-15)
+
+### Feature
+
+- print less by default for an Install or Upgrade
+- log warnings as status lines
+- mark status lines with an emoji and color
+
 ## v2.2.0 (2026-12-15)
 
 ### Feature

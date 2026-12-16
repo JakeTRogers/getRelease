@@ -96,7 +96,7 @@ type fakeChooser struct {
 	binaryCalls [][]string
 }
 
-func (f *fakeChooser) Asset(candidates []github.Asset) (int, error) {
+func (f *fakeChooser) Asset(_ string, candidates []github.Asset) (int, error) {
 	var names []string
 	for _, a := range candidates {
 		names = append(names, a.Name)
@@ -380,8 +380,8 @@ func TestRunKeepsDownloadWhenRecordingFails(t *testing.T) {
 	if !errors.Is(err, recordErr) {
 		t.Fatalf("Run() error = %v, want the failure to record the Install", err)
 	}
-	if want := "the download is kept in " + got.WorkDir; got.WorkDir == "" || !strings.Contains(err.Error(), want) {
-		t.Errorf("Run() error = %q, want it to say %q", err, want)
+	if got.WorkDir == "" || strings.Contains(err.Error(), got.WorkDir) {
+		t.Errorf("Run() WorkDir = %q with error %q, want the download's directory, named by the Result alone", got.WorkDir, err)
 	}
 	if got.DownloadRemoved {
 		t.Error("Run() DownloadRemoved = true, want the download kept")

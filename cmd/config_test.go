@@ -3,13 +3,13 @@ package cmd
 import (
 	"bytes"
 	"cmp"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
@@ -64,10 +64,10 @@ func TestOpenConfigReadsTheDefaultLocationUnderTheEnvironment(t *testing.T) {
 func TestLoadConfigWarnsOfWhatItIgnored(t *testing.T) {
 	useTestCommandDeps(t, nil)
 	writeConfigFile(t, "trustedOwners: [cli, a/b/c]\n")
-	var logged bytes.Buffer
-	oldLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+	var errOut bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetErr(&errOut)
+	startLog(t, cmd)
 
 	cfg, err := loadConfig()
 	if err != nil {
@@ -77,8 +77,8 @@ func TestLoadConfigWarnsOfWhatItIgnored(t *testing.T) {
 	if got := config.TrustedOwners.In(cfg); len(got) != 1 || got[0].String() != "cli" {
 		t.Errorf("trustedOwners = %v, want only cli", got)
 	}
-	if want := `level=WARN msg="ignoring invalid trustedOwners entry \"a/b/c\": want owner or host/owner"`; !strings.Contains(logged.String(), want) {
-		t.Errorf("log = %q, want it to hold %q", logged.String(), want)
+	if want := "⚠️ Warning: ignoring invalid trustedOwners entry \"a/b/c\": want owner or host/owner\n"; errOut.String() != want {
+		t.Errorf("stderr = %q, want %q", errOut.String(), want)
 	}
 }
 
@@ -163,32 +163,32 @@ func TestConfigSetConfirmsWhatItStored(t *testing.T) {
 		wantOutput string
 		wantFile   string
 	}{
-		{key: "COOLDOWN", value: "5", wantOutput: "Set cooldown = 5\n", wantFile: "cooldown: 5\n"},
-		{key: "autoExtract", value: "false", wantOutput: "Set autoExtract = false\n", wantFile: "autoExtract: false\n"},
-		{key: "Token", value: "super-secret", wantOutput: "Set token = <redacted>\n", wantFile: "token: super-secret\n"},
+		{key: "COOLDOWN", value: "5", wantOutput: "🔧 Set cooldown = 5\n", wantFile: "cooldown: 5\n"},
+		{key: "autoExtract", value: "false", wantOutput: "🔧 Set autoExtract = false\n", wantFile: "autoExtract: false\n"},
+		{key: "Token", value: "super-secret", wantOutput: "🔧 Set token = <redacted>\n", wantFile: "token: super-secret\n"},
 		{
 			key: "assetPreferences.arch", value: "x86_64",
-			wantOutput: "Set assetPreferences.arch = amd64 (normalized from \"x86_64\")\n",
+			wantOutput: "🔧 Set assetPreferences.arch = amd64 (normalized from \"x86_64\")\n",
 			wantFile:   "assetPreferences:\n    arch: amd64\n",
 		},
 		{
 			key: "assetPreferences.os", value: "macOS",
-			wantOutput: "Set assetPreferences.os = darwin (normalized from \"macOS\")\n",
+			wantOutput: "🔧 Set assetPreferences.os = darwin (normalized from \"macOS\")\n",
 			wantFile:   "assetPreferences:\n    os: darwin\n",
 		},
 		{
 			key: "assetPreferences.arch", value: "arm64",
-			wantOutput: "Set assetPreferences.arch = arm64\n",
+			wantOutput: "🔧 Set assetPreferences.arch = arm64\n",
 			wantFile:   "assetPreferences:\n    arch: arm64\n",
 		},
 		{
 			key: "assetPreferences.os", value: "",
-			wantOutput: "Set assetPreferences.os = \n",
+			wantOutput: "🔧 Set assetPreferences.os = \n",
 			wantFile:   "assetPreferences:\n    os: \"\"\n",
 		},
 		{
 			key: "trustedOwners", value: "cli, acme.ghe.com/acme",
-			wantOutput: "Set trustedOwners = [\"cli\",\"acme.ghe.com/acme\"]\n",
+			wantOutput: "🔧 Set trustedOwners = [\"cli\",\"acme.ghe.com/acme\"]\n",
 			wantFile:   "trustedOwners:\n    - cli\n    - acme.ghe.com/acme\n",
 		},
 	}
@@ -241,7 +241,7 @@ func TestConfigResetKeyRemovesItFromFile(t *testing.T) {
 		t.Fatalf("configResetCmd.RunE() error: %v", err)
 	}
 
-	if got, want := out.String(), "Reset cooldown to default\n"; got != want {
+	if got, want := out.String(), "🔧 Reset cooldown to default\n"; got != want {
 		t.Errorf("config reset output = %q, want %q", got, want)
 	}
 	if got, want := configFileContents(t), "installDir: /opt/bin\n"; got != want {
@@ -262,12 +262,12 @@ func TestConfigResetAllConfirmation(t *testing.T) {
 		{
 			name:       "missing file does not prompt",
 			noFile:     true,
-			wantOutput: "Config file does not exist",
+			wantOutput: "⚪ Config file does not exist: {{CONFIG}}\n",
 		},
 		{
 			name:       "declined",
 			confirm:    func(string, bool) (bool, error) { return false, nil },
-			wantOutput: "Aborted.",
+			wantOutput: "⚪ Aborted.\n",
 			wantFile:   true,
 		},
 		{
@@ -279,12 +279,12 @@ func TestConfigResetAllConfirmation(t *testing.T) {
 		{
 			name:       "confirmed",
 			confirm:    func(string, bool) (bool, error) { return true, nil },
-			wantOutput: "Removed config file",
+			wantOutput: "🔧 Removed config file: {{CONFIG}}\n",
 		},
 		{
 			name:       "force skips the prompt",
 			force:      "true",
-			wantOutput: "Removed config file",
+			wantOutput: "🔧 Removed config file: {{CONFIG}}\n",
 		},
 	}
 
@@ -317,8 +317,8 @@ func TestConfigResetAllConfirmation(t *testing.T) {
 			} else if err != nil {
 				t.Fatalf("config reset error: %v", err)
 			}
-			if !strings.Contains(out.String(), tt.wantOutput) {
-				t.Errorf("config reset output = %q, want %q", out.String(), tt.wantOutput)
+			if got := strings.ReplaceAll(out.String(), cfgPath, "{{CONFIG}}"); got != tt.wantOutput {
+				t.Errorf("config reset output = %q, want %q", got, tt.wantOutput)
 			}
 			if _, statErr := os.Stat(cfgPath); (statErr == nil) != tt.wantFile {
 				t.Errorf("config file exists = %v, want %v", statErr == nil, tt.wantFile)

@@ -1,9 +1,9 @@
 package cmd
 
 import (
-	"cmp"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -11,6 +11,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
+	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
 // reporter renders Installs and Upgrades in the format a command was asked
@@ -21,35 +22,55 @@ type reporter struct {
 	liveReport
 	// errOut is where failures and notes go.
 	errOut io.Writer
-	// heading returns the line that opens the Install or Upgrade e starts.
-	heading func(e packages.Event) string
-	// all is set by upgrade --all: Packages are separated by a blank line and
-	// summed up at the end, and a failed one is reported as it happens, since
-	// the run goes on to the next.
+	// opening words the line that opens the Install or Upgrade.
+	opening openingLine
+	// dryRun leaves the opening line out, since a dry run starts nothing.
+	dryRun bool
+	// verbose adds the details of each step.
+	verbose bool
+	// all is set by upgrade --all: Packages are set apart and summed up at the
+	// end, and a failed one is reported as it happens, since the run goes on to
+	// the next.
 	all bool
 	// lookupNotes words what keeps Binaries from being run by name.
 	lookupNotes lookupNotes
+
+	// headed is set once the current Package has a headline.
+	headed bool
+	// waiting holds the lines about the current Package that go under its first
+	// headline, until it has one.
+	waiting []string
+	// last is how much the last Package with a headline takes.
+	last extent
 }
 
+// extent is how many lines a Package takes.
+type extent int
+
+const (
+	noLine extent = iota
+	oneLine
+	severalLines
+)
+
 // newReporter returns a reporter writing to cmd's output in format.
-func newReporter(cmd *cobra.Command, format string, heading func(packages.Event) string) *reporter {
+func newReporter(cmd *cobra.Command, format string, opening openingLine) *reporter {
 	return &reporter{
 		out:     cmd.OutOrStdout(),
 		json:    format == formatJSON,
 		errOut:  cmd.ErrOrStderr(),
-		heading: heading,
+		opening: opening,
+		verbose: verbosity(cmd) >= verboseSteps,
 	}
 }
 
-// installHeading opens an Install.
-func installHeading(e packages.Event) string {
-	return fmt.Sprintf("Fetching %s release for %s...", cmp.Or(e.RequestedTag, "latest"), e.Label())
-}
+// openingLine words the line that opens the Install or Upgrade of the
+// repository label to the Release tagged tag.
+type openingLine func(label, tag string) string
 
-// upgradeHeading opens an Upgrade.
-func upgradeHeading(e packages.Event) string {
-	return "==> " + e.Label()
-}
+func installOpening(label, tag string) string  { return "Installing " + label + " " + tag }
+func downloadOpening(label, tag string) string { return "Downloading " + label + " " + tag }
+func upgradeOpening(label, tag string) string  { return "Upgrading " + label + " to " + tag }
 
 // assetChoiceNotes says why each way of choosing picked the Asset.
 var assetChoiceNotes = map[packages.AssetChoice]string{
@@ -66,84 +87,170 @@ func (r *reporter) event(e packages.Event) {
 	}
 	switch e.Kind {
 	case packages.EventStarted:
-		r.print(r.out, r.heading(e))
+		// Nothing is written yet: a Package that turns out to be unchanged
+		// gets one line, which says so.
+		r.headed, r.waiting = false, nil
 	case packages.EventPinLevel:
-		r.print(r.out, "  Pin level: "+pinLevelSummary(e.PinLevel, e.PinRange))
+		r.detail("Pin level: %s", pinLevelSummary(e.PinLevel, e.PinRange))
 	case packages.EventRelease:
+		if !r.dryRun {
+			r.headline(r.out, severalLines, status.Started, "%s", r.opening(e.Label(), e.Release.TagName))
+		}
 		if e.RequestedTag != "" && e.Release.TagName != e.RequestedTag {
-			r.print(r.out, fmt.Sprintf("  tag %s not found, using %s", e.RequestedTag, e.Release.TagName))
+			r.detail("tag %s not found, using %s", e.RequestedTag, e.Release.TagName)
 		}
 		if s := e.Skipped; s != nil {
-			r.print(r.out, fmt.Sprintf("  release %s is %d day(s) old, cooldown is %d days — falling back to %s", s.Tag, s.AgeDays, s.CooldownDays, e.Release.TagName))
+			r.under(statusLine(r.out, status.Cooldown, "Release %s is %d day(s) old, cooldown is %d days — falling back to %s", s.Tag, s.AgeDays, s.CooldownDays, e.Release.TagName))
 		}
-		r.print(r.out, fmt.Sprintf("  Release: %s (%s)", e.Release.DisplayName(), e.Release.TagName))
+		r.detail("Release: %s", releaseSummary(e.Release))
 	case packages.EventAsset:
-		r.print(r.out, fmt.Sprintf("  -> %s (%s, %s)", e.Asset.Name, formatBytes(e.Asset.Size), assetChoiceNotes[e.AssetChoice]))
+		r.detail("-> %s (%s, %s)", e.Asset.Name, formatBytes(e.Asset.Size), assetChoiceNotes[e.AssetChoice])
 	case packages.EventDownloading:
-		r.print(r.out, fmt.Sprintf("Downloading %s...", e.Asset.Name))
+		r.step("Downloading %s...", e.Asset.Name)
 	case packages.EventDownloaded:
-		r.print(r.out, "  Downloaded "+formatBytes(e.Size))
+		r.detail("Downloaded %s", formatBytes(e.Size))
 	case packages.EventExtracted:
-		r.print(r.out, "  Extracted to "+e.Path)
+		r.detail("Extracted to %s", e.Path)
 	case packages.EventInstalling:
-		r.print(r.out, fmt.Sprintf("  Installing %s -> %s", e.Binary.Name, e.Binary.InstallPath))
+		r.step("Installing %s -> %s", e.Binary.Name, e.Binary.InstallPath)
 	case packages.EventRemoved:
-		r.print(r.out, "  Removed download directory "+e.Path)
+		r.detail("Removed download directory %s", e.Path)
 	case packages.EventFinished:
 		r.outcome(e.Outcome)
-		if r.all {
-			r.print(r.out, "")
-		}
 	}
+}
+
+// headline writes to w a status line that says what starts for the current
+// Package, or what came of it. The first about a Package heads the rest: the
+// lines that waited go under it, and a blank line before it sets a Package of
+// upgrade --all that takes several lines apart from its neighbors. lines is
+// how many the Package takes, apart from any that waited and from line breaks
+// in the text itself: an error can quote an HTTP response body, which may also
+// end in a newline that is not worth a blank line.
+func (r *reporter) headline(w io.Writer, lines extent, marker status.Marker, format string, args ...any) {
+	text := strings.TrimRight(fmt.Sprintf(format, args...), "\r\n")
+	if !r.headed {
+		if len(r.waiting) > 0 || strings.Contains(text, "\n") {
+			lines = severalLines
+		}
+		if r.all && r.last != noLine && max(r.last, lines) == severalLines {
+			r.line(r.out, "")
+		}
+		r.headed, r.last = true, lines
+	}
+	r.statusTo(w, marker, "%s", text)
+	r.writeWaiting()
+}
+
+// under writes text as a line under the current Package's first headline, or
+// has it wait until there is one.
+func (r *reporter) under(text string) {
+	if !r.headed {
+		r.waiting = append(r.waiting, text)
+		return
+	}
+	r.line(r.out, text)
+}
+
+// writeWaiting writes the lines that waited.
+func (r *reporter) writeWaiting() {
+	for _, text := range r.waiting {
+		r.line(r.out, text)
+	}
+	r.waiting = nil
+}
+
+// step writes a line about one step of an Install or Upgrade, plain and
+// indented.
+func (r *reporter) step(format string, args ...any) {
+	r.under("  " + fmt.Sprintf(format, args...))
+}
+
+// detail writes a step line that only -v prints.
+func (r *reporter) detail(format string, args ...any) {
+	if r.verbose {
+		r.step(format, args...)
+	}
+}
+
+// releaseSummary names rel by its tag, and by its own name when that is
+// different.
+func releaseSummary(rel *github.Release) string {
+	if name := rel.DisplayName(); name != rel.TagName {
+		return fmt.Sprintf("%s (%s)", name, rel.TagName)
+	}
+	return rel.TagName
 }
 
 // outcome writes what an Install or Upgrade did.
 func (r *reporter) outcome(o packages.Outcome) {
-	notes := "Review the release notes: " + githubReleasePageURL(o.Host, o.Owner, o.Repo, o.Release)
 	switch o.Kind {
 	case packages.Installed:
 		paths := make([]string, len(o.Binaries))
 		for i, bin := range o.Binaries {
 			paths[i] = bin.InstallPath
 		}
-		r.print(r.out, fmt.Sprintf("Installed %s %s -> %s", o.Label(), o.Release.TagName, strings.Join(paths, ", ")), notes)
+		r.headline(r.out, severalLines, status.Installed, "Installed %s %s -> %s", o.Label(), o.Release.TagName, strings.Join(paths, ", "))
+		r.releaseNotes(o)
 	case packages.Upgraded:
-		r.print(r.out, fmt.Sprintf("Upgraded %s from %s to %s", o.Label(), o.From, o.Release.TagName), notes)
+		r.headline(r.out, severalLines, status.Upgraded, "Upgraded %s from %s to %s", o.Label(), o.From, o.Release.TagName)
+		r.releaseNotes(o)
 	case packages.Downloaded:
-		r.print(r.out, "Downloaded to "+o.DownloadPath)
+		r.headline(r.out, severalLines, status.Downloaded, "Downloaded to %s", o.DownloadPath)
 	case packages.WouldUpgrade:
-		r.print(r.out, fmt.Sprintf("Would upgrade %s from %s to %s", o.Label(), o.From, o.Release.TagName), "Download URL: "+o.Asset.DownloadURL, notes)
+		r.headline(r.out, severalLines, status.DryRun, "Would upgrade %s from %s to %s", o.Label(), o.From, o.Release.TagName)
+		r.detail("Download URL: %s", o.Asset.DownloadURL)
+		r.releaseNotes(o)
 	case packages.Unchanged:
-		r.print(r.out, unchangedMessage(o))
+		r.waiting = nil
+		marker, why := unchangedMessage(o)
+		r.headline(r.out, oneLine, marker, "%s: %s", o.Label(), why)
 	case packages.Failed:
-		// The one failure of a single Install or Upgrade is the command's
-		// error, which Execute prints.
-		if r.all {
-			r.print(r.errOut, fmt.Sprintf("Failed upgrading %s: %v", o.Label(), o.Err))
+		if o.DownloadPath != "" {
+			r.step("The download was kept in %s", filepath.Dir(o.DownloadPath))
 		}
+		if o.Release == nil {
+			r.waiting = nil
+		}
+		// The one failure of a single Install or Upgrade is the command's
+		// error, which Execute prints after the lines that waited.
+		if r.all {
+			r.headline(r.errOut, oneLine, status.Failed, "Failed upgrading %s: %v", o.Label(), o.Err)
+		}
+		r.writeWaiting()
 	}
 	for _, path := range o.Untracked {
-		r.print(r.errOut, fmt.Sprintf("Note: %s from the previous %s install (%s) is no longer tracked; it was left in place", path, o.Label(), o.From))
+		r.statusTo(r.errOut, status.Warning, "Note: %s from the previous %s install (%s) is no longer tracked; it was left in place", path, o.Label(), o.From)
 	}
 	r.lookupNotes.write(r.errOut, o.Lookup)
 }
 
-// unchangedMessage says why an Upgrade left o's Package at its Release. A
-// Reason it has no message for is not explained as another one.
-func unchangedMessage(o packages.Outcome) string {
+// releaseNotes writes where to read about o's Release.
+func (r *reporter) releaseNotes(o packages.Outcome) {
+	r.under(statusLine(r.out, status.ReleaseNotes, "Review the release notes: %s", githubReleasePageURL(o.Host, o.Owner, o.Repo, o.Release)))
+}
+
+// unchangedMessage says why an Upgrade left o's Package at its Release, and
+// with which Marker. A Reason it has no message for is not explained as
+// another one.
+func unchangedMessage(o packages.Outcome) (status.Marker, string) {
 	switch o.Reason {
 	case packages.AlreadyNewest:
-		return fmt.Sprintf("Already at the latest release (%s)", o.From)
+		return status.Settled, fmt.Sprintf("already at the latest release (%s)", o.From)
 	case packages.WouldDowngrade:
-		return fmt.Sprintf("Installed %s is newer than the latest release (%s); not downgrading", o.From, o.Latest)
+		return status.Settled, fmt.Sprintf("%s is newer than the latest release (%s), not downgrading", o.From, o.Latest)
 	case packages.BlockedByCooldown:
-		return fmt.Sprintf("Staying at %s: %d newer release(s) inside the %d-day cooldown", o.From, o.BlockedByCooldown, o.CooldownDays)
+		newer := "newer releases"
+		if o.BlockedByCooldown == 1 {
+			newer = "newer release"
+		}
+		return status.Cooldown, fmt.Sprintf("staying at %s, %d %s inside the %d-day cooldown", o.From, o.BlockedByCooldown, newer, o.CooldownDays)
 	case packages.NoBinaryOnDisk:
-		return fmt.Sprintf("No Binary on disk; run getRelease %s to install it again", o.Label())
+		return status.Warning, fmt.Sprintf("no Binary on disk; run getRelease %s to install it again", o.Label())
 	case packages.Pinned:
-		return fmt.Sprintf("Staying at %s: nothing newer within the Pin level", o.From)
+		return status.HeldByPin, fmt.Sprintf("staying at %s, nothing newer within the Pin level", o.From)
 	default:
-		return "Staying at " + o.From
+		return status.Skipped, "staying at " + o.From
 	}
 }
 
@@ -157,8 +264,13 @@ func (r *reporter) finish(outcomes []packages.Outcome) error {
 		views[i] = newOutcomeJSON(o)
 	}
 	err := r.liveReport.finish(views, func() {
-		if r.all {
-			r.print(r.out, summary(outcomes))
+		switch {
+		case !r.all:
+		case len(outcomes) == 0:
+			r.status(status.Skipped, "No Packages in History.")
+		default:
+			r.line(r.out, "")
+			r.status(status.Summary, "%s", summary(outcomes))
 		}
 	})
 	if err != nil {
@@ -169,9 +281,6 @@ func (r *reporter) finish(outcomes []packages.Outcome) error {
 
 // summary counts the Outcomes of upgrade --all by kind.
 func summary(outcomes []packages.Outcome) string {
-	if len(outcomes) == 0 {
-		return "No Packages in History."
-	}
 	counts := map[packages.Kind]int{}
 	missing := 0
 	for _, o := range outcomes {

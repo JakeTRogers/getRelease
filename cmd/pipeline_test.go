@@ -50,7 +50,7 @@ func TestPromptChooserAssetShowsSizes(t *testing.T) {
 		return 1, nil
 	}
 
-	idx, err := promptChooser{}.Asset([]github.Asset{{Name: "a.tar.gz", Size: 2048}, {Name: "b.tar.gz", Size: 1024}})
+	idx, err := promptChooser{}.Asset("cli/tool", []github.Asset{{Name: "a.tar.gz", Size: 2048}, {Name: "b.tar.gz", Size: 1024}})
 	if err != nil || idx != 1 {
 		t.Fatalf("Asset() = %d, %v; want 1", idx, err)
 	}

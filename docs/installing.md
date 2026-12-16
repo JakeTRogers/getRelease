@@ -59,9 +59,34 @@ getRelease sharkdp/fd --download-only
 
 Each download goes into a directory of its own under `downloadDir`, which is `~/install` by default. Archives are unpacked there too, unless you set `autoExtract` to `false`.
 
+## What it prints
+
+```text
+🔄 Installing sharkdp/bat v0.27.0
+  Downloading bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz...
+  Installing bat-v0.27.0-x86_64-unknown-linux-gnu/bat -> /usr/local/bin/bat
+📦 Installed sharkdp/bat v0.27.0 -> /usr/local/bin/bat
+📰 Review the release notes: https://github.com/sharkdp/bat/releases/tag/v0.27.0
+```
+
+To see more, add one of these to an install or an upgrade:
+
+| Flag | What it adds |
+| --- | --- |
+| `-v` | The details of each step: the pin level, the tag that's used when the one you asked for isn't found, the release's name and tag, the asset with its size and how it was picked, the size of the download, where it was unpacked, and the directory that was deleted afterwards. With `upgrade --dry-run`, the download URL too |
+| `-vv` | All of that, and the debug log. A warning is then a record in that log instead of a `⚠️ Warning:` line |
+
+Every command marks the lines that say what it did. In a terminal they're also in color, from your terminal's theme: green for something that worked, blue for what's starting or what a dry run would do, yellow for a warning or something left out, and red for a failure. A line marked `✓` has no color, since there's nothing to act on.
+
+There's no color when you send the output to a file or another program, when `NO_COLOR` is set, or when `TERM` is `dumb`. The emoji are always printed.
+
 ## What happens to the download
 
-After an install or upgrade, the download is deleted once the binaries are in place and history is saved. It's kept when you use `--download-only`, when the install fails, or when history can't be saved.
+After an install or upgrade, the download is deleted once the binaries are in place and history is saved. It's kept when you use `--download-only`, when the install fails, or when history can't be saved. A run that fails says where it is:
+
+```text
+  The download was kept in /home/me/install/bat-20261215T152249-2363571370
+```
 
 To keep every download:
 
@@ -84,7 +109,7 @@ With `--format json`, no note is printed. The [outcome](scripting.md#outcomes) l
 ### Another file comes first
 
 ```text
-Note: bat on your PATH is /usr/bin/bat, not /home/me/.local/bin/bat
+⚠️ Note: bat on your PATH is /usr/bin/bat, not /home/me/.local/bin/bat
 ```
 
 The new binary is **shadowed**: when you type `bat`, the other file runs. Often it's a copy that your system's package manager installed. To fix it, do one of these:
@@ -96,7 +121,7 @@ The new binary is **shadowed**: when you type `bat`, the other file runs. Often 
 ### The directory isn't on your PATH
 
 ```text
-Note: /home/me/.local/bin is not on your PATH; add it to run what is installed there by name
+⚠️ Note: /home/me/.local/bin is not on your PATH; add it to run what is installed there by name
 ```
 
 Your shell finds nothing under the binary's name. The note appears once for each directory, however many binaries are in it. To fix it, do one of these:
@@ -141,4 +166,4 @@ Use `--limit` to see more or fewer releases.
 | `getRelease completion` | Print a [shell completion](configuration.md#shell-completion) script |
 | `getRelease version` | Print the version and platform |
 
-Add `--help` to any command to see its flags, or `-v` to see more of what it's doing.
+Add `--help` to any command to see its flags. To see more of what an install or an upgrade does, add [`-v` or `-vv`](#what-it-prints).

@@ -62,7 +62,8 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	report := newReporter(cmd, format, upgradeHeading)
+	report := newReporter(cmd, format, upgradeOpening)
+	report.dryRun = dryRun
 
 	if all {
 		h, err := openHistory()

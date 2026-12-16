@@ -19,9 +19,9 @@ func TestRunPinSetsPinLevelAndPrintsItsRange(t *testing.T) {
 		wantLevel history.PinLevel
 		want      string
 	}{
-		{name: "default patch", level: "", wantLevel: history.PinPatch, want: "Pinned cli/tool at patch (locked to v1.2.3)\n"},
-		{name: "minor", level: "minor", wantLevel: history.PinMinor, want: "Pinned cli/tool at minor (within v1.2.x)\n"},
-		{name: "major", level: "major", wantLevel: history.PinMajor, want: "Pinned cli/tool at major (within v1.x)\n"},
+		{name: "default patch", level: "", wantLevel: history.PinPatch, want: "📌 Pinned cli/tool at patch (locked to v1.2.3)\n"},
+		{name: "minor", level: "minor", wantLevel: history.PinMinor, want: "📌 Pinned cli/tool at minor (within v1.2.x)\n"},
+		{name: "major", level: "major", wantLevel: history.PinMajor, want: "📌 Pinned cli/tool at major (within v1.x)\n"},
 	}
 
 	for _, tt := range tests {
@@ -81,7 +81,7 @@ func TestRunPinAllowsNonSemverCurrentTagForPatch(t *testing.T) {
 	if len(records) != 1 || records[0].PinLevel != history.PinPatch {
 		t.Fatalf("history records = %+v, want patch-pinned record", records)
 	}
-	if want := "Pinned cli/tool at patch (locked to latest)\n"; out.String() != want {
+	if want := "📌 Pinned cli/tool at patch (locked to latest)\n"; out.String() != want {
 		t.Fatalf("runPin() output = %q, want %q", out.String(), want)
 	}
 }
@@ -225,8 +225,8 @@ func TestRunUnpinClearsPinLevel(t *testing.T) {
 	if len(records) != 1 || records[0].PinLevel != history.PinNone {
 		t.Fatalf("history records = %+v, want cleared pin", records)
 	}
-	if !strings.Contains(out.String(), "Removed pin from cli/tool; future upgrades will track the latest release") {
-		t.Fatalf("runUnpin() output = %q, want removal confirmation", out.String())
+	if want := "📌 Removed pin from cli/tool; future upgrades will track the latest release\n"; out.String() != want {
+		t.Fatalf("runUnpin() output = %q, want %q", out.String(), want)
 	}
 }
 
@@ -247,8 +247,8 @@ func TestRunUnpinAlreadyUnpinned(t *testing.T) {
 	if err := runUnpin(cmd, []string{"tool"}); err != nil {
 		t.Fatalf("runUnpin() error: %v", err)
 	}
-	if strings.TrimSpace(out.String()) != "cli/tool is not pinned" {
-		t.Fatalf("runUnpin() output = %q, want already-unpinned notice", out.String())
+	if want := "⚪ cli/tool is not pinned\n"; out.String() != want {
+		t.Fatalf("runUnpin() output = %q, want %q", out.String(), want)
 	}
 }
 

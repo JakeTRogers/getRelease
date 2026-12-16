@@ -169,7 +169,7 @@ func (m *Manager) reportRelease(o *Outcome, resolution resolve.Resolution) {
 		skipped := Skipped(*s)
 		o.Skipped = &skipped
 	}
-	m.emit(Event{Kind: EventRelease, Release: o.Release, RequestedTag: o.RequestedTag, Skipped: o.Skipped})
+	m.emit(Event{Kind: EventRelease, Host: o.Host, Owner: o.Owner, Repo: o.Repo, Release: o.Release, RequestedTag: o.RequestedTag, Skipped: o.Skipped})
 }
 
 // run runs the install pipeline for req and notes in o what it did, including
