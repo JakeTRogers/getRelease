@@ -768,10 +768,10 @@ func binaryPaths(bins []history.Binary) []string {
 func TestRunRefusesNonExecutableRawAsset(t *testing.T) {
 	t.Parallel()
 
-	zstd := string([]byte{0x28, 0xb5, 0x2f, 0xfd, 0, 0})
-	f := newFixture(t, map[string][]byte{"tool_linux_amd64.zst": []byte(zstd)})
+	sevenZip := []byte{'7', 'z', 0xbc, 0xaf, 0x27, 0x1c, 0, 4}
+	f := newFixture(t, map[string][]byte{"tool_linux_amd64.7z": sevenZip})
 
-	got, err := f.pipeline.Run(f.request(github.Asset{Name: "tool_linux_amd64.zst"}))
+	got, err := f.pipeline.Run(f.request(github.Asset{Name: "tool_linux_amd64.7z"}))
 	if !errors.Is(err, ErrNotExecutable) {
 		t.Fatalf("Run() error = %v, want the not-executable refusal", err)
 	}

@@ -8,19 +8,6 @@ import (
 	"unicode"
 )
 
-var installNameExtensions = []string{
-	".tar.gz",
-	".tar.xz",
-	".tar.bz2",
-	".tgz",
-	".txz",
-	".tbz2",
-	".tar",
-	".zip",
-	".appimage",
-	".exe",
-}
-
 var installNameExtraKeywords = []string{
 	"gnu",
 	"glibc",
@@ -90,20 +77,20 @@ func SuggestInstallName(repo, assetName, binaryName, osName, arch, tag string) s
 	return trimmedStem + ext
 }
 
+// splitInstallName splits name into its stem and its extension, such as
+// ".exe" or ".zip", or both extensions of a compressed tar archive, as in
+// "tool.tar.zst".
 func splitInstallName(name string) (string, string) {
-	lower := strings.ToLower(name)
-	for _, ext := range installNameExtensions {
-		if strings.HasSuffix(lower, ext) {
-			return name[:len(name)-len(ext)], name[len(name)-len(ext):]
-		}
-	}
-
 	ext := filepath.Ext(name)
 	// A numeric "extension" is the tail of a version, as in "tool-1.2.3".
 	if strings.ContainsAny(ext, "-_") || isAllDigits(strings.TrimPrefix(ext, ".")) {
 		return name, ""
 	}
-	return strings.TrimSuffix(name, ext), ext
+	stem := strings.TrimSuffix(name, ext)
+	if tar := filepath.Ext(stem); strings.EqualFold(tar, ".tar") {
+		return strings.TrimSuffix(stem, tar), tar + ext
+	}
+	return stem, ext
 }
 
 func trimPlatformSuffixes(stem, osName, arch string) (string, bool) {

@@ -35,7 +35,9 @@ You may get an older release than the latest one when:
 
 If one file comes out on top, getRelease uses it without asking. If several tie, it asks you to choose. If none is left, the install fails and lists the files in the release.
 
-getRelease unpacks `.tar.gz`, `.tar.xz`, `.tar.bz2`, `.tar` and `.zip` archives, and single files compressed with gzip, xz or bzip2. A file that's already a binary is installed as it is. Tar archives are unpacked with your system's `tar`, and single `.xz` files with `xz`.
+getRelease unpacks `.tar.gz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`, `.tar` and `.zip` archives, and single files compressed with gzip, xz, bzip2 or zstd. It needs no other program for this, not even `tar`. A file that's already a binary is installed as it is.
+
+The install fails if an archive holds a file that would land outside the directory it's unpacked into: one with an absolute path, a path that goes up with `..`, or a link that leads outside. Device files and other special files in an archive are skipped.
 
 ## Archives with several binaries
 
