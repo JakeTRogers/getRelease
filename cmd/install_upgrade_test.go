@@ -384,7 +384,7 @@ func TestUpgradeEndToEnd(t *testing.T) {
 	client := latestV2Client(t)
 	useTestCommandDeps(t, client)
 	var hosts, tokens []string
-	newGitHubClient = func(host, configToken string) (releaseClient, error) {
+	newGitHubClient = func(host, configToken string, _ func(github.Wait)) (releaseClient, error) {
 		hosts = append(hosts, host)
 		tokens = append(tokens, configToken)
 		return client, nil
@@ -626,7 +626,7 @@ func TestInstallAndUpgradeStopOnUnreadableHistory(t *testing.T) {
 			baseDir := t.TempDir()
 			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string, string) (releaseClient, error) {
+			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
 				t.Fatal("newGitHubClient() called, want the run stopped before reaching GitHub")
 				return nil, nil
 			}

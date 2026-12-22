@@ -58,7 +58,7 @@ func runList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	client, err := newGitHubClient(host, config.Token.In(cfg))
+	client, err := newGitHubClient(host, config.Token.In(cfg), printWaits(cmd.ErrOrStderr()))
 	if err != nil {
 		return err
 	}

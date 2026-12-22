@@ -93,7 +93,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	oldTerminal := isTerminal
 
 	if client != nil {
-		newGitHubClient = func(string, string) (releaseClient, error) {
+		newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
 			return client, nil
 		}
 	}

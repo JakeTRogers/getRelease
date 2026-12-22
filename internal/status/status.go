@@ -50,6 +50,8 @@ var (
 	// Cooldown: the Cooldown held a Release back, or had a Fallback release
 	// used instead.
 	Cooldown = Marker{"⏳", yellow}
+	// Waiting: getRelease waits before it tries a request to GitHub again.
+	Waiting = Marker{"⏳", yellow}
 	// HeldByPin: the Pin level held a Package back.
 	HeldByPin = Marker{"🔒", yellow}
 	// Warning: something the user may want to act on, though the command goes

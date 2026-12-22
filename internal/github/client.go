@@ -34,7 +34,9 @@ const (
 // receiving data.
 var errDownloadStalled = errors.New("download stalled")
 
-// Client wraps an HTTP client for GitHub API interactions.
+// Client wraps an HTTP client for GitHub API interactions. A request that
+// fails in a way that trying again may fix is tried again after a Wait, up to
+// three times in all.
 type Client struct {
 	httpClient *http.Client
 	baseURL    string
@@ -42,6 +44,10 @@ type Client struct {
 	token      string
 	// downloadStallTimeout overrides defaultDownloadStallTimeout when set.
 	downloadStallTimeout time.Duration
+	// reportWait, when set, is told about each Wait before it starts.
+	reportWait func(Wait)
+	// sleep pauses for a Wait; nil means time.Sleep.
+	sleep func(time.Duration)
 }
 
 // NewClient creates a new GitHub API client targeting github.com.
@@ -120,6 +126,12 @@ type RateLimitError struct {
 	// Anonymous marks a limit hit by unauthenticated requests, whose hourly
 	// quota is 60 rather than 5,000.
 	Anonymous bool
+	// retryAfter is how long the response's Retry-After header asked the
+	// Client to wait before it tries again. waitable reports that the Client
+	// may: the header asked for 0 seconds or more, and requests are left in
+	// the hour, since the Client never waits for the hourly limit to reset.
+	retryAfter time.Duration
+	waitable   bool
 }
 
 func (e *RateLimitError) Error() string {
@@ -140,10 +152,12 @@ func (e *RateLimitError) Error() string {
 // a minute for a secondary limit. It returns nil for other 403 responses.
 func (c *Client) rateLimitError(resp *http.Response, body []byte, now time.Time) *RateLimitError {
 	anonymous := c.token == ""
+	exhausted := resp.Header.Get("X-RateLimit-Remaining") == "0"
 	if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
-		return &RateLimitError{ResetAt: now.Add(time.Duration(seconds) * time.Second), Secondary: true, Anonymous: anonymous}
+		wait := time.Duration(seconds) * time.Second
+		return &RateLimitError{ResetAt: now.Add(wait), Secondary: true, Anonymous: anonymous, retryAfter: wait, waitable: seconds >= 0 && !exhausted}
 	}
-	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+	if exhausted {
 		resetUnix, _ := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64)
 		return &RateLimitError{ResetAt: time.Unix(resetUnix, 0), Anonymous: anonymous}
 	}
@@ -162,7 +176,13 @@ func (e *NotFoundError) Error() string {
 	return fmt.Sprintf("%s not found", e.Resource)
 }
 
-func (c *Client) doRequest(path string) (body []byte, err error) {
+// doRequest gets path from the API, trying again as retry does.
+func (c *Client) doRequest(path string) ([]byte, error) {
+	return retry(c, func() ([]byte, error) { return c.requestOnce(path) })
+}
+
+// requestOnce makes one attempt at getting path from the API.
+func (c *Client) requestOnce(path string) (body []byte, err error) {
 	req, err := http.NewRequest(http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
@@ -209,8 +229,25 @@ func (c *Client) doRequest(path string) (body []byte, err error) {
 		}
 		return nil, fmt.Errorf("forbidden: %s", string(body))
 	default:
-		return nil, fmt.Errorf("unexpected status %d: %s", resp.StatusCode, string(body))
+		return nil, &statusError{status: resp.StatusCode, body: string(body)}
 	}
+}
+
+// statusError reports a response with a status the Client has no other error
+// for: one to an API request, whose body it quotes, or to a download.
+type statusError struct {
+	status int
+	// body is the body of the response to an API request.
+	body string
+	// download marks the response to a download, whose body is not read.
+	download bool
+}
+
+func (e *statusError) Error() string {
+	if e.download {
+		return fmt.Sprintf("download returned status %d", e.status)
+	}
+	return fmt.Sprintf("unexpected status %d: %s", e.status, e.body)
 }
 
 func repoReleasePath(owner, repo string, parts ...string) string {
@@ -415,7 +452,8 @@ func (c *Client) listReleasesPage(owner, repo string, perPage, page int) ([]Rele
 // instead aborted when no data arrives for the stall timeout, so slow but
 // progressing downloads of large assets complete. A partially written file
 // is removed on failure. Rate limits are detected from response headers or a
-// bounded error-body preview.
+// bounded error-body preview. A download tried again starts from the
+// beginning of the file.
 func (c *Client) DownloadAsset(asset Asset, destPath string) (int64, error) {
 	if c.token == "" || asset.APIURL == "" || !c.isTrustedDownloadHost(asset.APIURL) {
 		return c.download(asset.DownloadURL, "", destPath)
@@ -432,25 +470,21 @@ func (c *Client) DownloadAsset(asset Asset, destPath string) (int64, error) {
 	return c.download(asset.APIURL, c.token, destPath)
 }
 
-// downloadStatusError reports a download answered with neither 200 nor a
-// rate limit.
-type downloadStatusError struct {
-	status int
-}
-
-func (e *downloadStatusError) Error() string {
-	return fmt.Sprintf("download returned status %d", e.status)
-}
-
 // isDownloadNotFound reports whether err is a download answered with 404.
 func isDownloadNotFound(err error) bool {
-	statusErr, ok := errors.AsType[*downloadStatusError](err)
-	return ok && statusErr.status == http.StatusNotFound
+	status, ok := failedStatus(err)
+	return ok && status == http.StatusNotFound
 }
 
 // download downloads downloadURL to destPath as DownloadAsset describes,
-// sending token as the Authorization header unless it is empty.
-func (c *Client) download(downloadURL, token, destPath string) (n int64, err error) {
+// sending token as the Authorization header unless it is empty, and tries
+// again as retry does. Each attempt writes the file from its beginning.
+func (c *Client) download(downloadURL, token, destPath string) (int64, error) {
+	return retry(c, func() (int64, error) { return c.downloadOnce(downloadURL, token, destPath) })
+}
+
+// downloadOnce makes one attempt at download.
+func (c *Client) downloadOnce(downloadURL, token, destPath string) (n int64, err error) {
 	stallTimeout := cmp.Or(c.downloadStallTimeout, defaultDownloadStallTimeout)
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
@@ -493,7 +527,7 @@ func (c *Client) download(downloadURL, token, destPath string) (n int64, err err
 				return 0, rateErr
 			}
 		}
-		return 0, &downloadStatusError{status: resp.StatusCode}
+		return 0, &statusError{status: resp.StatusCode, download: true}
 	}
 
 	out, err := os.Create(destPath)

@@ -302,6 +302,7 @@ func TestClient_TooManyRequests(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClientWithHTTP(srv.Client(), srv.URL)
+	recordWaits(t, client)
 
 	_, err := client.GetLatestRelease("owner", "repo")
 	if rl, ok := errors.AsType[*RateLimitError](err); !ok || !rl.Secondary {
@@ -408,6 +409,7 @@ func TestClient_DownloadAsset_ErrorBody(t *testing.T) {
 					return &http.Response{StatusCode: tt.status, Header: headers, Body: io.NopCloser(body)}, nil
 				}),
 			}, "")
+			recordWaits(t, client)
 			dest := filepath.Join(t.TempDir(), "asset")
 			n, err := client.DownloadAsset(Asset{DownloadURL: "https://example.invalid/asset"}, dest)
 			if n != 0 || err == nil {
@@ -732,6 +734,7 @@ func TestClient_MissingLatest_LaterPageErrors(t *testing.T) {
 			defer srv.Close()
 
 			client := NewClientWithHTTP(srv.Client(), srv.URL).WithToken("token")
+			recordWaits(t, client)
 			_, err := client.GetLatestRelease("owner", "repo")
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("GetLatestRelease() error = %v, want it to contain %q", err, tt.want)
@@ -890,6 +893,7 @@ func TestClient_DownloadAsset_Timeouts(t *testing.T) {
 
 		client := NewClientWithHTTP(srv.Client(), srv.URL)
 		client.downloadStallTimeout = 100 * time.Millisecond
+		recordWaits(t, client)
 
 		dest := filepath.Join(t.TempDir(), "asset")
 		_, err := client.DownloadAsset(Asset{DownloadURL: srv.URL + "/stall"}, dest)
@@ -915,6 +919,7 @@ func TestClient_DownloadAsset_Timeouts(t *testing.T) {
 
 		client := NewClientWithHTTP(srv.Client(), srv.URL)
 		client.downloadStallTimeout = 100 * time.Millisecond
+		recordWaits(t, client)
 
 		dest := filepath.Join(t.TempDir(), "asset")
 		_, err := client.DownloadAsset(Asset{DownloadURL: srv.URL + "/stall"}, dest)
@@ -935,6 +940,7 @@ func TestClient_DownloadAsset_Timeouts(t *testing.T) {
 
 		client := NewClientWithHTTP(srv.Client(), srv.URL)
 		client.downloadStallTimeout = 100 * time.Millisecond
+		recordWaits(t, client)
 
 		_, err := client.DownloadAsset(Asset{DownloadURL: srv.URL + "/hang"}, filepath.Join(t.TempDir(), "asset"))
 		if err == nil || !strings.Contains(err.Error(), "download stalled") {
@@ -1136,6 +1142,7 @@ func TestClient_UnexpectedStatus(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClientWithHTTP(srv.Client(), srv.URL)
+	recordWaits(t, client)
 	_, err := client.GetLatestRelease("owner", "repo")
 	if err == nil {
 		t.Fatal("expected error for 500")

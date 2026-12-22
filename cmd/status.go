@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
@@ -12,6 +14,16 @@ import (
 func printStatus(w io.Writer, marker status.Marker, format string, args ...any) error {
 	_, err := fmt.Fprintln(w, statusLine(w, marker, format, args...))
 	return err
+}
+
+// printWaits returns what writes each Wait of a GitHub client to w, as a status
+// line that says why the client waits, for how long, and which attempt comes
+// next. A Wait cannot stop the run, so a failed write is not reported.
+func printWaits(w io.Writer) func(github.Wait) {
+	return func(wait github.Wait) {
+		seconds := int(wait.Duration.Round(time.Second) / time.Second)
+		_ = printStatus(w, status.Waiting, "%s, trying again in %ds (attempt %d of %d)", wait.Reason, seconds, wait.Attempt, wait.Attempts)
+	}
 }
 
 // statusLine returns the text that format and args make as a status line for

@@ -16,7 +16,7 @@ import (
 func newManager(cmd *cobra.Command, cfg *config.Config, h *history.History, events func(packages.Event)) *packages.Manager {
 	return packages.New(packages.Deps{
 		Client: func(host string) (packages.Client, error) {
-			return newGitHubClient(host, config.Token.In(cfg))
+			return newGitHubClient(host, config.Token.In(cfg), printWaits(cmd.ErrOrStderr()))
 		},
 		Prompts:   promptChooser{},
 		Installer: newBinaryInstaller(config.InstallCommand.In(cfg)),
