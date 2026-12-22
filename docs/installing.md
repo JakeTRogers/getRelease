@@ -27,6 +27,26 @@ You may get an older release than the latest one when:
 - A URL that starts with `https://`, `ssh://` or `git@host:` can't take `@tag`. Use `--tag` with it.
 - For a repository on a `*.ghe.com` host, see [GitHub Enterprise Cloud](authentication.md#github-enterprise-cloud).
 
+## Install several at once
+
+```sh
+getRelease sharkdp/bat junegunn/fzf@v0.66.0 BurntSushi/ripgrep
+```
+
+getRelease installs each repository in turn, the way `upgrade --all` upgrades each package:
+
+- Each one can take its own `@tag`.
+- Every repository is checked first, so a typo in the last one stops the run before anything is downloaded.
+- One that fails doesn't stop the others. Its failure is printed as it happens, a summary ends the run, and the exit status is 1 if any failed:
+
+  ```text
+  📊 Summary: 3 repositories, 2 installed, 1 failed
+  ```
+
+- `--tag`, `--url`, `--owner`, `--repo`, `--install-as` and `--binary` name a single repository or describe a single install, so they're refused with more than one. `--host`, `--download-only` and `--cooldown` apply to each.
+- On a terminal, prompts still appear, one repository at a time. If you cancel one, the run stops there, and what was installed before it stays installed.
+- With `--format json`, it prints one array, with an [outcome](scripting.md#outcomes) for each repository.
+
 ## How the asset is picked
 
 1. Files getRelease can't install are skipped: checksums, signatures, metadata, and app packages such as `.dmg`. So is anything that matches [`assetPreferences.excludePatterns`](configuration.md#all-settings).
@@ -179,7 +199,7 @@ Use `--limit` to see more or fewer releases.
 
 | Command | What it does |
 | --- | --- |
-| `getRelease owner/repo` | Download, unpack and install a release |
+| `getRelease owner/repo` | Download, unpack and install a release. Name [several repositories](#install-several-at-once) to install each in turn |
 | `getRelease list` | List a repository's releases, or the assets of one release |
 | `getRelease upgrade` | [Upgrade](upgrades.md#upgrade) one package, or all of them |
 | `getRelease pin` | [Limit](upgrades.md#pin-a-package) how far a package may be upgraded |

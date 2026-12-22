@@ -221,6 +221,22 @@ func (m *Manager) finish(o Outcome, err error) (Outcome, error) {
 	return o, nil
 }
 
+// each does do to each of items in turn, and returns one Outcome for each. One
+// that fails does not stop the others, since do returns its failure as an
+// Outcome. A prompt the user cancels stops it, and it returns the Outcomes so
+// far with the error.
+func each[T any](items []T, do func(T) (Outcome, error)) ([]Outcome, error) {
+	outcomes := make([]Outcome, 0, len(items))
+	for _, item := range items {
+		o, err := do(item)
+		if err != nil {
+			return outcomes, err
+		}
+		outcomes = append(outcomes, o)
+	}
+	return outcomes, nil
+}
+
 // emit reports e, if anyone is listening.
 func (m *Manager) emit(e Event) {
 	if m.events != nil {

@@ -3,12 +3,14 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 )
 
@@ -29,13 +31,21 @@ func registerOwnerRepoHistoryCompletions(cmd *cobra.Command, presentOnly bool) {
 	})
 }
 
-// completeRepoArg is the ValidArgsFunction for commands that take a
+// completeRepoArg is the ValidArgsFunction for commands that take one
 // repository argument: it suggests a Target for every Package in install
 // history, unless a repository is already given.
 func completeRepoArg(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	if len(args) > 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
+	return completeRepoArgs(cmd, args, toComplete)
+}
+
+// completeRepoArgs is the install command's ValidArgsFunction, since it takes
+// several repository arguments: it suggests a Target for every Package in
+// install history that no argument names yet, unless a flag names the
+// repository.
+func completeRepoArgs(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	for _, flag := range []string{"owner", "repo", "url"} {
 		if value, _ := cmd.Flags().GetString(flag); value != "" {
 			return nil, cobra.ShellCompDirectiveNoFileComp
@@ -46,7 +56,16 @@ func completeRepoArg(cmd *cobra.Command, args []string, toComplete string) ([]co
 	if h == nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	return completeRepoTargets(h, h.Packages(), toComplete), cobra.ShellCompDirectiveNoFileComp
+	pkgs := slices.DeleteFunc(h.Packages(), func(p history.Package) bool { return namesPackage(args, p) })
+	return completeRepoTargets(h, pkgs, toComplete), cobra.ShellCompDirectiveNoFileComp
+}
+
+// namesPackage reports whether one of the repository arguments args names p.
+func namesPackage(args []string, p history.Package) bool {
+	return slices.ContainsFunc(args, func(arg string) bool {
+		ref, err := github.ParseRepoRef(arg)
+		return err == nil && history.Target{Host: ref.Host, Owner: ref.Owner, Repo: ref.Repo}.Matches(p)
+	})
 }
 
 // completeRepoTargets suggests, for each of pkgs, the Target that names it

@@ -134,6 +134,148 @@ func TestInstallOnMuslChoosesTheMuslBuild(t *testing.T) {
 	}
 }
 
+// severalRepositories are the arguments of an install of several
+// repositories, as setupSeveralInstalls serves them: one that installs, one
+// that fails and one that installs the tag it names.
+var severalRepositories = []string{"cli/tool", "cli/broken", "cli/other@v1.0.0"}
+
+// setupSeveralInstalls serves every repository's latest Release at v2.0.0 and
+// every tag asked for, each with one raw Asset named after the repository,
+// but fails every request about cli/broken. It returns the Install directory.
+func setupSeveralInstalls(t *testing.T) (binDir string) {
+	t.Helper()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	release := func(repo, tag string) (*github.Release, error) {
+		if repo == "broken" {
+			return nil, errors.New("boom")
+		}
+		return &github.Release{TagName: tag, Assets: []github.Asset{{Name: repo + "_linux_amd64", Size: 2048}}}, nil
+	}
+	useTestCommandDeps(t, &fakeReleaseClient{
+		getLatestRelease: func(_, repo string) (*github.Release, error) { return release(repo, "v2.0.0") },
+		getReleaseByTag:  func(_, repo, tag string) (*github.Release, error) { return release(repo, tag) },
+		downloadAsset:    func(_ github.Asset, destPath string) (int64, error) { return writeDownloadedBinary(t, destPath), nil },
+	})
+	binDir = filepath.Join(t.TempDir(), "bin")
+	setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)
+	return binDir
+}
+
+// assertSeveralInstalled checks that the run of severalRepositories ended with
+// the one failure, and that History holds the other two.
+func assertSeveralInstalled(t *testing.T, err error) {
+	t.Helper()
+	if err == nil || err.Error() != "install completed with failures:\ncli/broken: boom" {
+		t.Errorf("runRoot() error = %v, want the one failure", err)
+	}
+	var recorded []string
+	for _, pkg := range loadHistoryRecords(t) {
+		recorded = append(recorded, pkg.Label()+"@"+pkg.Tag)
+	}
+	if want := []string{"cli/tool@v2.0.0", "cli/other@v1.0.0"}; !slices.Equal(recorded, want) {
+		t.Errorf("History holds %v, want %v", recorded, want)
+	}
+}
+
+// TestInstallOfSeveralRepositoriesEndToEnd checks that an install of several
+// repositories installs each in turn, goes on past one that fails, and sums
+// them up, as upgrade --all does.
+func TestInstallOfSeveralRepositoriesEndToEnd(t *testing.T) {
+	binDir := setupSeveralInstalls(t)
+	// One stream for both, as on a terminal.
+	var out bytes.Buffer
+
+	err := runCommandTo(t, &out, &out, false, severalRepositories, nil)
+	assertSeveralInstalled(t, err)
+	want := `🔄 Installing cli/tool v2.0.0
+  Downloading tool_linux_amd64...
+  Installing tool_linux_amd64 -> {{BIN}}/tool
+📦 Installed cli/tool v2.0.0 -> {{BIN}}/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v2.0.0
+
+🔴 Failed installing cli/broken: boom
+
+🔄 Installing cli/other v1.0.0
+  Downloading other_linux_amd64...
+  Installing other_linux_amd64 -> {{BIN}}/other
+📦 Installed cli/other v1.0.0 -> {{BIN}}/other
+📰 Review the release notes: https://github.com/cli/other/releases/tag/v1.0.0
+
+📊 Summary: 3 repositories, 2 installed, 1 failed
+`
+	if got := strings.ReplaceAll(out.String(), binDir, "{{BIN}}"); got != want {
+		t.Errorf("output =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestInstallOfSeveralRepositoriesAsJSON checks that an install of several
+// repositories prints one array, with an Outcome for each in the order named.
+func TestInstallOfSeveralRepositoriesAsJSON(t *testing.T) {
+	setupSeveralInstalls(t)
+
+	out, _, err := runCommand(t, false, severalRepositories, map[string]string{"format": "json"})
+	assertSeveralInstalled(t, err)
+	type outcome struct{ Outcome, Label, To, RequestedTag, Error string }
+	var got []outcome
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("output = %s, want one JSON array: %v", out, err)
+	}
+	want := []outcome{
+		{Outcome: "installed", Label: "cli/tool", To: "v2.0.0"},
+		{Outcome: "failed", Label: "cli/broken", Error: "boom"},
+		{Outcome: "installed", Label: "cli/other", To: "v1.0.0", RequestedTag: "v1.0.0"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Outcomes =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// TestInstallOfSeveralRepositoriesChecksEveryArgumentFirst checks that every
+// repository of an install of several is named on its Host before any is
+// installed, so one that cannot be stops the run with nothing downloaded,
+// installed or recorded.
+func TestInstallOfSeveralRepositoriesChecksEveryArgumentFirst(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		flags   map[string]string
+		wantErr string
+	}{
+		{name: "not a repository", args: []string{"cli/tool", "typo"}, wantErr: `invalid repository "typo"`},
+		{
+			name:    "host flag with a repository that names its own",
+			args:    []string{"cli/tool", "acme.ghe.com/cli/other"},
+			flags:   map[string]string{"host": "acme.ghe.com"},
+			wantErr: `--host cannot be used with "acme.ghe.com/cli/other", which names its own host`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			baseDir := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
+			useTestCommandDeps(t, nil)
+			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
+				t.Fatal("newGitHubClient() called, want the run stopped before reaching GitHub")
+				return nil, nil
+			}
+			setTestConfig(t, filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
+
+			_, _, err := runCommand(t, false, tt.args, tt.flags)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want %q", err, tt.wantErr)
+			}
+			for _, dir := range []string{"downloads", "bin"} {
+				if _, err := os.Stat(filepath.Join(baseDir, dir)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s exists (stat err: %v), want nothing written", dir, err)
+				}
+			}
+			if pkgs := loadHistoryRecords(t); len(pkgs) != 0 {
+				t.Errorf("History = %+v, want nothing recorded", pkgs)
+			}
+		})
+	}
+}
+
 // setupUpgradeAll records a Package for each way an Upgrade can go, and returns
 // the Install directory. A Release that is out is named after its tag.
 func setupUpgradeAll(t *testing.T) (binDir string) {
@@ -611,6 +753,10 @@ func TestAssetPromptNamesItsPackage(t *testing.T) {
 	}{
 		{name: "install", args: []string{"github.com/CLI/Tool"}, want: []string{"Select an asset to download for cli/tool"}},
 		{
+			name: "install of several", args: []string{"github.com/CLI/Tool", "acme.ghe.com/cli/tool"},
+			want: []string{"Select an asset to download for cli/tool", "Select an asset to download for acme.ghe.com/cli/tool"},
+		},
+		{
 			name: "upgrade --all --dry-run", upgrade: true, flags: map[string]string{"all": "true", "dry-run": "true"},
 			want: []string{"Select an asset to download for cli/tool", "Select an asset to download for acme.ghe.com/cli/tool"},
 		},
@@ -651,19 +797,23 @@ func TestAssetPromptNamesItsPackage(t *testing.T) {
 	}
 }
 
-// TestInstallAndUpgradeExitStatus checks how install, upgrade and upgrade
-// --all end: with status 2 and nothing more reported when a prompt is
-// cancelled, and with status 1, after reporting the Outcome, when one failed.
+// TestInstallAndUpgradeExitStatus checks how install, an install of several
+// repositories, upgrade and upgrade --all end: with status 2 and nothing more
+// reported when a prompt is cancelled, and with status 1, after reporting the
+// Outcomes, when one failed.
 func TestInstallAndUpgradeExitStatus(t *testing.T) {
 	tests := []struct {
 		name    string
 		upgrade bool
 		args    []string
 		flags   map[string]string
+		// labels names the Package of each Outcome, in order.
+		labels []string
 	}{
-		{name: "install", args: []string{"cli/tool"}, flags: map[string]string{}},
-		{name: "upgrade", upgrade: true, args: []string{"tool"}, flags: map[string]string{}},
-		{name: "upgrade --all", upgrade: true, flags: map[string]string{"all": "true"}},
+		{name: "install", args: []string{"cli/tool"}, flags: map[string]string{}, labels: []string{"cli/tool"}},
+		{name: "install of several", args: []string{"cli/tool", "cli/other"}, flags: map[string]string{}, labels: []string{"cli/tool", "cli/other"}},
+		{name: "upgrade", upgrade: true, args: []string{"tool"}, flags: map[string]string{}, labels: []string{"cli/tool"}},
+		{name: "upgrade --all", upgrade: true, flags: map[string]string{"all": "true"}, labels: []string{"cli/tool"}},
 	}
 	for _, tt := range tests {
 		setup := func(t *testing.T, client *fakeReleaseClient) {
@@ -711,8 +861,13 @@ func TestInstallAndUpgradeExitStatus(t *testing.T) {
 				t.Fatalf("exit status = %d, stderr = %q; want 1 and the failure", code, stderr.String())
 			}
 			var got []map[string]any
-			if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != 1 || got[0]["outcome"] != "failed" || got[0]["error"] != "boom" {
-				t.Fatalf("output = %s (%v), want the failed Outcome reported", out, err)
+			if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != len(tt.labels) {
+				t.Fatalf("output = %s (%v), want an Outcome for each of %v", out, err, tt.labels)
+			}
+			for i, o := range got {
+				if o["label"] != tt.labels[i] || o["outcome"] != "failed" || o["error"] != "boom" {
+					t.Errorf("Outcome %d = %v, want %s failed with boom", i, o, tt.labels[i])
+				}
 			}
 		})
 	}

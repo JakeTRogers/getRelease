@@ -44,6 +44,14 @@ func (m *Manager) Install(ref github.RepoRef, opts InstallOptions) (Outcome, err
 	return m.finish(o, err)
 }
 
+// InstallAll installs each repository refs names, in turn and with the same
+// opts, and returns one Outcome for each. A repository that fails does not
+// stop the others. When the user cancels a prompt it stops, returning the
+// Outcomes so far with the error.
+func (m *Manager) InstallAll(refs []github.RepoRef, opts InstallOptions) ([]Outcome, error) {
+	return each(refs, func(ref github.RepoRef) (Outcome, error) { return m.Install(ref, opts) })
+}
+
 // install does the work of Install, filling in o as it goes. pkg is the
 // Package that ref's repository has in History, or nil when it has none.
 func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg *history.Package, opts InstallOptions) error {

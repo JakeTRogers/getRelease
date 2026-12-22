@@ -28,10 +28,11 @@ type reporter struct {
 	dryRun bool
 	// verbose adds the details of each step.
 	verbose bool
-	// all is set by upgrade --all: Packages are set apart and summed up at the
+	// all words a run over several Packages, which upgrade --all and an install
+	// of several repositories set: Packages are set apart and summed up at the
 	// end, and a failed one is reported as it happens, since the run goes on to
 	// the next.
-	all bool
+	all *batch
 	// lookupNotes words what keeps Binaries from being run by name.
 	lookupNotes lookupNotes
 
@@ -71,6 +72,27 @@ type openingLine func(label, tag string) string
 func installOpening(label, tag string) string  { return "Installing " + label + " " + tag }
 func downloadOpening(label, tag string) string { return "Downloading " + label + " " + tag }
 func upgradeOpening(label, tag string) string  { return "Upgrading " + label + " to " + tag }
+
+// batch words a run over several Packages.
+type batch struct {
+	// doing names what the run does to each Package in the line about one it
+	// failed for, as in "Failed upgrading cli/tool".
+	doing string
+	// summary sums up the run's Outcomes.
+	summary func(outcomes []packages.Outcome) string
+	// failed opens the error the run ends with when any Package failed, before
+	// the line that names each one.
+	failed string
+}
+
+var (
+	// upgradeAll words upgrade --all.
+	upgradeAll = &batch{doing: "upgrading", summary: upgradeSummary, failed: "upgrade --all completed with failures"}
+	// installAll words an install of several repositories, and downloadAll
+	// one with --download-only.
+	installAll  = &batch{doing: "installing", summary: installSummary("installed"), failed: "install completed with failures"}
+	downloadAll = &batch{doing: "downloading", summary: installSummary("downloaded"), failed: "download completed with failures"}
+)
 
 // assetChoiceNotes says why each way of choosing picked the Asset.
 var assetChoiceNotes = map[packages.AssetChoice]string{
@@ -126,7 +148,7 @@ func (r *reporter) event(e packages.Event) {
 // headline writes to w a status line that says what starts for the current
 // Package, or what came of it. The first about a Package heads the rest: the
 // lines that waited go under it, and a blank line before it sets a Package of
-// upgrade --all that takes several lines apart from its neighbors. lines is
+// a run over several that takes several lines apart from its neighbors. lines is
 // how many the Package takes, apart from any that waited and from line breaks
 // in the text itself: an error can quote an HTTP response body, which may also
 // end in a newline that is not worth a blank line.
@@ -136,7 +158,7 @@ func (r *reporter) headline(w io.Writer, lines extent, marker status.Marker, for
 		if len(r.waiting) > 0 || strings.Contains(text, "\n") {
 			lines = severalLines
 		}
-		if r.all && r.last != noLine && max(r.last, lines) == severalLines {
+		if r.all != nil && r.last != noLine && max(r.last, lines) == severalLines {
 			r.line(r.out, "")
 		}
 		r.headed, r.last = true, lines
@@ -217,8 +239,8 @@ func (r *reporter) outcome(o packages.Outcome) {
 		}
 		// The one failure of a single Install or Upgrade is the command's
 		// error, which Execute prints after the lines that waited.
-		if r.all {
-			r.headline(r.errOut, oneLine, status.Failed, "Failed upgrading %s: %v", o.Label(), o.Err)
+		if r.all != nil {
+			r.headline(r.errOut, oneLine, status.Failed, "Failed %s %s: %v", r.all.doing, o.Label(), o.Err)
 		}
 		r.writeWaiting()
 	}
@@ -258,9 +280,9 @@ func unchangedMessage(o packages.Outcome) (status.Marker, string) {
 }
 
 // finish ends the report of a run that produced outcomes: it writes them as
-// a JSON array, or sums up upgrade --all as text. It returns the error the
-// command ends with: the first error writing any of the report but the
-// lookupNotes, or else the failure among outcomes.
+// a JSON array, or sums up a run over several Packages as text. It returns
+// the error the command ends with: the first error writing any of the report
+// but the lookupNotes, or else the failure among outcomes.
 func (r *reporter) finish(outcomes []packages.Outcome) error {
 	views := make([]outcomeJSON, len(outcomes))
 	for i, o := range outcomes {
@@ -268,12 +290,12 @@ func (r *reporter) finish(outcomes []packages.Outcome) error {
 	}
 	err := r.liveReport.finish(views, func() {
 		switch {
-		case !r.all:
+		case r.all == nil:
 		case len(outcomes) == 0:
 			r.status(status.Skipped, "No Packages in History.")
 		default:
 			r.line(r.out, "")
-			r.status(status.Summary, "%s", summary(outcomes))
+			r.status(status.Summary, "%s", r.all.summary(outcomes))
 		}
 	})
 	if err != nil {
@@ -282,8 +304,22 @@ func (r *reporter) finish(outcomes []packages.Outcome) error {
 	return failure(outcomes, r.all)
 }
 
-// summary counts the Outcomes of upgrade --all by kind.
-func summary(outcomes []packages.Outcome) string {
+// installSummary returns how an install of several repositories is summed
+// up. done says what came of each that did not fail: installed, or downloaded.
+func installSummary(done string) func([]packages.Outcome) string {
+	return func(outcomes []packages.Outcome) string {
+		failed := 0
+		for _, o := range outcomes {
+			if o.Kind == packages.Failed {
+				failed++
+			}
+		}
+		return fmt.Sprintf("Summary: %d repositories, %d %s, %d failed", len(outcomes), len(outcomes)-failed, done, failed)
+	}
+}
+
+// upgradeSummary counts the Outcomes of upgrade --all by kind.
+func upgradeSummary(outcomes []packages.Outcome) string {
 	counts := map[packages.Kind]int{}
 	missing := 0
 	for _, o := range outcomes {
@@ -306,14 +342,15 @@ func summary(outcomes []packages.Outcome) string {
 
 // failure returns the error a command ends with when an Outcome is failed,
 // so that it exits with status 1: the failure itself for one Install or
-// Upgrade, and for upgrade --all one error naming each Package that failed.
-func failure(outcomes []packages.Outcome, all bool) error {
+// Upgrade, and for a run over several Packages, which all words, one error
+// naming each Package that failed.
+func failure(outcomes []packages.Outcome, all *batch) error {
 	var failures []string
 	for _, o := range outcomes {
 		if o.Kind != packages.Failed {
 			continue
 		}
-		if !all {
+		if all == nil {
 			return o.Err
 		}
 		failures = append(failures, fmt.Sprintf("%s: %v", o.Label(), o.Err))
@@ -321,7 +358,7 @@ func failure(outcomes []packages.Outcome, all bool) error {
 	if len(failures) == 0 {
 		return nil
 	}
-	return fmt.Errorf("upgrade --all completed with failures:\n%s", strings.Join(failures, "\n"))
+	return fmt.Errorf("%s:\n%s", all.failed, strings.Join(failures, "\n"))
 }
 
 // outcomeJSON is the JSON form of an Outcome: one element of the array that

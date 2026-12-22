@@ -111,19 +111,8 @@ func (e *AmbiguousError) Error() string {
 // matches, and an *AmbiguousError when several Packages do.
 func (h *History) Resolve(t Target) (Package, error) {
 	var matches []Package
-	kind := AmbiguousRepo
 	for _, p := range h.packages {
-		var ok bool
-		switch {
-		case t.Binary != "":
-			kind = AmbiguousBinary
-			ok = p.hasBinary(t.Binary)
-		case t.Host != "":
-			ok = p.is(t.Host, t.Owner, t.Repo)
-		default:
-			ok = p.isRepo(t.Owner, t.Repo)
-		}
-		if ok {
+		if t.Matches(p) {
 			matches = append(matches, p.clone())
 		}
 	}
@@ -138,7 +127,26 @@ func (h *History) Resolve(t Target) (Package, error) {
 	for i, p := range matches {
 		targets[i] = h.TargetFor(p)
 	}
+	kind := AmbiguousRepo
+	if t.Binary != "" {
+		kind = AmbiguousBinary
+	}
 	return Package{}, &AmbiguousError{Target: t, Kind: kind, Candidates: matches, Targets: targets}
+}
+
+// Matches reports whether t names p: a binary name names a Package with a
+// Binary of that original or Install-as name, and owner/repo names the
+// Package of that repository on the Host t names, or on any Host when it
+// names none. Owner, repo and Host match ignoring case.
+func (t Target) Matches(p Package) bool {
+	switch {
+	case t.Binary != "":
+		return p.hasBinary(t.Binary)
+	case t.Host != "":
+		return p.is(t.Host, t.Owner, t.Repo)
+	default:
+		return p.isRepo(t.Owner, t.Repo)
+	}
 }
 
 // TargetFor returns the shortest Target that resolves to p alone: its Label,

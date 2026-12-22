@@ -346,7 +346,7 @@ func TestReporterSaysWhyAPackageIsUnchanged(t *testing.T) {
 			o := toolOutcome(packages.Unchanged)
 			tt.change(&o)
 			var out, errOut bytes.Buffer
-			r := &reporter{out: &out, errOut: &errOut, opening: upgradeOpening, all: true}
+			r := &reporter{out: &out, errOut: &errOut, opening: upgradeOpening, all: upgradeAll}
 			for _, e := range finished(o) {
 				r.event(e)
 			}
@@ -372,7 +372,7 @@ func TestReporterSetsPackagesApart(t *testing.T) {
 
 	// One buffer for both streams, as on a terminal.
 	var out bytes.Buffer
-	r := &reporter{out: &out, errOut: &out, opening: upgradeOpening, all: true}
+	r := &reporter{out: &out, errOut: &out, opening: upgradeOpening, all: upgradeAll}
 	for _, events := range [][]packages.Event{upgrade, upgrade, finished(unchanged), finished(failed), finished(unchanged), upgrade, finished(unchanged)} {
 		for _, e := range events {
 			r.event(e)
@@ -395,6 +395,38 @@ func TestReporterSetsPackagesApart(t *testing.T) {
 		"📊 Summary: 7 checked, 3 upgraded, 3 unchanged, 1 failed\n"
 	if out.String() != want {
 		t.Errorf("output =\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+// TestReporterSaysWhatFailedInARunOverSeveral checks that a run over several
+// Packages names a failure, as it happens and on stderr, by what the run does.
+func TestReporterSaysWhatFailedInARunOverSeveral(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		all  *batch
+		want string
+	}{
+		{name: "upgrade --all", all: upgradeAll, want: "🔴 Failed upgrading cli/tool: boom\n"},
+		{name: "install of several", all: installAll, want: "🔴 Failed installing cli/tool: boom\n"},
+		{name: "download of several", all: downloadAll, want: "🔴 Failed downloading cli/tool: boom\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			failed := toolOutcome(packages.Failed)
+			failed.Err = errors.New("boom")
+			var out, errOut bytes.Buffer
+			r := &reporter{out: &out, errOut: &errOut, all: tt.all}
+			for _, e := range finished(failed) {
+				r.event(e)
+			}
+			if errOut.String() != tt.want || out.Len() != 0 {
+				t.Errorf("stderr = %q, stdout = %q; want %q and nothing", errOut.String(), out.String(), tt.want)
+			}
+		})
 	}
 }
 
@@ -438,7 +470,7 @@ func TestReporterSetsAFailureOverSeveralLinesApart(t *testing.T) {
 
 			// One buffer for both streams, as on a terminal.
 			var out bytes.Buffer
-			r := &reporter{out: &out, errOut: &out, opening: upgradeOpening, all: true}
+			r := &reporter{out: &out, errOut: &out, opening: upgradeOpening, all: upgradeAll}
 			for _, e := range slices.Concat(finished(unchanged), finished(failed), finished(unchanged)) {
 				r.event(e)
 			}
@@ -502,7 +534,7 @@ func TestReporterPutsAFailedDryRunAboveItsDetails(t *testing.T) {
 			t.Parallel()
 
 			var out, errOut, terminal bytes.Buffer
-			r := &reporter{out: io.MultiWriter(&out, &terminal), errOut: io.MultiWriter(&errOut, &terminal), dryRun: true, verbose: tt.verbose, all: true}
+			r := &reporter{out: io.MultiWriter(&out, &terminal), errOut: io.MultiWriter(&errOut, &terminal), dryRun: true, verbose: tt.verbose, all: upgradeAll}
 			failed := toolOutcome(packages.Failed)
 			failed.Release, failed.Skipped, failed.Err = release, tt.skipped, errors.New("boom")
 			failure := append(stepsTo(release, "", tt.skipped), packages.Event{Kind: packages.EventFinished, Outcome: failed})
@@ -532,7 +564,7 @@ func TestReporterNotesWhatKeepsBinariesFromBeingRunByName(t *testing.T) {
 		return packages.Event{Kind: packages.EventFinished, Outcome: o}
 	}
 	var out, errOut bytes.Buffer
-	r := &reporter{out: &out, errOut: &errOut, opening: upgradeOpening, all: true}
+	r := &reporter{out: &out, errOut: &errOut, opening: upgradeOpening, all: upgradeAll}
 	r.event(upgraded(lookup.Findings{
 		Shadowed: []lookup.Shadowed{
 			{Name: "bat", InstallPath: "/root/.local/bin/bat", By: "/usr/bin/bat"},
@@ -572,11 +604,13 @@ func TestReporterFinish(t *testing.T) {
 	failed.Err = errors.New("boom")
 	failedToo := failed
 	failedToo.Repo, failedToo.Err = "other", errors.New("bang")
+	installed := toolOutcome(packages.Installed)
+	downloaded := toolOutcome(packages.Downloaded)
 
 	tests := []struct {
 		name     string
 		outcomes []packages.Outcome
-		all      bool
+		all      *batch
 		json     bool
 		wantOut  string
 		// wantErr is the message of the error the command ends with.
@@ -587,18 +621,38 @@ func TestReporterFinish(t *testing.T) {
 		{
 			name:     "upgrade --all sums up",
 			outcomes: []packages.Outcome{upgraded, unchanged, missing, upgraded},
-			all:      true,
+			all:      upgradeAll,
 			wantOut:  "\n📊 Summary: 4 checked, 2 upgraded, 2 unchanged, 0 failed (1 unchanged with no Binary on disk)\n",
 		},
 		{
 			name:     "upgrade --all dry run names every failure",
 			outcomes: []packages.Outcome{wouldUpgrade, failed, unchanged, failedToo},
-			all:      true,
+			all:      upgradeAll,
 			wantOut:  "\n📊 Summary: 4 checked, 1 would upgrade, 1 unchanged, 2 failed\n",
 			wantErr:  "upgrade --all completed with failures:\ncli/tool: boom\ncli/other: bang",
 		},
-		{name: "upgrade --all with an empty History", all: true, wantOut: "⚪ No Packages in History.\n"},
-		{name: "JSON with an empty History", all: true, json: true, wantOut: "[]\n"},
+		{
+			name:     "install of several sums up and names every failure",
+			outcomes: []packages.Outcome{installed, failed, installed, failedToo},
+			all:      installAll,
+			wantOut:  "\n📊 Summary: 4 repositories, 2 installed, 2 failed\n",
+			wantErr:  "install completed with failures:\ncli/tool: boom\ncli/other: bang",
+		},
+		{
+			name:     "download of several",
+			outcomes: []packages.Outcome{downloaded, downloaded},
+			all:      downloadAll,
+			wantOut:  "\n📊 Summary: 2 repositories, 2 downloaded, 0 failed\n",
+		},
+		{
+			name:     "download of several that failed",
+			outcomes: []packages.Outcome{failed, failedToo},
+			all:      downloadAll,
+			wantOut:  "\n📊 Summary: 2 repositories, 0 downloaded, 2 failed\n",
+			wantErr:  "download completed with failures:\ncli/tool: boom\ncli/other: bang",
+		},
+		{name: "upgrade --all with an empty History", all: upgradeAll, wantOut: "⚪ No Packages in History.\n"},
+		{name: "JSON with an empty History", all: upgradeAll, json: true, wantOut: "[]\n"},
 		{
 			name:     "JSON failure is rendered and is the command's error",
 			outcomes: []packages.Outcome{failed},
@@ -671,7 +725,7 @@ func TestReporterJSON(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	r := &reporter{out: &out, json: true, errOut: &out, all: true, opening: upgradeOpening}
+	r := &reporter{out: &out, json: true, errOut: &out, all: upgradeAll, opening: upgradeOpening}
 	// JSON is written once, at the end: events write nothing.
 	r.event(packages.Event{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool"})
 	r.event(packages.Event{Kind: packages.EventFinished, Outcome: installed})
@@ -769,7 +823,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk ful
 func TestReporterReturnsTheFirstWriteError(t *testing.T) {
 	t.Parallel()
 
-	r := &reporter{out: failingWriter{}, errOut: failingWriter{}, opening: upgradeOpening, all: true}
+	r := &reporter{out: failingWriter{}, errOut: failingWriter{}, opening: upgradeOpening, all: upgradeAll}
 	r.event(packages.Event{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool"})
 	r.event(packages.Event{Kind: packages.EventFinished, Outcome: toolOutcome(packages.Unchanged)})
 	if err := r.finish(nil); err == nil || err.Error() != "writing output: disk full" {
@@ -817,7 +871,7 @@ func TestReporterNotesThatCannotBeWritten(t *testing.T) {
 			o := upgraded
 			tt.note(&o)
 			var out bytes.Buffer
-			r := &reporter{out: &out, errOut: failingWriter{}, opening: upgradeOpening, all: true}
+			r := &reporter{out: &out, errOut: failingWriter{}, opening: upgradeOpening, all: upgradeAll}
 			r.event(packages.Event{Kind: packages.EventFinished, Outcome: o})
 			err := r.finish([]packages.Outcome{o})
 			if (err == nil) != (tt.wantErr == "") || (err != nil && err.Error() != tt.wantErr) {

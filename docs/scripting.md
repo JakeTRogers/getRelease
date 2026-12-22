@@ -42,9 +42,9 @@ getRelease upgrade --all --format json |
 
 ## Outcomes
 
-An install or an upgrade prints one outcome for each package. For `getRelease owner/repo` and `upgrade <name>` that's an array of one. For `upgrade --all` it's every package in history, in the order they're recorded, including those with no binary left on disk. If history is empty, it's `[]`.
+An install or an upgrade prints one outcome for each package. For `getRelease owner/repo` and `upgrade <name>` that's an array of one. For [several repositories](installing.md#install-several-at-once) it's one for each, in the order you named them. For `upgrade --all` it's every package in history, in the order they're recorded, including those with no binary left on disk. If history is empty, it's `[]`.
 
-If an install or an upgrade fails, the array is still printed, with the failure in it, and the exit status is 1. No JSON is printed if you cancel a prompt, or if getRelease can't start, for example because a setting is wrong.
+If an install or an upgrade fails, the array is still printed, with the failure in it, and the exit status is 1, even when the others in the run worked. No JSON is printed if you cancel a prompt, even after others in the run were installed or upgraded, or if getRelease can't start, for example because a setting is wrong.
 
 `outcome`, `host`, `owner`, `repo` and `label` are always there. The rest appear only when they apply:
 

@@ -205,16 +205,27 @@ func TestCompleteRepoArg(t *testing.T) {
 		t.Fatalf("completeRepoArg(Shark) = %v, want %v", got, want)
 	}
 
-	if got, _ := completeRepoArg(newCmd(), []string{"cli/tool"}, ""); len(got) != 0 {
-		t.Fatalf("completeRepoArg() after an argument = %v, want no completions", got)
+	// An install takes several repositories, so it goes on suggesting those no
+	// argument names yet, in whatever form; list takes one.
+	got, _ = rootCmd.ValidArgsFunction(rootCmd, []string{"https://github.com/CLI/tool"}, "")
+	if want := []string{"sharkdp/bat\tbat"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("install completion after cli/tool = %v, want %v", got, want)
 	}
-	for _, flag := range []string{"owner", "repo", "url"} {
-		cmd := newCmd()
-		if err := cmd.Flags().Set(flag, "x"); err != nil {
-			t.Fatalf("set %s flag: %v", flag, err)
-		}
-		if got, _ := completeRepoArg(cmd, nil, ""); len(got) != 0 {
-			t.Fatalf("completeRepoArg() with --%s = %v, want no completions", flag, got)
+	if got, _ := rootCmd.ValidArgsFunction(rootCmd, []string{"cli/tool@v1.0.0", "sharkdp/bat"}, ""); len(got) != 0 {
+		t.Fatalf("install completion after every Package = %v, want no completions", got)
+	}
+	if got, _ := listCmd.ValidArgsFunction(listCmd, []string{"cli/tool"}, ""); len(got) != 0 {
+		t.Fatalf("list completion after an argument = %v, want no completions", got)
+	}
+	for _, complete := range []cobra.CompletionFunc{completeRepoArg, completeRepoArgs} {
+		for _, flag := range []string{"owner", "repo", "url"} {
+			cmd := newCmd()
+			if err := cmd.Flags().Set(flag, "x"); err != nil {
+				t.Fatalf("set %s flag: %v", flag, err)
+			}
+			if got, _ := complete(cmd, nil, ""); len(got) != 0 {
+				t.Fatalf("completion with --%s = %v, want no completions", flag, got)
+			}
 		}
 	}
 }

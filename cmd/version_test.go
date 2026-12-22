@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
@@ -176,7 +178,7 @@ func TestRootUnknownCommandKeepsSuggestions(t *testing.T) {
 	}
 }
 
-func TestRootRejectsMultipleRepositoryArguments(t *testing.T) {
+func TestListRejectsMultipleRepositoryArguments(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	useTestCommandDeps(t, nil)
 	newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
@@ -184,9 +186,76 @@ func TestRootRejectsMultipleRepositoryArguments(t *testing.T) {
 		return nil, nil
 	}
 
-	_, err := executeRoot(t, "cli/tool", "cli/other")
+	_, err := executeRoot(t, "list", "cli/tool", "cli/other")
 	if err == nil || !strings.Contains(err.Error(), "accepts at most one repository argument, received 2") {
-		t.Fatalf("getRelease cli/tool cli/other error = %v, want argument count error", err)
+		t.Fatalf("getRelease list cli/tool cli/other error = %v, want argument count error", err)
+	}
+}
+
+// TestInstallOfSeveralRepositoriesTakesOnlyFlagsForAll checks every install
+// flag against an install of several repositories: one that names a single
+// repository or describes a single Install is refused, and one that applies
+// to every repository is taken. A new flag has to say which it is.
+func TestInstallOfSeveralRepositoriesTakesOnlyFlagsForAll(t *testing.T) {
+	t.Parallel()
+
+	refused := []string{"tag", "url", "owner", "repo", "install-as", "binary"}
+	taken := []string{"host", "download-only", "format", "cooldown"}
+	flags := &cobra.Command{}
+	addInstallFlags(flags)
+	flags.Flags().VisitAll(func(f *pflag.Flag) {
+		t.Run(f.Name, func(t *testing.T) {
+			t.Parallel()
+
+			cmd := &cobra.Command{}
+			addInstallFlags(cmd)
+			// Any value will do: giving the flag at all is what counts.
+			if err := cmd.Flags().Set(f.Name, f.DefValue); err != nil {
+				t.Fatalf("set --%s: %v", f.Name, err)
+			}
+
+			if err := validateInstallArgs(cmd, []string{"cli/tool"}); err != nil {
+				t.Errorf("one repository with --%s: error = %v, want none", f.Name, err)
+			}
+			err := validateInstallArgs(cmd, []string{"cli/tool", "cli/other"})
+			switch {
+			case slices.Contains(refused, f.Name):
+				if want := "--" + f.Name + " cannot be used with more than one repository"; err == nil || err.Error() != want {
+					t.Errorf("several repositories with --%s: error = %v, want %q", f.Name, err, want)
+				}
+			case slices.Contains(taken, f.Name):
+				if err != nil {
+					t.Errorf("several repositories with --%s: error = %v, want none", f.Name, err)
+				}
+			default:
+				t.Errorf("say whether an install of several repositories takes --%s", f.Name)
+			}
+		})
+	})
+}
+
+func TestRootRefusesFlagsForOneRepositoryWithSeveral(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "tag shorthand", args: []string{"cli/tool", "cli/other", "-t", "v1.0.0"}, wantErr: "--tag cannot be used with more than one repository"},
+		{name: "binary", args: []string{"cli/tool", "--binary", "tool", "cli/other"}, wantErr: "--binary cannot be used with more than one repository"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			useTestCommandDeps(t, nil)
+			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
+				t.Fatal("refused flags must be refused before creating a GitHub client")
+				return nil, nil
+			}
+
+			if _, err := executeRoot(t, tt.args...); err == nil || err.Error() != tt.wantErr {
+				t.Fatalf("getRelease %v error = %v, want %q", tt.args, err, tt.wantErr)
+			}
+		})
 	}
 }
 

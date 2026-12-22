@@ -757,6 +757,107 @@ func TestInstallStopsOnACancelledPrompt(t *testing.T) {
 	}
 }
 
+func TestInstallAll(t *testing.T) {
+	t.Parallel()
+
+	// want is one expected Outcome.
+	type want struct {
+		label string
+		kind  Kind
+		to    string
+		err   string
+	}
+	f := newFixture(t)
+	f.serve("cli/tool", release("tool", "v2.0.0", 30), release("tool", "v1.0.0", 90))
+	f.serve("cli/other", release("other", "v3.0.0", 30))
+	f.github.failing["cli/failing"] = errors.New("boom")
+
+	outcomes, err := f.manager().InstallAll([]github.RepoRef{
+		{Host: "github.com", Owner: "cli", Repo: "tool", Tag: "v1.0.0"},
+		{Host: "github.com", Owner: "cli", Repo: "failing"},
+		{Host: "github.com", Owner: "cli", Repo: "other"},
+	}, InstallOptions{})
+	if err != nil {
+		t.Fatalf("InstallAll() error: %v", err)
+	}
+
+	var got []want
+	for _, o := range outcomes {
+		w := want{label: o.Label(), kind: o.Kind, to: tagOf(o.Release)}
+		if o.Err != nil {
+			w.err = o.Err.Error()
+		}
+		got = append(got, w)
+	}
+	wantOutcomes := []want{
+		{label: "cli/tool", kind: Installed, to: "v1.0.0"},
+		{label: "cli/failing", kind: Failed, err: "boom"},
+		{label: "cli/other", kind: Installed, to: "v3.0.0"},
+	}
+	if !slices.Equal(got, wantOutcomes) {
+		t.Fatalf("InstallAll() Outcomes =\n%+v\nwant\n%+v", got, wantOutcomes)
+	}
+	var recorded []string
+	for _, pkg := range f.recorded() {
+		recorded = append(recorded, pkg.Label()+"@"+pkg.Tag)
+	}
+	if want := []string{"cli/tool@v1.0.0", "cli/other@v3.0.0"}; !slices.Equal(recorded, want) {
+		t.Errorf("History holds %v, want %v", recorded, want)
+	}
+
+	// Each repository is announced and finished before the next starts.
+	var reported []string
+	for _, e := range f.events {
+		switch e.Kind {
+		case EventStarted:
+			reported = append(reported, "started "+e.Label())
+		case EventFinished:
+			reported = append(reported, fmt.Sprintf("finished %s %s", e.Outcome.Label(), e.Outcome.Kind))
+		}
+	}
+	wantReported := []string{
+		"started cli/tool", "finished cli/tool installed",
+		"started cli/failing", "finished cli/failing failed",
+		"started cli/other", "finished cli/other installed",
+	}
+	if !slices.Equal(reported, wantReported) {
+		t.Errorf("events =\n%v\nwant\n%v", reported, wantReported)
+	}
+}
+
+func TestInstallAllStopsOnACancelledPrompt(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.serve("cli/first", release("first", "v2.0.0", 30))
+	for _, repo := range []string{"second", "third"} {
+		// Two equally good Assets force a prompt.
+		f.serve("cli/"+repo, github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{
+			{Name: repo + "_linux_amd64.tar.gz"},
+			{Name: repo + "-extended_linux_amd64.tar.gz"},
+		}})
+	}
+	f.prompts.err = selector.ErrCancelled
+
+	var refs []github.RepoRef
+	for _, repo := range []string{"first", "second", "third"} {
+		refs = append(refs, github.RepoRef{Host: "github.com", Owner: "cli", Repo: repo})
+	}
+	outcomes, err := f.manager().InstallAll(refs, InstallOptions{})
+	if !errors.Is(err, selector.ErrCancelled) {
+		t.Fatalf("InstallAll() error = %v, want selector.ErrCancelled", err)
+	}
+	if len(outcomes) != 1 || outcomes[0].Label() != "cli/first" || outcomes[0].Kind != Installed {
+		t.Errorf("InstallAll() Outcomes = %+v, want only cli/first, installed before the prompt", outcomes)
+	}
+	if want := []string{"latest cli/first", "download first_linux_amd64", "latest cli/second"}; !slices.Equal(f.github.calls, want) {
+		t.Errorf("GitHub calls = %v, want %v: nothing after the cancelled prompt", f.github.calls, want)
+	}
+	if recorded := f.recorded(); len(recorded) != 1 || recorded[0].Label() != "cli/first" {
+		t.Errorf("History = %+v, want only cli/first", recorded)
+	}
+}
+
 func TestInstallReportsEachStepAsItHappens(t *testing.T) {
 	t.Parallel()
 
