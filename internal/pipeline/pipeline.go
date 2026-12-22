@@ -187,9 +187,9 @@ type Request struct {
 	// is at and the Asset chosen has the name it recorded, GitHub must still
 	// report the Digest it recorded.
 	Package *history.Package
-	// Upgrade is the Package being upgraded, or nil for a new install. Its
-	// recorded Binaries are replaced in place.
-	Upgrade *history.Package
+	// Upgrade makes the run an Upgrade of Package, whose recorded Binaries
+	// are replaced in place, rather than a new install. It needs Package.
+	Upgrade bool
 	// AssetPattern is a glob the user gave to name the Asset. It stands in
 	// for the platform match, and the Package records it as its Asset
 	// pattern. Empty chooses by the platform and the Asset pattern of
@@ -253,9 +253,9 @@ type Result struct {
 // Run installs req's Package from req.Release, stopping after req.Until.
 func (p Pipeline) Run(req Request) (Result, error) {
 	var result Result
-	if req.Upgrade != nil {
+	if req.Upgrade {
 		// History is a plain file, so what it records is not trusted.
-		for _, bin := range req.Upgrade.Binaries {
+		for _, bin := range req.Package.Binaries {
 			if err := bin.CheckInstallPath(); err != nil {
 				return result, err
 			}
@@ -314,8 +314,8 @@ func (p Pipeline) Run(req Request) (Result, error) {
 		return result, err
 	}
 	var placements []placement
-	if req.Upgrade != nil {
-		placements, err = mapRecorded(*req.Upgrade, req.Release, asset, s, found)
+	if req.Upgrade {
+		placements, err = mapRecorded(*req.Package, req.Release, asset, s, found)
 	} else {
 		placements, err = p.chooseNew(req, asset, s, found)
 	}
@@ -324,7 +324,7 @@ func (p Pipeline) Run(req Request) (Result, error) {
 	}
 
 	installer := p.Installer
-	if req.Upgrade != nil {
+	if req.Upgrade {
 		installer = install.ForInstalled(installer)
 	}
 	for _, pl := range placements {

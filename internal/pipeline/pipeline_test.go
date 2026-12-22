@@ -900,7 +900,7 @@ func TestRunRefusesAnAssetReplacedSinceItWasInstalled(t *testing.T) {
 // Release with the given Assets.
 func (f *fixture) upgradeRequest(pkg history.Package, assets ...github.Asset) Request {
 	req := f.request(assets...)
-	req.Package, req.Upgrade = &pkg, &pkg
+	req.Package, req.Upgrade = &pkg, true
 	req.OS, req.Arch = pkg.OS, pkg.Arch
 	return req
 }

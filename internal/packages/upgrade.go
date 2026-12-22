@@ -76,7 +76,7 @@ func (m *Manager) upgrade(o *Outcome, pkg history.Package, opts UpgradeOptions) 
 		OS:      pkg.OS,
 		Arch:    pkg.Arch,
 		Package: &pkg,
-		Upgrade: &pkg,
+		Upgrade: true,
 	}
 	o.Kind = Upgraded
 	if opts.DryRun {
