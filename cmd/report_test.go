@@ -57,9 +57,10 @@ func TestReporterWritesARunAsText(t *testing.T) {
 		}
 		return packages.Event{Kind: packages.EventFinished, Outcome: o}
 	}
+	asset := github.Asset{Name: "tool.tar.gz", Size: 2048, Digest: "sha256:ab12"}
 	downloaded := []packages.Event{
-		{Kind: packages.EventDownloading, Asset: github.Asset{Name: "tool.tar.gz"}},
-		{Kind: packages.EventDownloaded, Path: "/work/tool.tar.gz", Size: 2048},
+		{Kind: packages.EventDownloading, Asset: asset},
+		{Kind: packages.EventDownloaded, Asset: asset, Path: "/work/tool.tar.gz", Size: 2048},
 		{Kind: packages.EventExtracted, Path: "/work/extracted"},
 	}
 	installing := packages.Event{Kind: packages.EventInstalling, Binary: binary}
@@ -103,6 +104,34 @@ func TestReporterWritesARunAsText(t *testing.T) {
 📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
 `,
 			wantErr: "⚠️ Note: /bin/old from the previous cli/tool install (v1.0.0) is no longer tracked; it was left in place\n",
+		},
+		{
+			name:    "Install of an Asset GitHub reports no Digest for",
+			opening: installOpening,
+			events: []packages.Event{
+				stepsTo(release, "", nil)[2],
+				{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool", Size: 2048}, AssetChoice: packages.OnlyMatch},
+				{Kind: packages.EventDownloading, Asset: github.Asset{Name: "tool", Size: 2048}},
+				{Kind: packages.EventDownloaded, Asset: github.Asset{Name: "tool", Size: 2048}, Path: "/work/tool", Size: 2048},
+				installing, removed, outcome(packages.Installed, func(o *packages.Outcome) { o.Binaries = []history.Binary{binary} }),
+			},
+			want: `🔄 Installing cli/tool v1.2.3
+  Downloading tool...
+  Installing tool -> /bin/tool
+📦 Installed cli/tool v1.2.3 -> /bin/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔄 Installing cli/tool v1.2.3
+  Release: Tool 1.2.3 (v1.2.3)
+  -> tool (2.0 KB, auto-selected, single match)
+  Downloading tool...
+  Downloaded 2.0 KB
+  tool has no Digest, so the download was not checked
+  Installing tool -> /bin/tool
+  Removed download directory /work
+📦 Installed cli/tool v1.2.3 -> /bin/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
 		},
 		{
 			name:    "Upgrade to a Release named after its tag",
@@ -620,7 +649,7 @@ func TestReporterJSON(t *testing.T) {
 		Release:      &github.Release{TagName: "v1.5.0", Name: "Tool 1.5"},
 		RequestedTag: "1.5.0",
 		Skipped:      &packages.Skipped{Tag: "v2.0.0", AgeDays: 1, CooldownDays: 10},
-		Asset:        &github.Asset{Name: "tool_linux_amd64.tar.gz", DownloadURL: "https://example.invalid/tool.tar.gz", Size: 21},
+		Asset:        &github.Asset{Name: "tool_linux_amd64.tar.gz", DownloadURL: "https://example.invalid/tool.tar.gz", Size: 21, Digest: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"},
 		DownloadPath: "/work/tool_linux_amd64.tar.gz",
 		DownloadSize: 21,
 		ExtractDir:   "/work/extracted",
@@ -675,6 +704,7 @@ func TestReporterJSON(t *testing.T) {
       "url": "",
       "size": 21,
       "content_type": "",
+      "digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "download_count": 0,
       "created_at": "0001-01-01T00:00:00Z",
       "updated_at": "0001-01-01T00:00:00Z"

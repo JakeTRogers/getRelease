@@ -11,6 +11,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/pipeline"
 	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
@@ -342,6 +343,48 @@ func TestInstall(t *testing.T) {
 				}
 				if slices.Contains(f.github.calls, "download tool_linux_amd64") {
 					t.Errorf("GitHub calls = %v, want nothing downloaded", f.github.calls)
+				}
+			},
+		},
+		{
+			name: "reinstall of the Release recorded, whose Asset GitHub now reports another Digest for, fails",
+			setup: func(f *fixture) {
+				f.installed(seed{owner: "cli", repo: "tool", tag: "v2.0.0", digest: otherDigest})
+				rel := release("tool", "v2.0.0", 30)
+				rel.Assets[0].Digest = scriptDigest
+				f.serve("cli/tool", rel)
+			},
+			ref:          toolRef,
+			want:         Failed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				if !errors.Is(got.Err, pipeline.ErrAssetReplaced) || got.Asset == nil {
+					t.Errorf("Outcome Err = %v (Asset %+v), want the chosen Asset refused as replaced", got.Err, got.Asset)
+				}
+				if slices.Contains(f.github.calls, "download tool_linux_amd64") {
+					t.Errorf("GitHub calls = %v, want nothing downloaded", f.github.calls)
+				}
+				if pkg := f.recorded()[0]; pkg.Asset.Digest != otherDigest || !pkg.UpdatedAt.Equal(firstInstall) {
+					t.Errorf("recorded Package = %+v, want it left as the Install recorded it", pkg)
+				}
+			},
+		},
+		{
+			name: "reinstall of the Release recorded, with the Digest recorded",
+			setup: func(f *fixture) {
+				f.installed(seed{owner: "cli", repo: "tool", tag: "v2.0.0", digest: scriptDigest})
+				rel := release("tool", "v2.0.0", 30)
+				rel.Assets[0].Digest = scriptDigest
+				f.serve("cli/tool", rel)
+			},
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, _ Outcome) {
+				if pkg := f.recorded()[0]; pkg.Asset.Digest != scriptDigest || !pkg.UpdatedAt.Equal(testNow) {
+					t.Errorf("recorded Package = %+v, want it installed again with its Digest", pkg)
 				}
 			},
 		},
@@ -746,7 +789,9 @@ func TestInstallReportsEachStepAsItHappens(t *testing.T) {
 			return e.Asset.Name == archive.Name && e.Asset.Size == 2048 && e.AssetChoice == OnlyMatch
 		}},
 		{EventDownloading, func(e Event) bool { return e.Asset.Name == archive.Name }},
-		{EventDownloaded, func(e Event) bool { return e.Path == got.DownloadPath && e.Size == got.DownloadSize && e.Size > 0 }},
+		{EventDownloaded, func(e Event) bool {
+			return e.Asset == archive && e.Path == got.DownloadPath && e.Size == got.DownloadSize && e.Size > 0
+		}},
 		{EventExtracted, func(e Event) bool { return e.Path == filepath.Join(workDir, "extracted") }},
 		{EventInstalling, func(e Event) bool {
 			return e.Binary == history.Binary{Name: "tool", InstalledAs: "tool", InstallPath: filepath.Join(f.binDir, "tool")}

@@ -84,6 +84,7 @@ func (m *Manager) upgrade(o *Outcome, pkg history.Package, opts UpgradeOptions) 
 		Release: resolution.Release,
 		OS:      pkg.OS,
 		Arch:    pkg.Arch,
+		Package: &pkg,
 		Upgrade: &pkg,
 	}
 	o.Kind = Upgraded

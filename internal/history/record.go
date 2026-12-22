@@ -106,6 +106,10 @@ type Package struct {
 type AssetInfo struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
+	// Digest is the Asset's Digest as GitHub reported it at the Install;
+	// empty when GitHub reported none, or for a Package recorded before
+	// History kept Digests.
+	Digest string `json:"digest,omitempty"`
 }
 
 // GenerateID returns an 8-character random hex string using crypto/rand.

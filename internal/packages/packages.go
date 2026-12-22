@@ -159,11 +159,14 @@ func (m *Manager) source(host string) (Client, resolve.Resolver, error) {
 	return client, resolve.New(client, m.policy), nil
 }
 
-// packageOf returns the Package that owner/repo on host has in History, if
-// it has one.
-func (m *Manager) packageOf(host, owner, repo string) (history.Package, bool) {
+// packageOf returns the Package that owner/repo on host has in History, or
+// nil when it has none.
+func (m *Manager) packageOf(host, owner, repo string) *history.Package {
 	pkg, err := m.history.Resolve(history.Target{Host: host, Owner: owner, Repo: repo})
-	return pkg, err == nil
+	if err != nil {
+		return nil
+	}
+	return &pkg
 }
 
 // reportRelease notes in o the Release that Release resolution chose, and

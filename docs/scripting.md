@@ -28,7 +28,7 @@ Text output is for people: it has emoji in it, in a pipe too, and its wording ca
 | --- | --- |
 | `getRelease owner/repo`, `getRelease upgrade` | An array of [outcomes](#outcomes) |
 | `getRelease list` | An array of releases, or of assets when you name a tag, with the fields GitHub gives them |
-| `getRelease history list` | An array of packages, as history records them |
+| `getRelease history list` | An array of packages, as history records them. Each one's `asset` has its [`digest`](installing.md#what-happens-to-the-download), unless history has none |
 | `getRelease uninstall` | [What happened](#uninstall) to each binary and to the package |
 | `getRelease relocate` | [What happened](#relocation) to each binary |
 | `getRelease config show` | Every setting |
@@ -60,7 +60,7 @@ If an install or an upgrade fails, the array is still printed, with the failure 
 | `blockedByCooldown` | How many newer releases the cooldown kept out, when that's the reason |
 | `error` | What went wrong, when the outcome is `failed` |
 | `cooldown` | Set when a [fallback release](cooldown.md#when-the-latest-release-is-too-new) was used: the cooldown in `days`, the `skippedTag` that was too new, and its age in `skippedAgeDays` |
-| `asset` | The asset that was picked, with the fields GitHub gives it |
+| `asset` | The asset that was picked, with the fields GitHub gives it. Its [`digest`](installing.md#what-happens-to-the-download) is left out when GitHub reports none |
 | `downloadPath`, `downloadSize`, `extractDir` | Where the asset was downloaded, its size in bytes, and where it was unpacked |
 | `downloadRemoved` | `true` once the download has been deleted after the install |
 | `binaries` | The `name`, `installedAs` and `installPath` of each binary that was installed or upgraded |
@@ -104,6 +104,7 @@ If an install or an upgrade fails, the array is still printed, with the failure 
       "url": "https://api.github.com/repos/JakeTRogers/timeBuddy/releases/assets/1",
       "size": 1048576,
       "content_type": "application/gzip",
+      "digest": "sha256:5b1c3e5ad6b8e2f0b8f7a43b4a2b0d8e1c9f7e6d5c4b3a29181716151413121f",
       "download_count": 42,
       "created_at": "2026-05-01T12:00:00Z",
       "updated_at": "2026-05-01T12:00:00Z"

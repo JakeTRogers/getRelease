@@ -113,6 +113,9 @@ func TestVerboseInstall(t *testing.T) {
 			if want := "\n  Release: v2.0.0\n  -> tool_linux_amd64 (0 B, auto-selected, single match)\n"; !strings.Contains(out, want) {
 				t.Errorf("stdout =\n%s\nwant it to hold %s", out, want)
 			}
+			if want := "\n  tool_linux_amd64 has no Digest, so the download was not checked\n"; !strings.Contains(out, want) {
+				t.Errorf("stdout =\n%s\nwant it to hold %s", out, want)
+			}
 			if tt.want == nil && errOut != "" {
 				t.Errorf("stderr = %q, want no log record", errOut)
 			}

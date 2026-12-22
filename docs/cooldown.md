@@ -24,6 +24,21 @@ There's no fallback. If the release is too new, the install fails, and the error
 
 Swapping a file on an old release is a common way to tamper with it. So getRelease also checks when the asset itself was uploaded. If that's inside the cooldown, the asset is refused, even when the release is old enough.
 
+## When a file changed after you installed it
+
+History keeps the [digest](installing.md#what-happens-to-the-download) of the file each package was installed from. When you install the same release again and getRelease picks a file with the same name, GitHub must still report that digest. If it reports another one, or none, the file was replaced after you installed it, however long ago that was. The install is refused, with `--download-only` too, and nothing is downloaded. The error shows both digests and when the new file was uploaded.
+
+Neither `--cooldown 0` nor a trusted owner skips this. To accept the new file, forget the package and install it again:
+
+```sh
+getRelease history remove sharkdp/bat
+getRelease sharkdp/bat@v0.27.0
+```
+
+`history remove` forgets the package's pin level too, so pin it again if it had one.
+
+A package installed before getRelease kept digests has none in history. Nothing is compared until its next install or upgrade records one.
+
 ## Change the cooldown
 
 ```sh

@@ -26,6 +26,13 @@ var firstInstall = time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)
 
 const script = "#!/bin/sh\nexit 0\n"
 
+// scriptDigest is the Digest of script, and otherDigest one that no content
+// in these tests has.
+const (
+	scriptDigest = "sha256:306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb"
+	otherDigest  = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+)
+
 func clock() time.Time { return testNow }
 
 func daysAgo(days int) time.Time {
@@ -241,6 +248,8 @@ type seed struct {
 	missing bool
 	// installPath overrides where the Binary is recorded.
 	installPath string
+	// digest is the Digest recorded for the Asset; empty means none.
+	digest string
 }
 
 // installed records s in History as installed from the raw Asset named after
@@ -272,7 +281,7 @@ func (f *fixture) installed(s seed) history.Package {
 		Owner:    s.owner,
 		Repo:     s.repo,
 		Tag:      s.tag,
-		Asset:    history.AssetInfo{Name: asset, URL: "https://example.invalid/" + s.tag + "/" + asset},
+		Asset:    history.AssetInfo{Name: asset, URL: "https://example.invalid/" + s.tag + "/" + asset, Digest: s.digest},
 		Binaries: []history.Binary{{Name: asset, InstalledAs: s.repo, InstallPath: path}},
 		OS:       "linux",
 		Arch:     "amd64",

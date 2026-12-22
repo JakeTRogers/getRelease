@@ -289,6 +289,8 @@ func TestVerboseLeavesJSONAlone(t *testing.T) {
 func TestFailedInstallSaysWhereTheDownloadIs(t *testing.T) {
 	tests := []struct {
 		name string
+		// digest is the Digest GitHub reports for the Asset; empty means none.
+		digest string
 		// download is what downloading the Asset does.
 		download func(t *testing.T, destPath string) (int64, error)
 		wantErr  string
@@ -301,6 +303,15 @@ func TestFailedInstallSaysWhereTheDownloadIs(t *testing.T) {
 				return 4, os.WriteFile(destPath, []byte("text"), 0o644)
 			},
 			wantErr:  "does not look like an executable",
+			wantKept: 1,
+		},
+		{
+			name:   "a download that does not match its Digest",
+			digest: "sha256:" + strings.Repeat("0", 64),
+			download: func(t *testing.T, destPath string) (int64, error) {
+				return writeDownloadedBinary(t, destPath), nil
+			},
+			wantErr:  "does not match its Digest",
 			wantKept: 1,
 		},
 		{
@@ -324,6 +335,14 @@ func TestFailedInstallSaysWhereTheDownloadIs(t *testing.T) {
 			t.Helper()
 			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 			client := latestV2Client(t)
+			latest := client.getLatestRelease
+			client.getLatestRelease = func(owner, repo string) (*github.Release, error) {
+				rel, err := latest(owner, repo)
+				if err == nil {
+					rel.Assets[0].Digest = tt.digest
+				}
+				return rel, err
+			}
 			client.downloadAsset = func(_ github.Asset, destPath string) (int64, error) { return tt.download(t, destPath) }
 			useTestCommandDeps(t, client)
 			downloadDir = t.TempDir()

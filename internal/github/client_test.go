@@ -68,8 +68,12 @@ func TestClient_GetLatestRelease(t *testing.T) {
 		"assets": [{
 			"name": "app_linux_amd64.tar.gz",
 			"size": 1024,
+			"digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
 			"created_at": "2026-05-01T10:05:00Z",
 			"updated_at": "2026-06-15T08:30:00Z"
+		}, {
+			"name": "app_darwin_arm64.tar.gz",
+			"digest": null
 		}]
 	}`
 
@@ -93,8 +97,8 @@ func TestClient_GetLatestRelease(t *testing.T) {
 	if got.TagName != "v3.0.0" {
 		t.Errorf("GetLatestRelease().TagName = %q, want %q", got.TagName, "v3.0.0")
 	}
-	if len(got.Assets) != 1 {
-		t.Fatalf("GetLatestRelease() returned %d assets, want 1", len(got.Assets))
+	if len(got.Assets) != 2 {
+		t.Fatalf("GetLatestRelease() returned %d assets, want 2", len(got.Assets))
 	}
 	if got.PublishedAt.IsZero() {
 		t.Error("GetLatestRelease().PublishedAt is zero, want decoded timestamp")
@@ -105,6 +109,13 @@ func TestClient_GetLatestRelease(t *testing.T) {
 	}
 	if want := time.Date(2026, time.June, 15, 8, 30, 0, 0, time.UTC); !asset.UpdatedAt.Equal(want) {
 		t.Errorf("asset UpdatedAt = %v, want %v", asset.UpdatedAt, want)
+	}
+	if want := "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"; asset.Digest != want {
+		t.Errorf("asset Digest = %q, want %q", asset.Digest, want)
+	}
+	// GitHub reports null for an Asset uploaded before it computed Digests.
+	if old := got.Assets[1]; old.Digest != "" {
+		t.Errorf("Digest of an Asset GitHub reports null for = %q, want none", old.Digest)
 	}
 }
 

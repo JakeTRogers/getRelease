@@ -94,7 +94,7 @@ To see more, add one of these to an install or an upgrade:
 
 | Flag | What it adds |
 | --- | --- |
-| `-v` | The details of each step: the pin level, the tag that's used when the one you asked for isn't found, the release's name and tag, the asset with its size and how it was picked, the size of the download, where it was unpacked, and the directory that was deleted afterwards. With `upgrade --dry-run`, the download URL too |
+| `-v` | The details of each step: the pin level, the tag that's used when the one you asked for isn't found, the release's name and tag, the asset with its size and how it was picked, the size of the download, a note when the asset has no [digest](#what-happens-to-the-download) to check it against, where it was unpacked, and the directory that was deleted afterwards. With `upgrade --dry-run`, the download URL too |
 | `-vv` | All of that, and the debug log. A warning is then a record in that log instead of a `⚠️ Warning:` line |
 
 Every command marks the lines that say what it did. In a terminal they're also in color, from your terminal's theme: green for something that worked, blue for what's starting or what a dry run would do, yellow for a warning or something left out, and red for a failure. A line marked `✓` has no color, since there's nothing to act on.
@@ -102,6 +102,10 @@ Every command marks the lines that say what it did. In a terminal they're also i
 There's no color when you send the output to a file or another program, when `NO_COLOR` is set, or when `TERM` is `dumb`. The emoji are always printed.
 
 ## What happens to the download
+
+GitHub reports a **digest** for each file in a release: the SHA-256 of its contents. getRelease checks every download against it, with `--download-only` too. If they don't match, the file is refused before it's unpacked, and nothing is installed. Files uploaded before June 2025 have no digest. getRelease installs them unchecked, and `-v` says so.
+
+History keeps the digest of the file each package was installed from, so a file that's [replaced after you installed it](cooldown.md#when-a-file-changed-after-you-installed-it) is refused too.
 
 After an install or upgrade, the download is deleted once the binaries are in place and history is saved. It's kept when you use `--download-only`, when the install fails, or when history can't be saved. A run that fails says where it is:
 

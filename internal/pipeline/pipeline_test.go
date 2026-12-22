@@ -24,6 +24,13 @@ var testNow = time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
 
 const script = "#!/bin/sh\nexit 0\n"
 
+// scriptDigest is the Digest of script, and otherDigest one that no content
+// in these tests has.
+const (
+	scriptDigest = "sha256:306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb"
+	otherDigest  = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+)
+
 var errCancelled = errors.New("cancelled")
 
 // fakeClient serves each Asset's content by name and counts downloads.
@@ -218,8 +225,10 @@ func TestRunInstallsAsset(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		asset         string
+		name  string
+		asset string
+		// digest is the Digest GitHub reports for the Asset; empty means none.
+		digest        string
 		content       func(t *testing.T) []byte
 		wantExtracted bool
 		wantBinaries  []history.Binary
@@ -227,6 +236,7 @@ func TestRunInstallsAsset(t *testing.T) {
 		{
 			name:         "raw Asset is the Binary",
 			asset:        "tool_linux_amd64",
+			digest:       scriptDigest,
 			content:      func(*testing.T) []byte { return []byte(script) },
 			wantBinaries: []history.Binary{{Name: "tool_linux_amd64", InstalledAs: "tool", InstallPath: "bin/tool"}},
 		},
@@ -252,7 +262,7 @@ func TestRunInstallsAsset(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t, map[string][]byte{tt.asset: tt.content(t)})
-			asset := github.Asset{Name: tt.asset, DownloadURL: "https://example.invalid/" + tt.asset}
+			asset := github.Asset{Name: tt.asset, DownloadURL: "https://example.invalid/" + tt.asset, Digest: tt.digest}
 			got, err := f.pipeline.Run(f.request(asset))
 			if err != nil {
 				t.Fatalf("Run() error: %v", err)
@@ -282,7 +292,7 @@ func TestRunInstallsAsset(t *testing.T) {
 				Owner:    "cli",
 				Repo:     "tool",
 				Tag:      "v2.0.0",
-				Asset:    history.AssetInfo{Name: tt.asset, URL: asset.DownloadURL},
+				Asset:    history.AssetInfo{Name: tt.asset, URL: asset.DownloadURL, Digest: tt.digest},
 				Binaries: want,
 				OS:       "linux",
 				Arch:     "amd64",
@@ -391,6 +401,88 @@ func TestRunKeepsDownloadWhenRecordingFails(t *testing.T) {
 		if !exists(path) {
 			t.Errorf("%s missing after the failure to record the Install, want it kept for recovery", path)
 		}
+	}
+}
+
+func TestRunChecksTheDownloadAgainstItsDigest(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		asset   github.Asset
+		content func(t *testing.T) []byte
+		until   Until
+		wantErr error
+		// wantInErr are what the refusal names.
+		wantInErr []string
+	}{
+		{
+			name:    "matching Digest is installed",
+			asset:   github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+			content: rawScript,
+		},
+		{
+			name:    "Asset without a Digest is installed unchecked",
+			asset:   github.Asset{Name: "tool_linux_amd64"},
+			content: rawScript,
+		},
+		{
+			name:      "another Digest is refused",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: otherDigest},
+			content:   rawScript,
+			wantErr:   ErrDigestMismatch,
+			wantInErr: []string{"tool_linux_amd64", otherDigest, scriptDigest},
+		},
+		{
+			name:      "archive with another Digest is refused before it is extracted",
+			asset:     github.Asset{Name: "tool_linux_amd64.tar.gz", Digest: otherDigest},
+			content:   archiveWith("tool"),
+			wantErr:   ErrDigestMismatch,
+			wantInErr: []string{"tool_linux_amd64.tar.gz", otherDigest},
+		},
+		{
+			name:      "download only is refused too",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: otherDigest},
+			content:   rawScript,
+			until:     Downloaded,
+			wantErr:   ErrDigestMismatch,
+			wantInErr: []string{otherDigest, scriptDigest},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t, map[string][]byte{tt.asset.Name: tt.content(t)})
+			f.pipeline.AutoExtract = true
+			req := f.request(tt.asset)
+			req.Until = tt.until
+
+			got, err := f.pipeline.Run(req)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Run() error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == nil {
+				if len(f.installer.targets) != 1 || len(f.history.installs) != 1 {
+					t.Errorf("installed %v, recorded %v; want the Asset installed and recorded", f.installer.targets, f.history.installs)
+				}
+				return
+			}
+			for _, want := range tt.wantInErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Run() error = %q, want it to name %s", err, want)
+				}
+			}
+			if got.DownloadRemoved || got.DownloadPath == "" || !exists(got.DownloadPath) {
+				t.Errorf("Run() DownloadPath = %q (removed %v), want the refused download kept", got.DownloadPath, got.DownloadRemoved)
+			}
+			if got.ExtractDir != "" || exists(filepath.Join(got.WorkDir, extractedDirName)) {
+				t.Errorf("Run() ExtractDir = %q, want the refused download left unextracted", got.ExtractDir)
+			}
+			if len(f.installer.targets) != 0 || len(f.history.installs) != 0 {
+				t.Errorf("installed %v, recorded %v; want nothing after the refusal", f.installer.targets, f.history.installs)
+			}
+		})
 	}
 }
 
@@ -533,6 +625,116 @@ func TestRunRefusesAssetInsideCooldown(t *testing.T) {
 				t.Fatalf("Run() error = %v, want refusal %v", err, tt.wantErr)
 			}
 			if tt.wantErr && (len(f.client.downloads) != 0 || len(f.installer.targets) != 0 || len(f.history.installs) != 0) {
+				t.Errorf("downloaded %v, installed %v, recorded %v; want nothing after the refusal", f.client.downloads, f.installer.targets, f.history.installs)
+			}
+		})
+	}
+}
+
+func TestRunRefusesAnAssetReplacedSinceItWasInstalled(t *testing.T) {
+	t.Parallel()
+
+	uploaded := time.Date(2026, time.June, 30, 10, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name string
+		// recorded is the Package History has for cli/tool, installed from
+		// tool_linux_amd64 of v2.0.0, the Release requested, when it had
+		// otherDigest; nil means none.
+		recorded func(pkg *history.Package)
+		// asset is the one Asset of v2.0.0 that GitHub now reports, whose
+		// content has scriptDigest.
+		asset   github.Asset
+		trusted bool
+		until   Until
+		// wantInErr are what the refusal names; none means it installs.
+		wantInErr []string
+	}{
+		{
+			// The fixture's Cooldown is off, as --cooldown 0 leaves it.
+			name:      "another Digest for the Asset installed is refused",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, UpdatedAt: uploaded},
+			wantInErr: []string{"tool_linux_amd64", "v2.0.0", otherDigest, scriptDigest, "2026-06-30 10:00 UTC", "getRelease history remove cli/tool"},
+		},
+		{
+			name:      "the upload time falls back to when the Asset was created",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, CreatedAt: uploaded},
+			wantInErr: []string{"2026-06-30 10:00 UTC"},
+		},
+		{
+			name:      "an Asset GitHub now reports no Digest for is refused",
+			asset:     github.Asset{Name: "tool_linux_amd64"},
+			wantInErr: []string{otherDigest, "GitHub now reports none", "an unknown time"},
+		},
+		{
+			name:      "a Trusted owner is refused too",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, UpdatedAt: uploaded},
+			trusted:   true,
+			wantInErr: []string{otherDigest},
+		},
+		{
+			name:      "a download only is refused too",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, UpdatedAt: uploaded},
+			until:     Downloaded,
+			wantInErr: []string{otherDigest},
+		},
+		{
+			name:     "the Digest recorded is installed",
+			recorded: func(pkg *history.Package) { pkg.Asset.Digest = scriptDigest },
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+		},
+		{
+			name:     "a Package recorded without a Digest compares nothing",
+			recorded: func(pkg *history.Package) { pkg.Asset.Digest = "" },
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+		},
+		{
+			name:     "a Package at another Release compares nothing",
+			recorded: func(pkg *history.Package) { pkg.Tag = "v1.0.0" },
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+		},
+		{
+			name:     "a Package installed from another Asset compares nothing",
+			recorded: func(pkg *history.Package) { pkg.Asset.Name = "tool-musl_linux_amd64" },
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t, map[string][]byte{"tool_linux_amd64": []byte(script)})
+			if tt.trusted {
+				f.pipeline.Cooldown.Days = 10
+				f.pipeline.Cooldown.TrustedOwners = []resolve.TrustedOwner{{Host: "github.com", Owner: "cli"}}
+			}
+			pkg := history.Package{
+				ID: "rec1", Owner: "cli", Repo: "tool", Tag: "v2.0.0",
+				Asset:    history.AssetInfo{Name: "tool_linux_amd64", Digest: otherDigest},
+				Binaries: []history.Binary{{Name: "tool_linux_amd64", InstalledAs: "tool", InstallPath: filepath.Join(f.dir, "bin", "tool")}},
+				OS:       "linux", Arch: "amd64",
+			}
+			if tt.recorded != nil {
+				tt.recorded(&pkg)
+			}
+			req := f.request(tt.asset)
+			req.Package, req.Until = &pkg, tt.until
+
+			_, err := f.pipeline.Run(req)
+			if len(tt.wantInErr) == 0 {
+				if err != nil || len(f.history.installs) != 1 {
+					t.Fatalf("Run() error = %v, recorded %v; want the Asset installed", err, f.history.installs)
+				}
+				return
+			}
+			if !errors.Is(err, ErrAssetReplaced) {
+				t.Fatalf("Run() error = %v, want %v", err, ErrAssetReplaced)
+			}
+			for _, want := range tt.wantInErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Run() error = %q, want it to name %s", err, want)
+				}
+			}
+			if len(f.client.downloads) != 0 || len(f.installer.targets) != 0 || len(f.history.installs) != 0 {
 				t.Errorf("downloaded %v, installed %v, recorded %v; want nothing after the refusal", f.client.downloads, f.installer.targets, f.history.installs)
 			}
 		})

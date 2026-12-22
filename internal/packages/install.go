@@ -35,18 +35,18 @@ type InstallOptions struct {
 // by the Pin level, which the Package keeps either way.
 func (m *Manager) Install(ref github.RepoRef, opts InstallOptions) (Outcome, error) {
 	o := Outcome{Host: history.EffectiveHost(ref.Host), Owner: ref.Owner, Repo: ref.Repo, RequestedTag: ref.Tag}
-	// The zero Package, which has no Pin level, stands for a repository with
-	// no Package in History.
-	pkg, _ := m.packageOf(o.Host, ref.Owner, ref.Repo)
-	o.From = pkg.Tag
+	pkg := m.packageOf(o.Host, ref.Owner, ref.Repo)
+	if pkg != nil {
+		o.From = pkg.Tag
+	}
 	m.emit(Event{Kind: EventStarted, Host: o.Host, Owner: o.Owner, Repo: o.Repo, From: o.From, RequestedTag: o.RequestedTag})
 	err := m.install(&o, ref, pkg, opts)
 	return m.finish(o, err)
 }
 
 // install does the work of Install, filling in o as it goes. pkg is the
-// Package that ref's repository has in History, if any.
-func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg history.Package, opts InstallOptions) error {
+// Package that ref's repository has in History, or nil when it has none.
+func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg *history.Package, opts InstallOptions) error {
 	client, resolver, err := m.source(ref.Host)
 	if err != nil {
 		return err
@@ -55,8 +55,8 @@ func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg history.Package, o
 	switch {
 	case ref.Tag != "":
 		resolution, err = resolver.Tag(ref.Host, ref.Owner, ref.Repo, ref.Tag)
-	case pkg.PinLevel != history.PinNone:
-		resolution, err = m.withinPin(resolver, pkg)
+	case pkg != nil && pkg.PinLevel != history.PinNone:
+		resolution, err = m.withinPin(resolver, *pkg)
 	default:
 		resolution, err = resolver.Latest(ref.Host, ref.Owner, ref.Repo)
 	}
@@ -74,6 +74,7 @@ func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg history.Package, o
 		Release:     resolution.Release,
 		OS:          m.os,
 		Arch:        m.arch,
+		Package:     pkg,
 		InstallAs:   opts.InstallAs,
 		BinaryGlobs: opts.BinaryGlobs,
 	}

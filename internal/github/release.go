@@ -31,9 +31,13 @@ type Asset struct {
 	// APIURL is the REST API endpoint for the asset, which
 	// Client.DownloadAsset downloads through, with the token, when the asset
 	// needs it: private-repo assets are only served through the API.
-	APIURL        string    `json:"url"`
-	Size          int64     `json:"size"`
-	ContentType   string    `json:"content_type"`
+	APIURL      string `json:"url"`
+	Size        int64  `json:"size"`
+	ContentType string `json:"content_type"`
+	// Digest is the Asset's Digest as GitHub reports it, "sha256:<hex>".
+	// It is empty, and left out of JSON, for an Asset GitHub reports null
+	// for: one uploaded before GitHub computed Digests.
+	Digest        string    `json:"digest,omitempty"`
 	DownloadCount int       `json:"download_count"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`

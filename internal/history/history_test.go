@@ -85,12 +85,12 @@ func TestRecordInstall(t *testing.T) {
 			history: []Package{existing},
 			install: Install{
 				Owner: "Acme", Repo: "Tool", Tag: "v1.1.0", OS: "darwin", Arch: "arm64",
-				Asset:    AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new"},
+				Asset:    AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new", Digest: "sha256:ab12"},
 				Binaries: newBinaries,
 			},
 			want: []Package{{
 				ID: "rec1", Owner: "Acme", Repo: "Tool", Tag: "v1.1.0", PinLevel: PinMinor,
-				Asset:    AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new"},
+				Asset:    AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new", Digest: "sha256:ab12"},
 				Binaries: newBinaries, OS: "darwin", Arch: "arm64",
 				InstalledAt: firstInstall, UpdatedAt: testNow,
 			}},
@@ -900,6 +900,16 @@ func TestOpen(t *testing.T) {
 			name: "invalid Pin level is cleared",
 			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r","pinLevel":"bogus"}]}`,
 			want: []Package{{ID: "1", Owner: "ok", Repo: "r"}},
+		},
+		{
+			name: "Asset with its Digest",
+			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r","asset":{"name":"r_linux_amd64","url":"https://u","digest":"sha256:ab12"}}]}`,
+			want: []Package{{ID: "1", Owner: "ok", Repo: "r", Asset: AssetInfo{Name: "r_linux_amd64", URL: "https://u", Digest: "sha256:ab12"}}},
+		},
+		{
+			name: "Asset recorded before Digests were",
+			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r","asset":{"name":"r_linux_amd64","url":"https://u"}}]}`,
+			want: []Package{{ID: "1", Owner: "ok", Repo: "r", Asset: AssetInfo{Name: "r_linux_amd64", URL: "https://u"}}},
 		},
 	}
 	for _, tt := range tests {

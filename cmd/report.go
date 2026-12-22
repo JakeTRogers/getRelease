@@ -109,6 +109,9 @@ func (r *reporter) event(e packages.Event) {
 		r.step("Downloading %s...", e.Asset.Name)
 	case packages.EventDownloaded:
 		r.detail("Downloaded %s", formatBytes(e.Size))
+		if e.Asset.Digest == "" {
+			r.detail("%s has no Digest, so the download was not checked", e.Asset.Name)
+		}
 	case packages.EventExtracted:
 		r.detail("Extracted to %s", e.Path)
 	case packages.EventInstalling:

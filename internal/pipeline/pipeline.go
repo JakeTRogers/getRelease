@@ -1,12 +1,13 @@
 // Package pipeline is the install pipeline that install and upgrade share.
-// Run chooses the Asset, checks it against the Cooldown, downloads it into a
-// work directory, extracts it, finds its Binaries, installs them, records
-// the install in History and removes the download. Install and upgrade
-// differ only in how the Binaries are chosen: a new install takes those its
-// globs match, or asks, and uses the Install-as name it was given; an upgrade
-// replaces the Binaries recorded for its Package. Run writes no output: it
-// reports each step to Progress as
-// it happens, and returns a Result.
+// Run chooses the Asset, checks it against the Digest History recorded for it
+// and against the Cooldown, downloads it into a work directory, checks the
+// download against the Asset's Digest, extracts it, finds its Binaries,
+// installs them, records the install in History and removes the download.
+// Install and upgrade differ only in how the Binaries are chosen: a new
+// install takes those its globs match, or asks, and uses the Install-as name
+// it was given; an upgrade replaces the Binaries recorded for its Package.
+// Run writes no output: it reports each step to Progress as it happens, and
+// returns a Result.
 package pipeline
 
 import (
@@ -47,6 +48,14 @@ var (
 	// ErrRecordedBinaryMissing: the new Release has no file for a Binary
 	// recorded for the Package being upgraded.
 	ErrRecordedBinaryMissing = errors.New("missing recorded binaries")
+	// ErrDigestMismatch: the download does not have the Digest GitHub
+	// reports for its Asset. The download is kept.
+	ErrDigestMismatch = errors.New("does not match its Digest")
+	// ErrAssetReplaced: GitHub no longer reports the Digest History recorded
+	// for the Asset the Package was installed from, so the file was replaced
+	// after the Install. Unlike the Cooldown, neither a Cooldown of 0 nor a
+	// Trusted owner skips it.
+	ErrAssetReplaced = errors.New("was replaced after it was installed")
 )
 
 // Client downloads Assets from the Package's Host.
@@ -159,6 +168,10 @@ type Request struct {
 	// OS and Arch are the platform the Asset must match.
 	OS   string
 	Arch string
+	// Package is the repository's Package in History, or nil when it has
+	// none. When Release is the one it is at and the Asset chosen has the name
+	// it recorded, GitHub must still report the Digest it recorded.
+	Package *history.Package
 	// Upgrade is the Package being upgraded, or nil for a new install. Its
 	// recorded Asset name is chosen first when the Release still has it, and
 	// its recorded Binaries are replaced in place.
@@ -239,6 +252,9 @@ func (p Pipeline) Run(req Request) (Result, error) {
 	}
 	result.Asset, result.AssetChoice = asset, choice
 	p.report(Step{Kind: StepAsset, Asset: asset, AssetChoice: choice})
+	if err := checkRecordedDigest(req.Package, req.Release, asset); err != nil {
+		return result, err
+	}
 	if err := p.Cooldown.CheckAsset(req.Host, req.Owner, req.Release, asset); err != nil {
 		return result, err
 	}
@@ -349,7 +365,7 @@ func (p Pipeline) record(req Request, asset github.Asset, result *Result) error 
 		Owner:    req.Owner,
 		Repo:     req.Repo,
 		Tag:      req.Release.TagName,
-		Asset:    history.AssetInfo{Name: asset.Name, URL: asset.DownloadURL},
+		Asset:    history.AssetInfo{Name: asset.Name, URL: asset.DownloadURL, Digest: asset.Digest},
 		Binaries: result.Binaries,
 		OS:       req.OS,
 		Arch:     req.Arch,
