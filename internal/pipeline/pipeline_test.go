@@ -675,7 +675,7 @@ func TestRunChoosesAsset(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t, nil)
-			f.pipeline.Libc, f.pipeline.Rosetta = tt.libc, tt.rosetta
+			f.pipeline.System = platform.System{Libc: tt.libc, Rosetta: tt.rosetta}
 			f.chooser.asset, f.chooser.assetErr = tt.chooserPicks, tt.chooserErr
 			var chosen []Step
 			f.pipeline.Progress = func(s Step) {

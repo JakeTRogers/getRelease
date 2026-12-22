@@ -8,6 +8,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 // newManager builds the module that performs Installs and Upgrades for cmd,
@@ -21,8 +22,7 @@ func newManager(cmd *cobra.Command, cfg *config.Config, h *history.History, even
 		Prompts:   promptChooser{},
 		Installer: newBinaryInstaller(config.InstallCommand.In(cfg)),
 		Path:      systemPath(),
-		Libc:      systemLibc(),
-		Rosetta:   systemRosetta(),
+		System:    platform.System{Libc: systemLibc(), Rosetta: systemRosetta()},
 		History:   h,
 		Now:       time.Now,
 		Config: packages.Config{

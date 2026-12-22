@@ -211,11 +211,8 @@ func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePat
 type Prefs struct {
 	OS   string
 	Arch string
-	// Libc is the C library of the system the Asset is for.
-	Libc Libc
-	// Rosetta is set when Rosetta 2 is installed, so that a Mac with Apple
-	// silicon can run an Asset built for amd64.
-	Rosetta         bool
+	// System is what is known of the machine the Asset is for.
+	System
 	Formats         []string
 	ExcludePatterns []string
 	// Pattern is the Asset pattern: a given one decides, and a derived one

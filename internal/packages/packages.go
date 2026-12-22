@@ -74,13 +74,9 @@ type Deps struct {
 	Installer install.Installer
 	// Path is the PATH that the Binaries put on disk are looked up on.
 	Path lookup.Path
-	// Libc is the C library that the Binaries put on disk run with. On Linux
-	// with musl, neither an Install nor an Upgrade chooses an Asset built for
-	// glibc.
-	Libc platform.Libc
-	// Rosetta is set when Rosetta 2 is installed. A Mac with Apple silicon
-	// then takes an Asset built for amd64 when no other Asset matches it.
-	Rosetta bool
+	// System is what is known of the machine the Binaries put on disk run
+	// on. An Upgrade chooses its Asset for it as an Install does.
+	System platform.System
 	// History is the opened History the Manager reads Packages from and
 	// records them in.
 	History *history.History
@@ -134,8 +130,7 @@ func New(d Deps) *Manager {
 		InstallDir:      d.Config.InstallDir,
 		Formats:         d.Config.Formats,
 		ExcludePatterns: d.Config.ExcludePatterns,
-		Libc:            d.Libc,
-		Rosetta:         d.Rosetta,
+		System:          d.System,
 		KeepDownloads:   d.Config.KeepDownloads,
 		AutoExtract:     d.Config.AutoExtract,
 		Progress: func(s pipeline.Step) {

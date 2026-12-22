@@ -104,12 +104,8 @@ type Pipeline struct {
 	// ExcludePatterns are glob patterns of Asset names never to choose, unless
 	// the user gives an Asset pattern that names one.
 	ExcludePatterns []string
-	// Libc is the C library of the system the Binaries run on. On Linux with
-	// musl, an Asset built for glibc is never chosen.
-	Libc platform.Libc
-	// Rosetta is set when Rosetta 2 is installed, so that a Mac with Apple
-	// silicon takes an Asset built for amd64 when no other Asset matches it.
-	Rosetta bool
+	// System is what is known of the machine the Binaries run on.
+	System platform.System
 	// KeepDownloads keeps the work directory after a successful install.
 	KeepDownloads bool
 	// AutoExtract extracts an archive Asset when Until is Downloaded.
@@ -403,8 +399,7 @@ func (p Pipeline) chooseAsset(req Request, pattern platform.AssetPattern) (chose
 	prefs := platform.Prefs{
 		OS:              req.OS,
 		Arch:            req.Arch,
-		Libc:            p.Libc,
-		Rosetta:         p.Rosetta,
+		System:          p.System,
 		Formats:         p.Formats,
 		ExcludePatterns: p.ExcludePatterns,
 		Pattern:         pattern,

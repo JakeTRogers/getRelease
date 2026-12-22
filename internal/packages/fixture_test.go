@@ -221,7 +221,7 @@ func (f *fixture) manager() *Manager {
 		Prompts:   f.prompts,
 		Installer: copyInstaller{},
 		Path:      lookuptest.Path(f.path...),
-		Rosetta:   f.rosetta,
+		System:    platform.System{Rosetta: f.rosetta},
 		History:   f.history,
 		Now:       clock,
 		Config:    f.cfg,
