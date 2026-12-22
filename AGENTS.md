@@ -2,7 +2,7 @@
 
 ## Conventions
 
-- A cancelled prompt returns `selector.ErrCancelled` up the stack; `reportError` in `cmd/root.go` maps it to exit status 2 and every other error to 1.
+- A cancelled prompt returns `selector.ErrCancelled` up the stack; `reportError` in `cmd/root.go` maps it to exit status 2, `errWouldUpgrade` (`upgrade --dry-run --exit-code` finding an upgrade) to 3, and every other error to 1.
 - `cmd` tests fake the GitHub client, prompts, sudo, `PATH`, terminals, and config by swapping the package-level seams in `cmd/deps.go` through `useTestCommandDeps`. Config becomes a file of the test's own with no `GETRELEASE_*` environment over it; give it values with `setConfig`, or with `writeConfigFile` when the file must hold what `config set` would not write. Only the test of the `openConfig` seam itself sets `GETRELEASE_*`. Those tests mutate globals, so they run serially. Other tests are table-driven with `t.Parallel()`, using `httptest.Server` for GitHub API calls.
 - A config key is declared once, in the table in `internal/config/table.go`, and read with that declaration, as in `config.Cooldown.In(cfg)`. Viper is imported only inside `internal/config`.
 - A status line's marker and its color are declared once, in the table in `internal/status/status.go`, and printed with that declaration, as in `printStatus(w, status.PinChanged, ...)`.

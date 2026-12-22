@@ -59,6 +59,14 @@ automatically, with a prompt when several match equally well.`,
 // exitCancelled is the exit status when the user cancels an interactive prompt.
 const exitCancelled = 2
 
+// exitWouldUpgrade is the exit status of upgrade --dry-run --exit-code when a
+// Package would upgrade.
+const exitWouldUpgrade = 3
+
+// errWouldUpgrade ends upgrade --dry-run --exit-code when a Package would
+// upgrade. It is not a failure, so reportError prints nothing for it.
+var errWouldUpgrade = errors.New("a Package would upgrade")
+
 // Execute adds all child commands to the root command and sets flags appropriately.
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
@@ -67,11 +75,15 @@ func Execute() {
 }
 
 // reportError prints err for the user and returns the process exit status:
-// exitCancelled, printing nothing, when the user cancelled a prompt, and 1
-// otherwise. A rate limit error is printed without its wrapping context.
+// exitCancelled, printing nothing, when the user cancelled a prompt,
+// exitWouldUpgrade, printing nothing, for errWouldUpgrade, and 1 otherwise. A
+// rate limit error is printed without its wrapping context.
 func reportError(w io.Writer, err error) int {
 	if errors.Is(err, selector.ErrCancelled) {
 		return exitCancelled
+	}
+	if errors.Is(err, errWouldUpgrade) {
+		return exitWouldUpgrade
 	}
 	if rateLimitErr, ok := errors.AsType[*github.RateLimitError](err); ok {
 		err = rateLimitErr

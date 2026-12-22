@@ -7,6 +7,9 @@
 | `0` | It worked |
 | `1` | Something failed |
 | `2` | You cancelled a prompt, for example with Ctrl-C |
+| `3` | [`upgrade --dry-run --exit-code`](upgrades.md#check-for-upgrades-in-a-script) found a package it would upgrade |
+
+When more than one applies, `2` wins over `1`, and `1` over `3`.
 
 ## Prompts
 

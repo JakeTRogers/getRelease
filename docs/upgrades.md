@@ -28,6 +28,23 @@ Name a package by one of its binaries, by `owner/repo` or by `host/owner/repo`. 
 - A package is refused if its recorded path isn't absolute or doesn't end in a valid file name.
 - An upgrade prints the same notes as an install when a binary's name [runs another file, or none](installing.md#when-another-file-runs-or-none). `upgrade --all` names each directory that isn't on your `PATH` only once.
 
+### Check for upgrades in a script
+
+Add `--exit-code` to a dry run, and it exits with status 3 when it would upgrade a package, as `git diff --exit-code` does when it finds a difference. A cron job or a CI check can then test the [exit status](scripting.md#exit-status) instead of reading JSON:
+
+```sh
+getRelease upgrade --all --dry-run --exit-code >/dev/null
+case $? in
+  0) echo "Nothing to upgrade" ;;
+  3) echo "Upgrades are waiting" ;;
+  *) echo "The check failed" >&2 ;;
+esac
+```
+
+- It works with `upgrade <name>` too, and needs `--dry-run`. It changes nothing but the exit status: what's printed, as text or as JSON, stays the same.
+- A failure still exits with status 1, and a cancelled prompt with 2, even if a package would be upgraded.
+- Without `--exit-code`, a dry run exits with 0 whether or not it would upgrade anything.
+
 ## Pin a package
 
 A pin limits how far a package may be upgraded:
