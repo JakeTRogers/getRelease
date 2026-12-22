@@ -117,51 +117,11 @@ func TestDeriveAssetPattern(t *testing.T) {
 				t.Fatalf("DeriveAssetPattern(%q, %q) = %q, want %q", tt.asset, tt.tag, got, tt.want)
 			}
 			for _, name := range []string{tt.asset, tt.next} {
-				if !MatchesAssetPattern(name, got) {
-					t.Errorf("MatchesAssetPattern(%q, %q) = false, want the pattern to match it", name, got)
+				if !MatchesGlob(name, got) {
+					t.Errorf("MatchesGlob(%q, %q) = false, want the pattern to match it", name, got)
 				}
 			}
 		})
-	}
-}
-
-func TestMatchesAssetPattern(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		asset   string
-		pattern string
-		want    bool
-	}{
-		{name: "glob", asset: "rg-14.1.1-x86_64-unknown-linux-musl.tar.gz", pattern: "*-musl.tar.gz", want: true},
-		{name: "ignoring case", asset: "lazygit_0.44.1_Linux_x86_64.tar.gz", pattern: "LAZYGIT_*_linux_X86_64.TAR.GZ", want: true},
-		{name: "a whole name only", asset: "tool-musl.tar.gz.sha256", pattern: "*-musl.tar.gz", want: false},
-		{name: "malformed glob matches nothing", asset: "[", pattern: "[", want: false},
-		{name: "escaped metacharacter matches only itself", asset: "toolx", pattern: "tool[*]", want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := MatchesAssetPattern(tt.asset, tt.pattern); got != tt.want {
-				t.Errorf("MatchesAssetPattern(%q, %q) = %v, want %v", tt.asset, tt.pattern, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestCheckAssetPattern(t *testing.T) {
-	t.Parallel()
-
-	for _, glob := range []string{"*-musl.tar.gz", "tool_[0-9]*", "a]b"} {
-		if err := CheckAssetPattern(glob); err != nil {
-			t.Errorf("CheckAssetPattern(%q) = %v, want nil", glob, err)
-		}
-	}
-	for _, glob := range []string{"[", "tool[0-9", "tool\\"} {
-		if err := CheckAssetPattern(glob); err == nil {
-			t.Errorf("CheckAssetPattern(%q) = nil, want it refused", glob)
-		}
 	}
 }
 
@@ -498,7 +458,7 @@ func TestDerivedAssetPatternPicksWhatTheRankingPicks(t *testing.T) {
 				if upgrade := ChooseAsset(assetsOf(tt.new), tt.new.tag, prefs); picked(upgrade) != tt.upgraded[i] {
 					t.Errorf("Upgrade by %q picked %q among %v, want %q", prefs.Pattern.Glob, picked(upgrade), upgrade.Candidates, tt.upgraded[i])
 				}
-				if switched := !MatchesAssetPattern(tt.upgraded[i], prefs.Pattern.Glob); switched != tt.switched[i] {
+				if switched := !MatchesGlob(tt.upgraded[i], prefs.Pattern.Glob); switched != tt.switched[i] {
 					t.Errorf("pattern %q matches %s: %v, want %v", prefs.Pattern.Glob, tt.upgraded[i], !switched, !tt.switched[i])
 				}
 			})

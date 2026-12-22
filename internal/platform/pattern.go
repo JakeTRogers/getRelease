@@ -1,9 +1,6 @@
 package platform
 
-import (
-	"path/filepath"
-	"strings"
-)
+import "strings"
 
 // literalMeta maps each byte that filepath.Match gives a meaning to the
 // character class that matches it literally on every operating system: a
@@ -75,20 +72,6 @@ func boundary(name string, i, beyond int) bool {
 		return false
 	}
 	return name[i] != '.' || beyond < 0 || beyond >= len(name) || !isDigit(name[beyond])
-}
-
-// MatchesAssetPattern reports whether the Asset named name matches the Asset
-// pattern glob, ignoring case, as an exclude pattern matches. A malformed
-// glob matches nothing.
-func MatchesAssetPattern(name, glob string) bool {
-	matched, _ := filepath.Match(strings.ToLower(glob), strings.ToLower(name))
-	return matched
-}
-
-// CheckAssetPattern returns filepath.ErrBadPattern when glob is malformed.
-func CheckAssetPattern(glob string) error {
-	_, err := filepath.Match(glob, "")
-	return err
 }
 
 // asciiLower returns s with its ASCII letters in lower case and every other

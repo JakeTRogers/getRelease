@@ -57,13 +57,7 @@ func ShouldSkipAsset(name string) bool {
 
 // MatchesExcludePattern returns true if the asset name matches any of the provided glob patterns.
 func MatchesExcludePattern(name string, patterns []string) bool {
-	lower := strings.ToLower(name)
-	for _, pattern := range patterns {
-		if matched, _ := filepath.Match(strings.ToLower(pattern), lower); matched {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(patterns, func(pattern string) bool { return MatchesGlob(name, pattern) })
 }
 
 // ContainsKeyword checks if the asset name (lowered) contains any of the keywords.
@@ -331,7 +325,7 @@ func ChooseAsset(assets []github.Asset, tag string, prefs Prefs) Choice {
 func settleTie(choice Choice, tied []github.Asset, tag, glob string) Choice {
 	var matched, sameKind []github.Asset
 	for _, a := range tied {
-		if !MatchesAssetPattern(a.Name, glob) {
+		if !MatchesGlob(a.Name, glob) {
 			continue
 		}
 		matched = append(matched, a)
@@ -418,7 +412,7 @@ func tied(candidates []github.Asset, compare func(a, b string) int) []github.Ass
 func matchGivenPattern(assets []github.Asset, glob string) []github.Asset {
 	var matched []github.Asset
 	for _, a := range assets {
-		if ShouldSkipAsset(a.Name) || !MatchesAssetPattern(a.Name, glob) {
+		if ShouldSkipAsset(a.Name) || !MatchesGlob(a.Name, glob) {
 			continue
 		}
 		matched = append(matched, a)

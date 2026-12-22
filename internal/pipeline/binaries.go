@@ -75,7 +75,7 @@ func checkBinaryGlobs(globs []string) error {
 		if glob == "" {
 			return fmt.Errorf("%w %q: empty", ErrInvalidBinaryGlob, glob)
 		}
-		if _, err := filepath.Match(glob, ""); err != nil {
+		if err := platform.CheckGlob(glob); err != nil {
 			return fmt.Errorf("%w %q: %w", ErrInvalidBinaryGlob, glob, err)
 		}
 	}
@@ -94,7 +94,7 @@ func matchBinaries(globs []string, assetName string, found []string) ([]string, 
 		names[i] = filepath.Base(bin)
 		chose := false
 		for j, glob := range globs {
-			if ok, _ := filepath.Match(strings.ToLower(glob), strings.ToLower(names[i])); ok {
+			if platform.MatchesGlob(names[i], glob) {
 				matched[j], chose = true, true
 			}
 		}

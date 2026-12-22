@@ -275,7 +275,7 @@ func (p Pipeline) Run(req Request) (Result, error) {
 	}
 	pattern := req.assetPattern()
 	if pattern.Given {
-		if err := platform.CheckAssetPattern(pattern.Glob); err != nil {
+		if err := platform.CheckGlob(pattern.Glob); err != nil {
 			return result, fmt.Errorf("%w %q: %w", ErrInvalidAssetPattern, pattern.Glob, err)
 		}
 	}
@@ -286,7 +286,7 @@ func (p Pipeline) Run(req Request) (Result, error) {
 	}
 	asset := c.asset
 	result.Asset, result.AssetChoice = asset, c.choice
-	if !pattern.Given && pattern.Glob != "" && !platform.MatchesAssetPattern(asset.Name, pattern.Glob) {
+	if !pattern.Given && pattern.Glob != "" && !platform.MatchesGlob(asset.Name, pattern.Glob) {
 		result.UnmatchedPattern = pattern.Glob
 	}
 	// An Asset that a given Asset pattern names is the user's choice, not a
