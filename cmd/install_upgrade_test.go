@@ -374,6 +374,70 @@ func TestInstallSaysWhatItInstallsBeforeItAsksForAPassword(t *testing.T) {
 	}
 }
 
+// TestInstallChoosesBinariesWithoutAPrompt checks that --binary, given once or
+// more, chooses which Binaries of an archive an install puts on disk without
+// asking, and that the install fails, naming the Binaries found, when a glob
+// matches none of them. The archive holds tool-v2/tool and tool-v2/toolctl.
+func TestInstallChoosesBinariesWithoutAPrompt(t *testing.T) {
+	tests := []struct {
+		name string
+		// globs are the --binary values, in order.
+		globs []string
+		// want are the Install-as names of the Binaries installed.
+		want    []string
+		wantErr string
+	}{
+		{name: "one glob", globs: []string{"toolctl"}, want: []string{"toolctl"}},
+		{name: "repeated", globs: []string{"tool", "toolctl"}, want: []string{"tool", "toolctl"}},
+		{name: "every Binary", globs: []string{"*"}, want: []string{"tool", "toolctl"}},
+		{
+			name: "glob that matches no Binary", globs: []string{"tool", "toolx"},
+			wantErr: `no matching binaries for --binary "toolx" in tool_linux_amd64.tar.gz; found: tool, toolctl`,
+		},
+		{name: "comma inside a glob", globs: []string{"tool,toolctl"}, wantErr: `for --binary "tool,toolctl" in`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+			useTestCommandDeps(t, &fakeReleaseClient{
+				getLatestRelease: func(_, _ string) (*github.Release, error) {
+					return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64.tar.gz"}}}, nil
+				},
+				downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
+					return writeDownloadedArchive(t, destPath, "tool-v2/tool", "tool-v2/toolctl"), nil
+				},
+			})
+			confirmAction = func(prompt string, _ bool) (bool, error) {
+				t.Errorf("asked %q, want no prompt", prompt)
+				return true, nil
+			}
+			selectItems = func(_ []string, prompt string) (int, error) {
+				t.Errorf("asked %q, want no prompt", prompt)
+				return 0, nil
+			}
+			binDir := filepath.Join(t.TempDir(), "bin")
+			setTestConfig(t, t.TempDir(), binDir)
+
+			args := []string{"cli/tool"}
+			for _, glob := range tt.globs {
+				args = append(args, "--binary", glob)
+			}
+			_, err := executeRoot(t, args...)
+			if (err != nil) != (tt.wantErr != "") || (err != nil && !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("getRelease %q error = %v, want %q", args, err, tt.wantErr)
+			}
+			var installed []string
+			entries, _ := os.ReadDir(binDir)
+			for _, entry := range entries {
+				installed = append(installed, entry.Name())
+			}
+			if !slices.Equal(installed, tt.want) {
+				t.Errorf("installed %v, want %v", installed, tt.want)
+			}
+		})
+	}
+}
+
 // TestUpgradeEndToEnd is the smoke test of upgrade: the Target flags choose
 // the Package, --cooldown reaches the Cooldown, the configured token reaches
 // the GitHub client, and the Outcome is printed as JSON.

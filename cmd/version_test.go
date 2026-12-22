@@ -44,7 +44,15 @@ func executeRoot(t *testing.T, args ...string) (string, error) {
 		rootCmd.SetOut(nil)
 		rootCmd.Flags().VisitAll(func(f *pflag.Flag) {
 			if f.Changed {
-				if err := f.Value.Set(f.DefValue); err != nil {
+				// Setting a repeatable flag adds to its values, so it is
+				// emptied instead: none of them has a default.
+				var err error
+				if values, ok := f.Value.(pflag.SliceValue); ok {
+					err = values.Replace(nil)
+				} else {
+					err = f.Value.Set(f.DefValue)
+				}
+				if err != nil {
 					t.Errorf("reset --%s: %v", f.Name, err)
 				}
 				f.Changed = false

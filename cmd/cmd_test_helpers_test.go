@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"io"
@@ -385,6 +388,32 @@ func writeDownloadedBinary(t *testing.T, destPath string) int64 {
 		t.Fatalf("write downloaded binary: %v", err)
 	}
 	return int64(len(data))
+}
+
+// writeDownloadedArchive writes a .tar.gz to destPath that holds an executable
+// script at each of paths, and returns its size.
+func writeDownloadedArchive(t *testing.T, destPath string, paths ...string) int64 {
+	t.Helper()
+
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	script := []byte("#!/bin/sh\necho test\n")
+	for _, path := range paths {
+		if err := tw.WriteHeader(&tar.Header{Name: path, Mode: 0o755, Size: int64(len(script))}); err != nil {
+			t.Fatalf("write archive header: %v", err)
+		}
+		if _, err := tw.Write(script); err != nil {
+			t.Fatalf("write archive entry: %v", err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatalf("close archive: %v", err)
+	}
+	if err := os.WriteFile(destPath, buf.Bytes(), 0o644); err != nil {
+		t.Fatalf("write downloaded archive: %v", err)
+	}
+	return int64(buf.Len())
 }
 
 func historyPathForTest(t *testing.T) string {

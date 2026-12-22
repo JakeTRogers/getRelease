@@ -676,12 +676,15 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 	tests := []struct {
 		name         string
 		archive      []string
+		globs        []string
 		installAs    string
 		choose       func(found []string) []string
 		wantAsked    []string
 		wantBinaries []history.Binary
 		wantErr      error
-		wantNoFetch  bool
+		// wantErrText is part of the error's message.
+		wantErrText string
+		wantNoFetch bool
 	}{
 		{
 			name:         "every Binary when the chooser takes all",
@@ -716,6 +719,72 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 			wantErr:     ErrInvalidInstallAs,
 			wantNoFetch: true,
 		},
+		{
+			name:         "Binary a glob names, without asking",
+			archive:      []string{"tool", "toolctl"},
+			globs:        []string{"toolctl"},
+			wantBinaries: []history.Binary{{Name: "toolctl", InstalledAs: "toolctl", InstallPath: "bin/toolctl"}},
+		},
+		{
+			name:         "every Binary for the glob *",
+			archive:      []string{"tool", "toolctl"},
+			globs:        []string{"*"},
+			wantBinaries: []history.Binary{{Name: "tool", InstalledAs: "tool", InstallPath: "bin/tool"}, {Name: "toolctl", InstalledAs: "toolctl", InstallPath: "bin/toolctl"}},
+		},
+		{
+			name:         "Binaries several globs name, each once",
+			archive:      []string{"tool", "toolctl", "other"},
+			globs:        []string{"tool", "tool*"},
+			wantBinaries: []history.Binary{{Name: "tool", InstalledAs: "tool", InstallPath: "bin/tool"}, {Name: "toolctl", InstalledAs: "toolctl", InstallPath: "bin/toolctl"}},
+		},
+		{
+			name:         "glob ignores case",
+			archive:      []string{"tool", "ToolCtl"},
+			globs:        []string{"toolctl"},
+			wantBinaries: []history.Binary{{Name: "ToolCtl", InstalledAs: "ToolCtl", InstallPath: "bin/ToolCtl"}},
+		},
+		{
+			name:         "glob matches the file name, whatever its directory",
+			archive:      []string{"tool-v2/tool", "tool-v2/toolctl"},
+			globs:        []string{"tool"},
+			wantBinaries: []history.Binary{{Name: "tool-v2/tool", InstalledAs: "tool", InstallPath: "bin/tool"}},
+		},
+		{
+			name:         "Install-as name for the one Binary a glob names",
+			archive:      []string{"tool", "toolctl"},
+			globs:        []string{"toolctl"},
+			installAs:    "ctl",
+			wantBinaries: []history.Binary{{Name: "toolctl", InstalledAs: "ctl", InstallPath: "bin/ctl"}},
+		},
+		{
+			name:      "Install-as name needs a glob that names exactly one Binary",
+			archive:   []string{"tool", "toolctl"},
+			globs:     []string{"tool*"},
+			installAs: "ctl",
+			wantErr:   ErrInstallAsNeedsOneBinary,
+		},
+		{
+			name:        "malformed glob refused before downloading",
+			archive:     []string{"tool"},
+			globs:       []string{"tool", "tool["},
+			wantErr:     ErrInvalidBinaryGlob,
+			wantErrText: `"tool["`,
+			wantNoFetch: true,
+		},
+		{
+			name:        "empty glob refused before downloading",
+			archive:     []string{"tool"},
+			globs:       []string{""},
+			wantErr:     ErrInvalidBinaryGlob,
+			wantNoFetch: true,
+		},
+		{
+			name:        "glob that matches no Binary fails, naming the Binaries found",
+			archive:     []string{"tool-v2/tool", "tool-v2/toolctl"},
+			globs:       []string{"tool", "toolx"},
+			wantErr:     ErrNoMatchingBinary,
+			wantErrText: `--binary "toolx" in tool_linux_amd64.tar.gz; found: tool, toolctl`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -725,6 +794,7 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 			f.chooser.binaries = tt.choose
 			req := f.request(github.Asset{Name: "tool_linux_amd64.tar.gz"})
 			req.InstallAs = tt.installAs
+			req.BinaryGlobs = tt.globs
 
 			got, err := f.pipeline.Run(req)
 			var asked []string
@@ -735,8 +805,8 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 				t.Errorf("chooser asked about %v, want %v", asked, tt.wantAsked)
 			}
 			if tt.wantErr != nil {
-				if !errors.Is(err, tt.wantErr) {
-					t.Fatalf("Run() error = %v, want %v", err, tt.wantErr)
+				if !errors.Is(err, tt.wantErr) || !strings.Contains(err.Error(), tt.wantErrText) {
+					t.Fatalf("Run() error = %v, want %v saying %q", err, tt.wantErr, tt.wantErrText)
 				}
 				if len(f.installer.targets) != 0 || (tt.wantNoFetch && len(f.client.downloads) != 0) {
 					t.Errorf("downloaded %v, installed %v; want nothing installed (downloaded: %v)", f.client.downloads, f.installer.targets, !tt.wantNoFetch)
@@ -752,6 +822,42 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 			}
 			if !slices.Equal(got.Binaries, want) || !slices.Equal(f.installer.targets, binaryPaths(want)) {
 				t.Errorf("Run() Binaries = %+v, installed %v; want %+v", got.Binaries, f.installer.targets, want)
+			}
+		})
+	}
+}
+
+// TestRunMatchesBinaryGlobsAgainstARawAsset checks that a raw Asset, which is
+// its own one Binary, is chosen by a glob only when the glob matches its name.
+func TestRunMatchesBinaryGlobsAgainstARawAsset(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		globs   []string
+		wantErr error
+	}{
+		{name: "glob that matches the Asset's name", globs: []string{"tool*"}},
+		{name: "glob that matches another name", globs: []string{"tool"}, wantErr: ErrNoMatchingBinary},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t, map[string][]byte{"tool_linux_amd64": []byte(script)})
+			req := f.request(github.Asset{Name: "tool_linux_amd64"})
+			req.BinaryGlobs = tt.globs
+
+			got, err := f.pipeline.Run(req)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Run() error = %v, want %v", err, tt.wantErr)
+			}
+			want := []string{filepath.Join(f.dir, "bin", "tool")}
+			if tt.wantErr != nil {
+				want = nil
+			}
+			if !slices.Equal(f.installer.targets, want) || !slices.Equal(binaryPaths(got.Binaries), want) {
+				t.Errorf("installed %v, Run() Binaries %+v; want %v", f.installer.targets, got.Binaries, want)
 			}
 		})
 	}

@@ -2,9 +2,10 @@
 // Run chooses the Asset, checks it against the Cooldown, downloads it into a
 // work directory, extracts it, finds its Binaries, installs them, records
 // the install in History and removes the download. Install and upgrade
-// differ only in how the Binaries are chosen: a new install asks, or uses
-// the Install-as name it was given; an upgrade replaces the Binaries recorded
-// for its Package. Run writes no output: it reports each step to Progress as
+// differ only in how the Binaries are chosen: a new install takes those its
+// globs match, or asks, and uses the Install-as name it was given; an upgrade
+// replaces the Binaries recorded for its Package. Run writes no output: it
+// reports each step to Progress as
 // it happens, and returns a Result.
 package pipeline
 
@@ -39,6 +40,10 @@ var (
 	// ErrInstallAsNeedsOneBinary: an Install-as name was given but more
 	// than one Binary was chosen.
 	ErrInstallAsNeedsOneBinary = errors.New("--install-as requires exactly one binary to install")
+	// ErrInvalidBinaryGlob: a Binary glob is empty or malformed.
+	ErrInvalidBinaryGlob = errors.New("invalid --binary glob")
+	// ErrNoMatchingBinary: a Binary glob matches no Binary in the Asset.
+	ErrNoMatchingBinary = errors.New("no matching binaries")
 	// ErrRecordedBinaryMissing: the new Release has no file for a Binary
 	// recorded for the Package being upgraded.
 	ErrRecordedBinaryMissing = errors.New("missing recorded binaries")
@@ -159,7 +164,13 @@ type Request struct {
 	// puts on disk; empty derives each name from its Binary. It is ignored
 	// unless Until is Installed.
 	InstallAs string
-	Until     Until
+	// BinaryGlobs choose, without asking, which Binaries a new install puts
+	// on disk: those whose file name in the Asset one of the globs matches,
+	// ignoring case. Run fails when a glob matches none. Empty asks the
+	// Chooser when there are several. It is ignored unless Until is
+	// Installed.
+	BinaryGlobs []string
+	Until       Until
 }
 
 // AssetChoice says how Run chose the Asset.
@@ -212,6 +223,11 @@ func (p Pipeline) Run(req Request) (Result, error) {
 			return result, fmt.Errorf("%w: %w", ErrInvalidInstallAs, err)
 		}
 		req.InstallAs = name
+	}
+	if req.Until == Installed {
+		if err := checkBinaryGlobs(req.BinaryGlobs); err != nil {
+			return result, err
+		}
 	}
 
 	asset, choice, err := p.chooseAsset(req)

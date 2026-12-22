@@ -43,13 +43,24 @@ The install fails if an archive holds a file that would land outside the directo
 
 getRelease asks whether to install all of them. Answer no to choose one.
 
+To choose without a prompt, as a script has to, name them with `--binary`:
+
+```sh
+getRelease astral-sh/uv --binary uv     # uv, but not uvx
+getRelease astral-sh/uv --binary '*'    # every binary
+```
+
+- `--binary` takes a glob. It matches each binary's file name, wherever the binary is in the archive, and ignores case. An asset that's a binary itself goes by its own name.
+- Repeat `--binary` to choose more. Each one has to match a binary. If one doesn't, the install fails and lists the binaries it found.
+- What you choose isn't remembered. An upgrade replaces the binaries you installed, and a binary that a later release adds is installed only when you install the package again.
+
 ## Install under another name
 
 ```sh
 getRelease sharkdp/bat --install-as bat-preview
 ```
 
-This works when exactly one binary is installed. Upgrades keep the name.
+This works when exactly one binary is installed. If the archive has several, choose one with [`--binary`](#archives-with-several-binaries). Upgrades keep the name.
 
 Without `--install-as`, a platform or version at the end of a binary's name is dropped: `shfmt_v3.10.0_linux_amd64` is installed as `shfmt`.
 

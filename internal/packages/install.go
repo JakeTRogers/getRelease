@@ -17,6 +17,11 @@ type InstallOptions struct {
 	// InstallAs is the Install-as name for the one Binary installed; empty
 	// derives each name from its Binary.
 	InstallAs string
+	// BinaryGlobs choose which Binaries to install without asking: those
+	// whose file name in the Asset one of the globs matches, ignoring case.
+	// Each glob must match at least one. Empty asks when the Asset holds
+	// several Binaries.
+	BinaryGlobs []string
 }
 
 // Install installs the repository ref names and records it as a Package.
@@ -62,14 +67,15 @@ func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg history.Package, o
 	m.reportRelease(o, resolution)
 
 	req := pipeline.Request{
-		Client:    client,
-		Host:      ref.Host,
-		Owner:     o.Owner,
-		Repo:      o.Repo,
-		Release:   resolution.Release,
-		OS:        m.os,
-		Arch:      m.arch,
-		InstallAs: opts.InstallAs,
+		Client:      client,
+		Host:        ref.Host,
+		Owner:       o.Owner,
+		Repo:        o.Repo,
+		Release:     resolution.Release,
+		OS:          m.os,
+		Arch:        m.arch,
+		InstallAs:   opts.InstallAs,
+		BinaryGlobs: opts.BinaryGlobs,
 	}
 	o.Kind = Installed
 	if opts.DownloadOnly {

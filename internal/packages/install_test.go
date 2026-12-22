@@ -69,7 +69,7 @@ func TestInstall(t *testing.T) {
 				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{archive}})
 			},
 			ref:     toolRef,
-			opts:    InstallOptions{DownloadOnly: true, InstallAs: "ignored when nothing is installed/"},
+			opts:    InstallOptions{DownloadOnly: true, InstallAs: "ignored when nothing is installed/", BinaryGlobs: []string{"ignored when nothing is installed["}},
 			want:    Downloaded,
 			wantTag: "v2.0.0",
 			check: func(t *testing.T, f *fixture, got Outcome) {
@@ -118,6 +118,24 @@ func TestInstall(t *testing.T) {
 				}
 				if got.DownloadRemoved || !exists(got.DownloadPath) || !exists(got.ExtractDir) {
 					t.Errorf("Outcome download removed %v, want %q and %q kept", got.DownloadRemoved, got.DownloadPath, got.ExtractDir)
+				}
+			},
+		},
+		{
+			name: "Binaries a glob names installed without asking",
+			setup: func(f *fixture) {
+				f.github.content[archive.Name] = tarGz(f.t, "tool-v2/tool", "tool-v2/toolctl")
+				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{archive}})
+			},
+			ref:          toolRef,
+			opts:         InstallOptions{BinaryGlobs: []string{"*ctl"}},
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				want := []history.Binary{{Name: "tool-v2/toolctl", InstalledAs: "toolctl", InstallPath: filepath.Join(f.binDir, "toolctl")}}
+				if !slices.Equal(got.Binaries, want) || len(f.prompts.asked) != 0 {
+					t.Errorf("Outcome Binaries = %+v after prompts %v, want %+v without asking", got.Binaries, f.prompts.asked, want)
 				}
 			},
 		},

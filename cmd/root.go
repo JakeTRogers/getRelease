@@ -112,6 +112,7 @@ func addInstallFlags(cmd *cobra.Command) {
 	addRepoFlags(cmd, "release tag (default: latest)")
 	cmd.Flags().BoolP("download-only", "d", false, "download without installing; archives are extracted unless autoExtract is false")
 	cmd.Flags().String("install-as", "", "override installed filename when exactly one binary is installed")
+	cmd.Flags().StringArray("binary", nil, "install, without a prompt, the binaries whose file name in the archive matches `glob`; repeat for more, '*' for all")
 	addFormatFlag(cmd, outputFormats)
 	addCooldownFlag(cmd)
 }
@@ -271,6 +272,7 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	format, _ := cmd.Flags().GetString("format")
 	downloadOnly, _ := cmd.Flags().GetBool("download-only")
 	installAs, _ := cmd.Flags().GetString("install-as")
+	binaryGlobs, _ := cmd.Flags().GetStringArray("binary")
 
 	// History is loaded before anything else, so a History that cannot be
 	// read stops the run before anything is downloaded.
@@ -294,7 +296,8 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		opening = downloadOpening
 	}
 	report := newReporter(cmd, format, opening)
-	outcome, err := newManager(cmd, cfg, h, report.event).Install(ref, packages.InstallOptions{DownloadOnly: downloadOnly, InstallAs: installAs})
+	opts := packages.InstallOptions{DownloadOnly: downloadOnly, InstallAs: installAs, BinaryGlobs: binaryGlobs}
+	outcome, err := newManager(cmd, cfg, h, report.event).Install(ref, opts)
 	if err != nil {
 		return err
 	}

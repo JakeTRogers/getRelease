@@ -16,7 +16,7 @@ When more than one applies, `2` wins over `1`, and `1` over `3`.
 getRelease can only ask questions on a terminal. Without one, these fail instead:
 
 - An install where several assets suit your system equally well. Change [`assetPreferences`](configuration.md#all-settings) so that one wins.
-- An install of an archive with several binaries.
+- An install of an archive with several binaries. Choose them with [`--binary`](installing.md#archives-with-several-binaries).
 - A binary name that several packages installed. Use `owner/repo`.
 - `history clear`, and `config reset` with no key. Add `--force`.
 
