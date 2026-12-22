@@ -70,7 +70,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	report := newReporter(cmd, format, upgradeOpening)
+	report := newReporter(cmd, format, upgradeWording)
 	report.dryRun = dryRun
 
 	if all {
@@ -78,7 +78,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		report.all = upgradeAll
+		report.several = true
 		outcomes, err := newManager(cmd, cfg, h, report.event).UpgradeAll(opts)
 		if err != nil {
 			// The user cancelled a prompt: nothing more is reported.

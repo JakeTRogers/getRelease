@@ -359,14 +359,12 @@ func runRoot(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	opening, all := installOpening, installAll
+	words := installWording
 	if downloadOnly {
-		opening, all = downloadOpening, downloadAll
+		words = downloadWording
 	}
-	report := newReporter(cmd, format, opening)
-	if len(refs) > 1 {
-		report.all = all
-	}
+	report := newReporter(cmd, format, words)
+	report.several = len(refs) > 1
 	opts := packages.InstallOptions{DownloadOnly: downloadOnly, InstallAs: installAs, BinaryGlobs: binaryGlobs, AssetPattern: assetPattern}
 	outcomes, err := newManager(cmd, cfg, h, report.event).InstallAll(refs, opts)
 	if err != nil {

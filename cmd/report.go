@@ -22,17 +22,17 @@ type reporter struct {
 	liveReport
 	// errOut is where failures and notes go.
 	errOut io.Writer
-	// opening words the line that opens the Install or Upgrade.
-	opening openingLine
+	// words word what the command does to each Package.
+	words wording
 	// dryRun leaves the opening line out, since a dry run starts nothing.
 	dryRun bool
 	// verbose adds the details of each step.
 	verbose bool
-	// all words a run over several Packages, which upgrade --all and an install
-	// of several repositories set: Packages are set apart and summed up at the
-	// end, and a failed one is reported as it happens, since the run goes on to
-	// the next.
-	all *batch
+	// several is set for a run over several Packages, as upgrade --all and an
+	// install of several repositories are: Packages are set apart and summed
+	// up at the end, and a failed one is reported as it happens, since the run
+	// goes on to the next.
+	several bool
 	// lookupNotes words what keeps Binaries from being run by name.
 	lookupNotes lookupNotes
 
@@ -54,44 +54,56 @@ const (
 	severalLines
 )
 
-// newReporter returns a reporter writing to cmd's output in format.
-func newReporter(cmd *cobra.Command, format string, opening openingLine) *reporter {
+// newReporter returns a reporter writing to cmd's output in format, with
+// words for what the command does to each Package.
+func newReporter(cmd *cobra.Command, format string, words wording) *reporter {
 	return &reporter{
 		out:     cmd.OutOrStdout(),
 		json:    format == formatJSON,
 		errOut:  cmd.ErrOrStderr(),
-		opening: opening,
+		words:   words,
 		verbose: verbosity(cmd) >= verboseSteps,
 	}
 }
 
-// openingLine words the line that opens the Install or Upgrade of the
-// repository label to the Release tagged tag.
-type openingLine func(label, tag string) string
-
-func installOpening(label, tag string) string  { return "Installing " + label + " " + tag }
-func downloadOpening(label, tag string) string { return "Downloading " + label + " " + tag }
-func upgradeOpening(label, tag string) string  { return "Upgrading " + label + " to " + tag }
-
-// batch words a run over several Packages.
-type batch struct {
-	// doing names what the run does to each Package in the line about one it
-	// failed for, as in "Failed upgrading cli/tool".
+// wording words what a command does to each Package: install, download or
+// upgrade it.
+type wording struct {
+	// opening words the line that opens the Install or Upgrade of the
+	// repository label to the Release tagged tag.
+	opening func(label, tag string) string
+	// doing names what the command does to a Package in the line about one
+	// that failed in a run over several, as in "Failed upgrading cli/tool".
 	doing string
-	// summary sums up the run's Outcomes.
+	// summary sums up the Outcomes of a run over several Packages.
 	summary func(outcomes []packages.Outcome) string
-	// failed opens the error the run ends with when any Package failed, before
-	// the line that names each one.
-	failed string
+	// failures heads the error that a run over several Packages ends with when
+	// any failed, above the line that names each one.
+	failures string
 }
 
 var (
-	// upgradeAll words upgrade --all.
-	upgradeAll = &batch{doing: "upgrading", summary: upgradeSummary, failed: "upgrade --all completed with failures"}
-	// installAll words an install of several repositories, and downloadAll
-	// one with --download-only.
-	installAll  = &batch{doing: "installing", summary: installSummary("installed"), failed: "install completed with failures"}
-	downloadAll = &batch{doing: "downloading", summary: installSummary("downloaded"), failed: "download completed with failures"}
+	// installWording words an install, and downloadWording one with
+	// --download-only.
+	installWording = wording{
+		opening:  func(label, tag string) string { return "Installing " + label + " " + tag },
+		doing:    "installing",
+		summary:  installSummary("installed"),
+		failures: "install completed with failures",
+	}
+	downloadWording = wording{
+		opening:  func(label, tag string) string { return "Downloading " + label + " " + tag },
+		doing:    "downloading",
+		summary:  installSummary("downloaded"),
+		failures: "download completed with failures",
+	}
+	// upgradeWording words an upgrade.
+	upgradeWording = wording{
+		opening:  func(label, tag string) string { return "Upgrading " + label + " to " + tag },
+		doing:    "upgrading",
+		summary:  upgradeSummary,
+		failures: "upgrade --all completed with failures",
+	}
 )
 
 // assetChoiceNotes says why each way of choosing picked the Asset. The note
@@ -117,7 +129,7 @@ func (r *reporter) event(e packages.Event) {
 		r.detail("Pin level: %s", pinLevelSummary(e.PinLevel, e.PinRange))
 	case packages.EventRelease:
 		if !r.dryRun {
-			r.headline(r.out, severalLines, status.Started, "%s", r.opening(e.Label(), e.Release.TagName))
+			r.headline(r.out, severalLines, status.Started, "%s", r.words.opening(e.Label(), e.Release.TagName))
 		}
 		if e.RequestedTag != "" && e.Release.TagName != e.RequestedTag {
 			r.detail("tag %s not found, using %s", e.RequestedTag, e.Release.TagName)
@@ -166,7 +178,7 @@ func (r *reporter) headline(w io.Writer, lines extent, marker status.Marker, for
 		if len(r.waiting) > 0 || strings.Contains(text, "\n") {
 			lines = severalLines
 		}
-		if r.all != nil && r.last != noLine && max(r.last, lines) == severalLines {
+		if r.several && r.last != noLine && max(r.last, lines) == severalLines {
 			r.line(r.out, "")
 		}
 		r.headed, r.last = true, lines
@@ -247,8 +259,8 @@ func (r *reporter) outcome(o packages.Outcome) {
 		}
 		// The one failure of a single Install or Upgrade is the command's
 		// error, which Execute prints after the lines that waited.
-		if r.all != nil {
-			r.headline(r.errOut, oneLine, status.Failed, "Failed %s %s: %v", r.all.doing, o.Label(), o.Err)
+		if r.several {
+			r.headline(r.errOut, oneLine, status.Failed, "Failed %s %s: %v", r.words.doing, o.Label(), o.Err)
 		}
 		r.writeWaiting()
 	}
@@ -301,18 +313,18 @@ func (r *reporter) finish(outcomes []packages.Outcome) error {
 	}
 	err := r.liveReport.finish(views, func() {
 		switch {
-		case r.all == nil:
+		case !r.several:
 		case len(outcomes) == 0:
 			r.status(status.Skipped, "No Packages in History.")
 		default:
 			r.line(r.out, "")
-			r.status(status.Summary, "%s", r.all.summary(outcomes))
+			r.status(status.Summary, "%s", r.words.summary(outcomes))
 		}
 	})
 	if err != nil {
 		return err
 	}
-	return failure(outcomes, r.all)
+	return r.failure(outcomes)
 }
 
 // installSummary returns how an install of several repositories is summed
@@ -353,15 +365,15 @@ func upgradeSummary(outcomes []packages.Outcome) string {
 
 // failure returns the error a command ends with when an Outcome is failed,
 // so that it exits with status 1: the failure itself for one Install or
-// Upgrade, and for a run over several Packages, which all words, one error
-// naming each Package that failed.
-func failure(outcomes []packages.Outcome, all *batch) error {
+// Upgrade, and for a run over several Packages, one error naming each Package
+// that failed.
+func (r *reporter) failure(outcomes []packages.Outcome) error {
 	var failures []string
 	for _, o := range outcomes {
 		if o.Kind != packages.Failed {
 			continue
 		}
-		if all == nil {
+		if !r.several {
 			return o.Err
 		}
 		failures = append(failures, fmt.Sprintf("%s: %v", o.Label(), o.Err))
@@ -369,7 +381,7 @@ func failure(outcomes []packages.Outcome, all *batch) error {
 	if len(failures) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s:\n%s", all.failed, strings.Join(failures, "\n"))
+	return fmt.Errorf("%s:\n%s", r.words.failures, strings.Join(failures, "\n"))
 }
 
 // outcomeJSON is the JSON form of an Outcome: one element of the array that
