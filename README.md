@@ -23,23 +23,20 @@
 On Linux or macOS:
 
 ```sh
-url=https://github.com/JakeTRogers/getRelease/releases/latest/download
-file=getRelease_$(uname -s)_$(uname -m).tar.gz
-curl -fsSL "$url/$file" | tar xz getRelease
-sudo mkdir -p /usr/local/bin
-sudo install -m 755 getRelease /usr/local/bin/
+curl -fsSL https://github.com/JakeTRogers/getRelease/releases/latest/download/install.sh | sh
 ```
+
+The script checks getRelease against the release's checksums, then has getRelease install itself, so `getRelease upgrade --all` keeps it up to date too. It skips the cooldown: running the script already means trusting the latest release.
 
 With Go, run `go install github.com/JakeTRogers/getRelease/v2@latest`. On Windows, unpack the `.zip` from the [latest release](https://github.com/JakeTRogers/getRelease/releases/latest) into a directory on your `PATH`.
 
 <details>
 <summary>Prefer not to use <code>sudo</code>?</summary>
 
-Instead of the last two lines, put getRelease in a directory you own that's on your `PATH`, and have it install there too:
+getRelease puts itself and every tool in `/usr/local/bin`, with `sudo` if it can't write there. To use a directory you own that's on your `PATH` instead, name it at the end:
 
 ```sh
-mkdir -p ~/.local/bin && mv getRelease ~/.local/bin/
-getRelease config set installDir '~/.local/bin'
+curl -fsSL https://github.com/JakeTRogers/getRelease/releases/latest/download/install.sh | sh -s -- ~/.local/bin
 ```
 
 </details>

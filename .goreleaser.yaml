@@ -23,10 +23,10 @@ archives:
       - LICENSE
       - README.md
       - docs/*.md
-    # this name template makes the OS and Arch compatible with the results of uname, so that one
-    # command can download the right archive. For arm64, uname -m prints aarch64 on Linux but arm64
-    # on macOS.
-    name_template: >-
+    # this name template makes the OS and Arch compatible with the results of uname, so that
+    # install.sh can name the right asset from them. For arm64, uname -m prints aarch64 on Linux but
+    # arm64 on macOS.
+    name_template: &asset_name >-
       {{ .ProjectName }}_
       {{- title .Os }}_
       {{- if eq .Arch "amd64" }}x86_64
@@ -38,8 +38,18 @@ archives:
     format_overrides:
       - goos: windows
         formats: ["zip"]
+  # bare binaries beside the archives, named like them without the extension (goreleaser adds .exe
+  # on Windows), so install.sh needs no tar or gzip. getRelease ranks a .tar.gz above a bare binary,
+  # so its own upgrades keep taking the archive.
+  - id: binaries
+    formats: ["binary"]
+    name_template: *asset_name
 checksum:
   name_template: "checksums.txt"
+release:
+  # attached to every release, so releases/latest/download/install.sh fetches the latest one
+  extra_files:
+    - glob: ./install.sh
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 changelog:
