@@ -3,6 +3,7 @@ package platform
 import (
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -102,13 +103,16 @@ func FormatScore(name string, formats []string) int {
 	return 0
 }
 
+// glibcKeywords are the words in the name of an Asset built for glibc.
+var glibcKeywords = []string{"gnu", "glibc"}
+
 func libcScore(name, osName string) int {
 	if NormalizeOS(osName) != "linux" {
 		return 0
 	}
 
 	switch {
-	case ContainsKeyword(name, []string{"gnu", "glibc"}):
+	case ContainsKeyword(name, glibcKeywords):
 		return 2
 	case ContainsKeyword(name, []string{"musl"}):
 		return 1
@@ -174,10 +178,33 @@ func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePat
 // match, the archive formats in order of preference, and glob patterns of
 // Asset names never to choose.
 type Prefs struct {
-	OS              string
-	Arch            string
+	OS   string
+	Arch string
+	// Libc is the C library of the system the Asset is for.
+	Libc            Libc
 	Formats         []string
 	ExcludePatterns []string
+}
+
+// Platform names the platform an Asset must match, as os/arch, followed by
+// "(musl)" on Linux with musl.
+func (p Prefs) Platform() string {
+	name := p.OS + "/" + p.Arch
+	if p.musl() {
+		name += " (musl)"
+	}
+	return name
+}
+
+// musl reports whether the system is Linux with musl.
+func (p Prefs) musl() bool {
+	return p.Libc == Musl && NormalizeOS(p.OS) == "linux"
+}
+
+// wrongLibc reports whether the Asset named name is built for glibc while
+// the system is Linux with musl.
+func (p Prefs) wrongLibc(name string) bool {
+	return p.musl() && ContainsKeyword(name, glibcKeywords)
 }
 
 // ChooseAsset chooses the Asset to download from a Release's assets. An
@@ -185,9 +212,10 @@ type Prefs struct {
 // from, wins outright. Otherwise the Assets matching prefs are ranked into
 // candidates, and best is the top one when it ranks strictly above the
 // rest. best is nil when nothing matches or when the top candidates tie,
-// leaving the choice among candidates to the caller.
+// leaving the choice among candidates to the caller. On Linux with musl, an
+// Asset built for glibc is never chosen, not even the recorded one.
 func ChooseAsset(assets []github.Asset, prefs Prefs, recordedName string) (best *github.Asset, candidates []github.Asset) {
-	if recordedName != "" {
+	if recordedName != "" && !prefs.wrongLibc(recordedName) {
 		for i := range assets {
 			if assets[i].Name == recordedName {
 				return &assets[i], nil
@@ -195,6 +223,13 @@ func ChooseAsset(assets []github.Asset, prefs Prefs, recordedName string) (best 
 		}
 	}
 	candidates = MatchAssets(assets, prefs.OS, prefs.Arch, prefs.Formats, prefs.ExcludePatterns)
+	candidates = slices.DeleteFunc(candidates, func(a github.Asset) bool {
+		if !prefs.wrongLibc(a.Name) {
+			return false
+		}
+		slog.Debug("skipping asset (built for glibc, the system has musl)", "name", a.Name)
+		return true
+	})
 	if len(candidates) == 0 {
 		return nil, nil
 	}

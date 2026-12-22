@@ -91,6 +91,9 @@ type Pipeline struct {
 	Formats []string
 	// ExcludePatterns are glob patterns of Asset names never to choose.
 	ExcludePatterns []string
+	// Libc is the C library of the system the Binaries run on. On Linux with
+	// musl, an Asset built for glibc is never chosen.
+	Libc platform.Libc
 	// KeepDownloads keeps the work directory after a successful install.
 	KeepDownloads bool
 	// AutoExtract extracts an archive Asset when Until is Downloaded.
@@ -312,7 +315,7 @@ func (p Pipeline) chooseAsset(req Request) (github.Asset, AssetChoice, error) {
 	if req.Upgrade != nil {
 		recordedName = req.Upgrade.Asset.Name
 	}
-	prefs := platform.Prefs{OS: req.OS, Arch: req.Arch, Formats: p.Formats, ExcludePatterns: p.ExcludePatterns}
+	prefs := platform.Prefs{OS: req.OS, Arch: req.Arch, Libc: p.Libc, Formats: p.Formats, ExcludePatterns: p.ExcludePatterns}
 	best, candidates := platform.ChooseAsset(req.Release.Assets, prefs, recordedName)
 	switch {
 	case best != nil && candidates == nil:
@@ -326,7 +329,7 @@ func (p Pipeline) chooseAsset(req Request) (github.Asset, AssetChoice, error) {
 		for i, a := range req.Release.Assets {
 			names[i] = a.Name
 		}
-		return github.Asset{}, 0, fmt.Errorf("%w for %s/%s in release %s; available: %s", ErrNoMatchingAsset, req.OS, req.Arch, req.Release.TagName, strings.Join(names, ", "))
+		return github.Asset{}, 0, fmt.Errorf("%w for %s in release %s; available: %s", ErrNoMatchingAsset, prefs.Platform(), req.Release.TagName, strings.Join(names, ", "))
 	}
 	i, err := p.Chooser.Asset(history.PackageLabel(req.Host, req.Owner, req.Repo), candidates)
 	if err != nil {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 )
 
@@ -397,15 +398,19 @@ func TestRunChoosesAsset(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name         string
-		assets       []string
+		name   string
+		assets []string
+		// recorded, when set, makes the run an Upgrade of a Package last
+		// installed from the Asset of that name.
 		recorded     string
+		libc         platform.Libc
 		chooserPicks int
 		chooserErr   error
 		wantAsset    string
 		wantChoice   AssetChoice
 		wantPrompt   []string
 		wantErr      error
+		wantErrText  string
 	}{
 		{
 			name:       "preferred format among several matches",
@@ -429,9 +434,32 @@ func TestRunChoosesAsset(t *testing.T) {
 			wantErr:    errCancelled,
 		},
 		{
-			name:    "no matching Asset names the available ones",
-			assets:  []string{"tool_darwin_arm64.zip", "checksums.txt"},
-			wantErr: ErrNoMatchingAsset,
+			name:        "no matching Asset names the available ones",
+			assets:      []string{"tool_darwin_arm64.zip", "checksums.txt"},
+			wantErr:     ErrNoMatchingAsset,
+			wantErrText: "no matching assets for linux/amd64 in release v2.0.0; available: tool_darwin_arm64.zip, checksums.txt",
+		},
+		{
+			name:       "musl system chooses the musl build",
+			libc:       platform.Musl,
+			assets:     []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-unknown-linux-musl.tar.gz"},
+			wantAsset:  "tool-x86_64-unknown-linux-musl.tar.gz",
+			wantChoice: OnlyMatch,
+		},
+		{
+			name:        "musl system with only glibc builds names the available ones",
+			libc:        platform.Musl,
+			assets:      []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "checksums.txt"},
+			wantErr:     ErrNoMatchingAsset,
+			wantErrText: "no matching assets for linux/amd64 (musl) in release v2.0.0; available: tool-x86_64-unknown-linux-gnu.tar.gz, checksums.txt",
+		},
+		{
+			name:       "musl system upgrades from a recorded glibc build to the musl build",
+			libc:       platform.Musl,
+			assets:     []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-unknown-linux-musl.tar.gz"},
+			recorded:   "tool-x86_64-unknown-linux-gnu.tar.gz",
+			wantAsset:  "tool-x86_64-unknown-linux-musl.tar.gz",
+			wantChoice: OnlyMatch,
 		},
 	}
 	for _, tt := range tests {
@@ -439,17 +467,24 @@ func TestRunChoosesAsset(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t, nil)
+			f.pipeline.Libc = tt.libc
 			f.chooser.asset, f.chooser.assetErr = tt.chooserPicks, tt.chooserErr
 			var assets []github.Asset
 			for _, name := range tt.assets {
 				assets = append(assets, github.Asset{Name: name})
 			}
 			req := f.request(assets...)
+			if tt.recorded != "" {
+				req = f.upgradeRequest(recordedPackage(tt.recorded), assets...)
+			}
 			req.Until = Chosen
 
 			got, err := f.pipeline.Run(req)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Run() error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErrText != "" && err.Error() != tt.wantErrText {
+				t.Errorf("Run() error = %q, want %q", err, tt.wantErrText)
 			}
 			if got.Asset.Name != tt.wantAsset || got.AssetChoice != tt.wantChoice {
 				t.Errorf("Run() Asset = %q (%v), want %q (%v)", got.Asset.Name, got.AssetChoice, tt.wantAsset, tt.wantChoice)

@@ -27,6 +27,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 type fakeReleaseClient struct {
@@ -81,9 +82,10 @@ func latestV2Client(t *testing.T) *fakeReleaseClient {
 // useTestCommandDeps swaps the seams of deps.go for the test: prompts that
 // take their default, client as the GitHub client when it is not nil, a config
 // file of the test's own with no environment over it, no sudo on PATH, an
-// empty PATH to look Binaries up on, and no stream that is a terminal. Use
-// useTestSudo for a test that is to have a sudo, usePath for one that is to
-// have directories on PATH, and useTerminals for one that is to have terminals.
+// empty PATH to look Binaries up on, glibc for the C library, and no stream
+// that is a terminal. Use useTestSudo for a test that is to have a sudo,
+// usePath for one that is to have directories on PATH, and useTerminals for
+// one that is to have terminals. A test on a system with musl sets systemLibc.
 func useTestCommandDeps(t *testing.T, client releaseClient) {
 	t.Helper()
 
@@ -92,6 +94,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	oldConfirm := confirmAction
 	oldSudo := systemSudo
 	oldPath := systemPath
+	oldLibc := systemLibc
 	oldConfig := openConfig
 	oldTerminal := isTerminal
 
@@ -115,6 +118,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		},
 	})
 	usePath()
+	systemLibc = func() platform.Libc { return platform.Glibc }
 	isTerminal = func(io.Writer) bool { return false }
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	openConfig = func() (*config.Store, error) {
@@ -127,6 +131,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		confirmAction = oldConfirm
 		systemSudo = oldSudo
 		systemPath = oldPath
+		systemLibc = oldLibc
 		openConfig = oldConfig
 		isTerminal = oldTerminal
 	})

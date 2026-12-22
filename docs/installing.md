@@ -31,13 +31,21 @@ You may get an older release than the latest one when:
 
 1. Files getRelease can't install are skipped: checksums, signatures, metadata, and app packages such as `.dmg`. So is anything that matches [`assetPreferences.excludePatterns`](configuration.md#all-settings).
 2. Files whose names don't mention your operating system and architecture are skipped. Other spellings count, such as `x86_64` for `amd64`.
-3. The rest are ranked by archive format: `tar.gz` first and then `zip`, unless you [change the order](configuration.md#all-settings). On Linux, when the formats are equal, an asset built for glibc ranks above one built for musl.
+3. The rest are ranked by archive format: `tar.gz` first and then `zip`, unless you [change the order](configuration.md#all-settings). On Linux, when the formats are equal, an asset built for glibc ranks above one built for musl, except [on a system with musl](#on-alpine-and-other-systems-with-musl).
 
 If one file comes out on top, getRelease uses it without asking. If several tie, it asks you to choose. If none is left, the install fails and lists the files in the release.
 
 getRelease unpacks `.tar.gz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`, `.tar` and `.zip` archives, and single files compressed with gzip, xz, bzip2 or zstd. It needs no other program for this, not even `tar`. A file that's already a binary is installed as it is.
 
 The install fails if an archive holds a file that would land outside the directory it's unpacked into: one with an absolute path, a path that goes up with `..`, or a link that leads outside. Device files and other special files in an archive are skipped.
+
+### On Alpine and other systems with musl
+
+Most Linux systems run binaries with the glibc C library. Alpine and a few others use musl instead, and a binary built for glibc doesn't run there. getRelease knows your system uses musl when `/bin/sh` runs with musl's loader, such as `ld-musl-x86_64.so.1`. A system with glibc can have that loader too, for building with musl, so finding it isn't enough. Only when `/bin/sh` can't tell, because it's missing, can't be read, isn't an ELF program or is linked statically, does getRelease look for the loader for your architecture in `/lib`. Then:
+
+- Files built for glibc, whose names say `gnu` or `glibc`, are skipped. If nothing else is left, the install fails and lists the files in the release.
+- A file whose name says neither still counts: most Go binaries, for example, run anywhere. When the formats are equal, one built for musl ranks above it.
+- Upgrades follow the same rules, even for a package that was installed from a glibc build.
 
 ## Archives with several binaries
 

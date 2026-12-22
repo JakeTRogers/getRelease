@@ -244,6 +244,7 @@ func TestChooseAsset(t *testing.T) {
 	t.Parallel()
 
 	linux := Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz", "zip"}}
+	muslLinux := Prefs{OS: "linux", Arch: "amd64", Libc: Musl, Formats: []string{"tar.gz", "zip"}}
 	tests := []struct {
 		name           string
 		assets         []string
@@ -274,6 +275,39 @@ func TestChooseAsset(t *testing.T) {
 			wantCandidates: []string{"bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz", "bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz"},
 		},
 		{
+			name:           "musl build chosen over a glibc build on a musl system",
+			assets:         []string{"bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz", "bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz"},
+			prefs:          muslLinux,
+			wantBest:       "bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz",
+			wantCandidates: []string{"bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz"},
+		},
+		{
+			name:           "musl build ranks above one that names no C library on a musl system",
+			assets:         []string{"mise-v2026.1.0-linux-x64.tar.gz", "mise-v2026.1.0-linux-x64-musl.tar.gz"},
+			prefs:          muslLinux,
+			wantBest:       "mise-v2026.1.0-linux-x64-musl.tar.gz",
+			wantCandidates: []string{"mise-v2026.1.0-linux-x64-musl.tar.gz", "mise-v2026.1.0-linux-x64.tar.gz"},
+		},
+		{
+			name:           "build that names no C library qualifies on a musl system",
+			assets:         []string{"fzf-0.66.0-linux_amd64.tar.gz", "fzf-0.66.0-darwin_arm64.tar.gz"},
+			prefs:          muslLinux,
+			wantBest:       "fzf-0.66.0-linux_amd64.tar.gz",
+			wantCandidates: []string{"fzf-0.66.0-linux_amd64.tar.gz"},
+		},
+		{
+			name:   "only glibc builds match nothing on a musl system",
+			assets: []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-linux-glibc.tar.gz", "tool-aarch64-unknown-linux-musl.tar.gz"},
+			prefs:  muslLinux,
+		},
+		{
+			name:           "musl system takes a gnu build for another OS",
+			assets:         []string{"tool-x86_64-pc-windows-gnu.zip", "tool-x86_64-unknown-linux-musl.tar.gz"},
+			prefs:          Prefs{OS: "windows", Arch: "amd64", Libc: Musl, Formats: []string{"zip"}},
+			wantBest:       "tool-x86_64-pc-windows-gnu.zip",
+			wantCandidates: []string{"tool-x86_64-pc-windows-gnu.zip"},
+		},
+		{
 			name:           "equal scores are ambiguous",
 			assets:         []string{"app_linux_amd64.tar.gz", "tool_linux_amd64.tar.gz"},
 			prefs:          linux,
@@ -298,6 +332,14 @@ func TestChooseAsset(t *testing.T) {
 			recorded:       "tool_v1_linux_amd64.tar.gz",
 			wantBest:       "tool_linux_amd64.tar.gz",
 			wantCandidates: []string{"tool_linux_amd64.tar.gz", "tool_linux_amd64.zip"},
+		},
+		{
+			name:           "recorded glibc Asset passed over on a musl system",
+			assets:         []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-unknown-linux-musl.tar.gz"},
+			prefs:          muslLinux,
+			recorded:       "tool-x86_64-unknown-linux-gnu.tar.gz",
+			wantBest:       "tool-x86_64-unknown-linux-musl.tar.gz",
+			wantCandidates: []string{"tool-x86_64-unknown-linux-musl.tar.gz"},
 		},
 		{
 			name:     "excluded pattern removes a match",
@@ -328,6 +370,27 @@ func TestChooseAsset(t *testing.T) {
 			}
 			if !slices.Equal(gotCandidates, tt.wantCandidates) {
 				t.Errorf("ChooseAsset() candidates = %v, want %v", gotCandidates, tt.wantCandidates)
+			}
+		})
+	}
+}
+
+func TestPrefsPlatform(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		prefs Prefs
+		want  string
+	}{
+		{prefs: Prefs{OS: "linux", Arch: "amd64"}, want: "linux/amd64"},
+		{prefs: Prefs{OS: "linux", Arch: "arm64", Libc: Musl}, want: "linux/arm64 (musl)"},
+		{prefs: Prefs{OS: "windows", Arch: "amd64", Libc: Musl}, want: "windows/amd64"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.prefs.Platform(); got != tt.want {
+				t.Errorf("%+v.Platform() = %q, want %q", tt.prefs, got, tt.want)
 			}
 		})
 	}

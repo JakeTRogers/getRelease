@@ -17,6 +17,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
 
@@ -102,6 +103,34 @@ func TestInstallEndToEnd(t *testing.T) {
 	}
 	if pkgs := loadHistoryRecords(t); len(pkgs) != 1 || pkgs[0].Label() != "cli/tool" || pkgs[0].Tag != "v2.0.0" {
 		t.Fatalf("History = %+v, want cli/tool at v2.0.0", pkgs)
+	}
+}
+
+// TestInstallOnMuslChoosesTheMuslBuild checks that the C library of the system
+// reaches the choice of the Asset: on Linux with musl, an Install takes the
+// musl build over the glibc one it takes elsewhere.
+func TestInstallOnMuslChoosesTheMuslBuild(t *testing.T) {
+	baseDir := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
+	useTestCommandDeps(t, &fakeReleaseClient{
+		getLatestRelease: func(_, _ string) (*github.Release, error) {
+			return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{
+				{Name: "tool-x86_64-unknown-linux-gnu"},
+				{Name: "tool-x86_64-unknown-linux-musl"},
+			}}, nil
+		},
+		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
+			return writeDownloadedBinary(t, destPath), nil
+		},
+	})
+	systemLibc = func() platform.Libc { return platform.Musl }
+	setTestConfig(t, filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
+
+	if _, _, err := runCommand(t, false, []string{"cli/tool"}, nil); err != nil {
+		t.Fatalf("runRoot() error: %v", err)
+	}
+	if pkgs := loadHistoryRecords(t); len(pkgs) != 1 || pkgs[0].Asset.Name != "tool-x86_64-unknown-linux-musl" {
+		t.Fatalf("History = %+v, want cli/tool installed from tool-x86_64-unknown-linux-musl", pkgs)
 	}
 }
 
