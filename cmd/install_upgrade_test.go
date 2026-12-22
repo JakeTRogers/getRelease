@@ -434,7 +434,7 @@ func TestUpgradeAllEndToEnd(t *testing.T) {
 				"\n" +
 				blue + "🔵 Would upgrade cli/upgraded from v1.0.0 to v2.0.0" + reset + "\n" +
 				"  Release: v2.0.0\n" +
-				"  -> tool_linux_amd64 (2.0 KB, same asset as the installed release)\n" +
+				"  -> tool_linux_amd64 (2.0 KB, auto-selected, single match)\n" +
 				"  Download URL: https://example.invalid/v2.0.0\n" +
 				notes + "upgraded/releases/tag/v2.0.0" + reset + "\n" +
 				"\n" +
@@ -446,7 +446,7 @@ func TestUpgradeAllEndToEnd(t *testing.T) {
 				blue + "🔵 Would upgrade cli/fallback from v1.0.0 to v1.1.0" + reset + "\n" +
 				yellow + "⏳ Release v1.2.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.1.0" + reset + "\n" +
 				"  Release: v1.1.0\n" +
-				"  -> tool_linux_amd64 (2.0 KB, same asset as the installed release)\n" +
+				"  -> tool_linux_amd64 (2.0 KB, auto-selected, single match)\n" +
 				"  Download URL: https://example.invalid/v1.1.0\n" +
 				notes + "fallback/releases/tag/v1.1.0" + reset + "\n" +
 				"\n" +
@@ -688,6 +688,67 @@ func TestInstallChoosesBinariesWithoutAPrompt(t *testing.T) {
 				t.Errorf("installed %v, want %v", installed, tt.want)
 			}
 		})
+	}
+}
+
+// TestAssetPatternGivenWithAssetIsKeptForUpgrades checks that --asset picks the
+// Asset of an install without a prompt, even one that names no platform, and
+// that the Package's upgrades keep to it: one fails, changing nothing, rather
+// than take another kind of Asset from a Release with none it matches.
+func TestAssetPatternGivenWithAssetIsKeptForUpgrades(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	var latest github.Release
+	var downloaded []string
+	useTestCommandDeps(t, &fakeReleaseClient{
+		getLatestRelease: func(_, _ string) (*github.Release, error) {
+			rel := latest
+			return &rel, nil
+		},
+		downloadAsset: func(asset github.Asset, destPath string) (int64, error) {
+			downloaded = append(downloaded, asset.Name)
+			return writeDownloadedBinary(t, destPath), nil
+		},
+	})
+	selectItems = func(_ []string, prompt string) (int, error) {
+		t.Errorf("asked %q, want no prompt", prompt)
+		return 0, nil
+	}
+	setTestConfig(t, t.TempDir(), filepath.Join(t.TempDir(), "bin"))
+	release := func(tag string, names ...string) github.Release {
+		rel := github.Release{TagName: tag}
+		for _, name := range names {
+			rel.Assets = append(rel.Assets, github.Asset{Name: name})
+		}
+		return rel
+	}
+	given := platform.AssetPattern{Glob: "tool-*-static", Given: true}
+
+	latest = release("v1.0.0", "tool_linux_amd64", "tool-v1.0.0-static")
+	if _, err := executeRoot(t, "cli/tool", "--asset", "tool-*-static"); err != nil {
+		t.Fatalf("install error: %v", err)
+	}
+	if pkgs := loadHistoryRecords(t); len(pkgs) != 1 || pkgs[0].Asset.Name != "tool-v1.0.0-static" || pkgs[0].AssetPattern != given {
+		t.Fatalf("History after the install = %+v, want tool-v1.0.0-static recorded with the Asset pattern %+v", pkgs, given)
+	}
+
+	latest = release("v2.0.0", "tool_linux_amd64", "tool-v2.0.0-static")
+	if _, _, err := runCommand(t, true, []string{"tool"}, nil); err != nil {
+		t.Fatalf("first upgrade error: %v", err)
+	}
+	if pkgs := loadHistoryRecords(t); len(pkgs) != 1 || pkgs[0].Asset.Name != "tool-v2.0.0-static" || pkgs[0].AssetPattern != given {
+		t.Fatalf("History after the first upgrade = %+v, want tool-v2.0.0-static recorded with the Asset pattern %+v", pkgs, given)
+	}
+
+	latest = release("v3.0.0", "tool_linux_amd64")
+	_, _, err := runCommand(t, true, []string{"tool"}, nil)
+	if want := `no matching assets for --asset "tool-*-static" in release v3.0.0; available: tool_linux_amd64`; err == nil || err.Error() != want {
+		t.Fatalf("second upgrade error = %v, want %q", err, want)
+	}
+	if pkgs := loadHistoryRecords(t); len(pkgs) != 1 || pkgs[0].Tag != "v2.0.0" {
+		t.Errorf("History after the failed upgrade = %+v, want the Package left at v2.0.0", pkgs)
+	}
+	if want := []string{"tool-v1.0.0-static", "tool-v2.0.0-static"}; !slices.Equal(downloaded, want) {
+		t.Errorf("downloaded %v, want %v", downloaded, want)
 	}
 }
 

@@ -33,7 +33,10 @@ host/owner/repo for a *.ghe.com host, as a repository URL, or with the
 each in turn: one that fails doesn't stop the others. By default, the
 latest release is installed, or for a pinned package the newest release
 its pin level allows. The asset matching the current OS and architecture
-is selected automatically, with a prompt when several match equally well.`,
+is selected automatically, with a prompt when several match equally well,
+or --asset names it. When several match equally well for a package
+installed before, its upgrades take the kind of asset it was installed
+from.`,
 	Example: `  # Install the latest release
   getRelease sharkdp/bat
   getRelease --owner sharkdp --repo bat
@@ -42,6 +45,9 @@ is selected automatically, with a prompt when several match equally well.`,
   # Install a specific release, or only download it
   getRelease junegunn/fzf@v0.66.0
   getRelease sharkdp/fd --download-only
+
+  # Install the asset you name, here one built for musl, and keep to it
+  getRelease BurntSushi/ripgrep --asset '*-x86_64-unknown-linux-musl.tar.gz'
 
   # Install several repositories in one run
   getRelease sharkdp/bat junegunn/fzf@v0.66.0 BurntSushi/ripgrep
@@ -114,7 +120,7 @@ func init() {
 // singleInstallFlags are the install flags that name a single repository or
 // describe a single Install, which an install of several repositories
 // refuses. Every other install flag applies to each repository.
-var singleInstallFlags = []string{"tag", "url", "owner", "repo", "install-as", "binary"}
+var singleInstallFlags = []string{"tag", "url", "owner", "repo", "install-as", "binary", "asset"}
 
 // addInstallFlags registers the install command's flags on cmd. A flag that
 // names a single repository or describes a single Install belongs in
@@ -124,6 +130,7 @@ func addInstallFlags(cmd *cobra.Command) {
 	cmd.Flags().BoolP("download-only", "d", false, "download without installing; archives are extracted unless autoExtract is false")
 	cmd.Flags().String("install-as", "", "override installed filename when exactly one binary is installed")
 	cmd.Flags().StringArray("binary", nil, "install, without a prompt, the binaries whose file name in the archive matches `glob`; repeat for more, '*' for all")
+	cmd.Flags().String("asset", "", "install the asset whose name matches `glob`, whatever its platform; upgrades keep to it")
 	addFormatFlag(cmd, outputFormats)
 	addCooldownFlag(cmd)
 }
@@ -331,6 +338,7 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	downloadOnly, _ := cmd.Flags().GetBool("download-only")
 	installAs, _ := cmd.Flags().GetString("install-as")
 	binaryGlobs, _ := cmd.Flags().GetStringArray("binary")
+	assetPattern, _ := cmd.Flags().GetString("asset")
 
 	// History is loaded before anything else, so a History that cannot be
 	// read stops the run before anything is downloaded.
@@ -359,7 +367,7 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	if len(refs) > 1 {
 		report.all = all
 	}
-	opts := packages.InstallOptions{DownloadOnly: downloadOnly, InstallAs: installAs, BinaryGlobs: binaryGlobs}
+	opts := packages.InstallOptions{DownloadOnly: downloadOnly, InstallAs: installAs, BinaryGlobs: binaryGlobs, AssetPattern: assetPattern}
 	outcomes, err := newManager(cmd, cfg, h, report.event).InstallAll(refs, opts)
 	if err != nil {
 		// The user cancelled a prompt: nothing more is reported.

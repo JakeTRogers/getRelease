@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 // EffectiveHost returns the Host the Package comes from: github.com for the
@@ -91,15 +92,18 @@ type Package struct {
 	// Host is the GitHub host the package was installed from; empty means
 	// github.com. Upgrades and reinstalls of this owner/repo target this
 	// host automatically.
-	Host        string    `json:"host,omitempty"`
-	Tag         string    `json:"tag"`
-	PinLevel    PinLevel  `json:"pinLevel,omitempty"`
-	Asset       AssetInfo `json:"asset"`
-	Binaries    []Binary  `json:"binaries"`
-	OS          string    `json:"os"`
-	Arch        string    `json:"arch"`
-	InstalledAt time.Time `json:"installedAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	Host     string    `json:"host,omitempty"`
+	Tag      string    `json:"tag"`
+	PinLevel PinLevel  `json:"pinLevel,omitempty"`
+	Asset    AssetInfo `json:"asset"`
+	// AssetPattern names the kind of Asset the Package installs from. A
+	// Package recorded before Asset patterns has the zero AssetPattern.
+	AssetPattern platform.AssetPattern `json:"assetPattern,omitzero"`
+	Binaries     []Binary              `json:"binaries"`
+	OS           string                `json:"os"`
+	Arch         string                `json:"arch"`
+	InstalledAt  time.Time             `json:"installedAt"`
+	UpdatedAt    time.Time             `json:"updatedAt"`
 }
 
 // AssetInfo records which asset was downloaded.

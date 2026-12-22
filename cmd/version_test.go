@@ -199,7 +199,7 @@ func TestListRejectsMultipleRepositoryArguments(t *testing.T) {
 func TestInstallOfSeveralRepositoriesTakesOnlyFlagsForAll(t *testing.T) {
 	t.Parallel()
 
-	refused := []string{"tag", "url", "owner", "repo", "install-as", "binary"}
+	refused := []string{"tag", "url", "owner", "repo", "install-as", "binary", "asset"}
 	taken := []string{"host", "download-only", "format", "cooldown"}
 	flags := &cobra.Command{}
 	addInstallFlags(flags)

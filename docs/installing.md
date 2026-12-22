@@ -43,7 +43,7 @@ getRelease installs each repository in turn, the way `upgrade --all` upgrades ea
   📊 Summary: 3 repositories, 2 installed, 1 failed
   ```
 
-- `--tag`, `--url`, `--owner`, `--repo`, `--install-as` and `--binary` name a single repository or describe a single install, so they're refused with more than one. `--host`, `--download-only` and `--cooldown` apply to each.
+- `--tag`, `--url`, `--owner`, `--repo`, `--install-as`, `--binary` and `--asset` name a single repository or describe a single install, so they're refused with more than one. `--host`, `--download-only` and `--cooldown` apply to each.
 - On a terminal, prompts still appear, one repository at a time. If you cancel one, the run stops there, and what was installed before it stays installed.
 - With `--format json`, it prints one array, with an [outcome](scripting.md#outcomes) for each repository.
 
@@ -55,6 +55,8 @@ getRelease installs each repository in turn, the way `upgrade --all` upgrades ea
 
 If one file comes out on top, getRelease uses it without asking. If several tie, it asks you to choose. If none is left, the install fails and lists the files in the release.
 
+For a package you've installed before, a tie goes to the kind of file it came from, by its [asset pattern](#the-asset-pattern), before you're asked. To name the file yourself, use [`--asset`](#pick-the-asset-yourself).
+
 getRelease unpacks `.tar.gz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`, `.tar` and `.zip` archives, and single files compressed with gzip, xz, bzip2 or zstd. It needs no other program for this, not even `tar`. A file that's already a binary is installed as it is.
 
 The install fails if an archive holds a file that would land outside the directory it's unpacked into: one with an absolute path, a path that goes up with `..`, or a link that leads outside. Device files and other special files in an archive are skipped.
@@ -65,7 +67,8 @@ Most Linux systems run binaries with the glibc C library. Alpine and a few other
 
 - Files built for glibc, whose names say `gnu` or `glibc`, are skipped. If nothing else is left, the install fails and lists the files in the release.
 - A file whose name says neither still counts: most Go binaries, for example, run anywhere. When the formats are equal, one built for musl ranks above it.
-- Upgrades follow the same rules, even for a package that was installed from a glibc build.
+- Upgrades follow the same rules, even for a package that was installed from a file built for glibc.
+- A file you name with [`--asset`](#pick-the-asset-yourself) is installed, glibc or not.
 
 ### On a Mac with Apple silicon
 
@@ -80,6 +83,28 @@ With `--format json`, the line isn't printed, and the [outcome](scripting.md#out
 - getRelease knows Rosetta 2 is installed when `arch -arch x86_64 /usr/bin/true` works. To install it, run `softwareupdate --install-rosetta`.
 - Without Rosetta 2, the install fails and lists the files in the release. The error names your system as `darwin/arm64 (without Rosetta 2)`.
 - A package installed from a file built for `amd64` moves to one for `arm64`, or a universal one, at its first upgrade to a release that has one.
+- A file you name with [`--asset`](#pick-the-asset-yourself) is installed whatever it's built for, with or without Rosetta 2, and without the line above.
+
+### The asset pattern
+
+getRelease remembers the kind of file each package installs from as an **asset pattern**: the name of the file it picked, with the release's version replaced by `*`. `bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz` gives `bat-*-x86_64-unknown-linux-gnu.tar.gz`, and a name without the version is its own pattern. Patterns ignore case.
+
+[Upgrades](upgrades.md#which-asset-an-upgrade-picks) and reinstalls rank the files as a new install does. A pattern getRelease derived only settles a tie, so a choice you made among files that tied isn't asked again: of the files that tie, it takes the one whose name differs only in its version from the file the package was installed from, or else the only one it matches. If it matches several of them or none, you're asked to choose, as for a new install. When one file comes out on top, it's used whatever the pattern says, and the package takes that file's pattern from then on. A pattern you gave with [`--asset`](#pick-the-asset-yourself) decides instead, as it did when you gave it.
+
+A package installed before getRelease kept asset patterns gets one at its next upgrade or reinstall, from the file and release that history recorded. `history list --format json` shows each package's `assetPattern`.
+
+## Pick the asset yourself
+
+```sh
+getRelease BurntSushi/ripgrep --asset '*-x86_64-unknown-linux-musl.tar.gz'
+```
+
+`--asset` takes a glob that names the file to install, in place of your system:
+
+- Only files whose names match it count, whatever operating system, architecture or C library they're built for. Files getRelease can't install, such as checksums and signatures, are still skipped. [`assetPreferences.excludePatterns`](configuration.md#all-settings) doesn't apply: a file it excludes is installed if you name it.
+- The glob ignores case. Quote it, so that your shell leaves it alone.
+- If it matches several files, they're ranked by archive format alone, and if several tie, getRelease asks you to choose. If it matches none, the install fails and lists the files in the release.
+- The package keeps the glob as its [asset pattern](#the-asset-pattern), and its [upgrades](upgrades.md#which-asset-an-upgrade-picks) stick to it. A reinstall keeps it too. Only another `--asset` replaces it, or [`history remove`](upgrades.md#other-history-commands), which forgets the whole package.
 
 ## Archives with several binaries
 

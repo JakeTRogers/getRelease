@@ -22,6 +22,10 @@ type InstallOptions struct {
 	// Each glob must match at least one. Empty asks when the Asset holds
 	// several Binaries.
 	BinaryGlobs []string
+	// AssetPattern is a glob the user gave to name the Asset to install. It
+	// stands in for the platform match and becomes the Package's Asset
+	// pattern, in place of the one it had. Empty keeps the Package's.
+	AssetPattern string
 }
 
 // Install installs the repository ref names and records it as a Package.
@@ -33,6 +37,9 @@ type InstallOptions struct {
 // installs, so a Package already at that Release gets it again, and the
 // Outcome is Installed rather than Unchanged. A requested tag is not limited
 // by the Pin level, which the Package keeps either way.
+//
+// The Asset is chosen as for an Upgrade, the Package's Asset pattern deciding
+// when given and settling a tie when derived, unless opts gives a pattern.
 func (m *Manager) Install(ref github.RepoRef, opts InstallOptions) (Outcome, error) {
 	o := Outcome{Host: history.EffectiveHost(ref.Host), Owner: ref.Owner, Repo: ref.Repo, RequestedTag: ref.Tag}
 	pkg := m.packageOf(o.Host, ref.Owner, ref.Repo)
@@ -75,16 +82,17 @@ func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg *history.Package, 
 	m.reportRelease(o, resolution)
 
 	req := pipeline.Request{
-		Client:      client,
-		Host:        ref.Host,
-		Owner:       o.Owner,
-		Repo:        o.Repo,
-		Release:     resolution.Release,
-		OS:          m.os,
-		Arch:        m.arch,
-		Package:     pkg,
-		InstallAs:   opts.InstallAs,
-		BinaryGlobs: opts.BinaryGlobs,
+		Client:       client,
+		Host:         ref.Host,
+		Owner:        o.Owner,
+		Repo:         o.Repo,
+		Release:      resolution.Release,
+		OS:           m.os,
+		Arch:         m.arch,
+		Package:      pkg,
+		InstallAs:    opts.InstallAs,
+		BinaryGlobs:  opts.BinaryGlobs,
+		AssetPattern: opts.AssetPattern,
 	}
 	o.Kind = Installed
 	if opts.DownloadOnly {

@@ -36,7 +36,7 @@ func stepsTo(release *github.Release, requestedTag string, skipped *packages.Ski
 		{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool", From: "v1.0.0", RequestedTag: requestedTag},
 		{Kind: packages.EventPinLevel, PinLevel: history.PinMajor, PinRange: "within v1.x"},
 		{Kind: packages.EventRelease, Host: "github.com", Owner: "cli", Repo: "tool", Release: release, RequestedTag: requestedTag, Skipped: skipped},
-		{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, AssetChoice: packages.Recorded},
+		{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, AssetChoice: packages.PatternMatch, AssetPattern: "tool-*.tar.gz"},
 	}
 }
 
@@ -95,7 +95,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
   Pin level: major (within v1.x)
 ⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3
   Release: Tool 1.2.3 (v1.2.3)
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Downloading tool.tar.gz...
   Downloaded 2.0 KB
   Extracted to /work/extracted
@@ -168,7 +168,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			dryRun: true,
 			events: []packages.Event{
 				stepsTo(release, "", nil)[2],
-				{Kind: packages.EventAsset, Asset: amd64Asset, AssetChoice: packages.Recorded, Rosetta: true},
+				{Kind: packages.EventAsset, Asset: amd64Asset, AssetChoice: packages.PatternMatch, AssetPattern: "tool_darwin_amd64", Rosetta: true},
 				outcome(packages.WouldUpgrade, func(o *packages.Outcome) { o.Asset = &amd64Asset }),
 			},
 			want: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
@@ -177,7 +177,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 `,
 			wantVerbose: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
   Release: Tool 1.2.3 (v1.2.3)
-  -> tool_darwin_amd64 (2.0 KB, same asset as the installed release)
+  -> tool_darwin_amd64 (2.0 KB, matches the asset pattern tool_darwin_amd64)
 ⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64, built for amd64, to run under Rosetta 2
   Download URL: https://example.invalid/tool_darwin_amd64
 📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
@@ -196,7 +196,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			wantVerbose: `🔄 Upgrading cli/tool to v1.2.3
   Pin level: major (within v1.x)
   Release: v1.2.3
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Downloading tool.tar.gz...
   Downloaded 2.0 KB
   Extracted to /work/extracted
@@ -205,6 +205,34 @@ func TestReporterWritesARunAsText(t *testing.T) {
 ✅ Upgraded cli/tool from v1.0.0 to v1.2.3
 📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
 `,
+		},
+		{
+			name:    "Upgrade whose Asset pattern matched nothing",
+			opening: upgradeOpening,
+			events: slices.Concat(stepsTo(untitled, "", nil)[:3], []packages.Event{
+				{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, AssetChoice: packages.OnlyMatch},
+			}, downloaded, []packages.Event{installing, removed, outcome(packages.Upgraded, func(o *packages.Outcome) {
+				o.Asset, o.UnmatchedPattern = &github.Asset{Name: "tool.tar.gz"}, "tool-*-x86_64-unknown-linux-gnu.tar.gz"
+			})}),
+			want: `🔄 Upgrading cli/tool to v1.2.3
+  Downloading tool.tar.gz...
+  Installing tool -> /bin/tool
+✅ Upgraded cli/tool from v1.0.0 to v1.2.3
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔄 Upgrading cli/tool to v1.2.3
+  Pin level: major (within v1.x)
+  Release: v1.2.3
+  -> tool.tar.gz (2.0 KB, auto-selected, single match)
+  Downloading tool.tar.gz...
+  Downloaded 2.0 KB
+  Extracted to /work/extracted
+  Installing tool -> /bin/tool
+  Removed download directory /work
+✅ Upgraded cli/tool from v1.0.0 to v1.2.3
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantErr: "⚠️ Note: the asset pattern tool-*-x86_64-unknown-linux-gnu.tar.gz no longer matches the asset picked from cli/tool v1.2.3: tool.tar.gz\n",
 		},
 		{
 			name:    "download of a tag found under another spelling",
@@ -218,7 +246,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
   Pin level: major (within v1.x)
   tag 1.2.3 not found, using v1.2.3
   Release: Tool 1.2.3 (v1.2.3)
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Downloading tool.tar.gz...
   Downloaded 2.0 KB
   Extracted to /work/extracted
@@ -237,7 +265,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			wantVerbose: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
   Pin level: major (within v1.x)
   Release: Tool 1.2.3 (v1.2.3)
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Download URL: https://example.invalid/tool
 📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
 `,
@@ -256,7 +284,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
   Pin level: major (within v1.x)
 ⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3
   Release: v1.2.3
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Download URL: https://example.invalid/tool
 📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
 `,
@@ -284,7 +312,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 `,
 			wantVerbose: `🔄 Upgrading cli/tool to v1.2.3
   Release: v1.2.3
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Downloading tool.tar.gz...
   Downloaded 2.0 KB
   Extracted to /work/extracted
@@ -571,11 +599,11 @@ func TestReporterPutsAFailedDryRunAboveItsDetails(t *testing.T) {
 			verbose: true,
 			want: unchangedText + "\n" + failedText + `  Pin level: major (within v1.x)
   Release: v1.2.3
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
 ` + "\n" + unchangedText,
 			wantOut: unchangedText + "\n" + `  Pin level: major (within v1.x)
   Release: v1.2.3
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
 ` + "\n" + unchangedText,
 		},
 	}
@@ -754,11 +782,13 @@ func TestReporterJSON(t *testing.T) {
 		RequestedTag: "1.5.0",
 		Skipped:      &packages.Skipped{Tag: "v2.0.0", AgeDays: 1, CooldownDays: 10},
 		Asset:        &github.Asset{Name: "tool_linux_amd64.tar.gz", DownloadURL: "https://example.invalid/tool.tar.gz", Size: 21, Digest: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"},
-		DownloadPath: "/work/tool_linux_amd64.tar.gz",
-		DownloadSize: 21,
-		ExtractDir:   "/work/extracted",
-		Binaries:     []history.Binary{{Name: "tool", InstalledAs: "tool2", InstallPath: "/bin/tool2"}},
-		Untracked:    []string{"/bin/tool"},
+		// A reinstall whose derived Asset pattern matched nothing.
+		UnmatchedPattern: "tool_*_linux_x86_64.tar.gz",
+		DownloadPath:     "/work/tool_linux_amd64.tar.gz",
+		DownloadSize:     21,
+		ExtractDir:       "/work/extracted",
+		Binaries:         []history.Binary{{Name: "tool", InstalledAs: "tool2", InstallPath: "/bin/tool2"}},
+		Untracked:        []string{"/bin/tool"},
 		Lookup: lookup.Findings{
 			Shadowed:  []lookup.Shadowed{{Name: "tool2", InstallPath: "/bin/tool2.exe", By: "/usr/bin/tool2.cmd"}},
 			NotOnPath: []string{"/bin/toolctl", "/bin/toold"},
@@ -815,6 +845,7 @@ func TestReporterJSON(t *testing.T) {
       "created_at": "0001-01-01T00:00:00Z",
       "updated_at": "0001-01-01T00:00:00Z"
     },
+    "unmatchedAssetPattern": "tool_*_linux_x86_64.tar.gz",
     "downloadPath": "/work/tool_linux_amd64.tar.gz",
     "downloadSize": 21,
     "extractDir": "/work/extracted",

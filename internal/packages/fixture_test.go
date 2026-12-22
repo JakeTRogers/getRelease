@@ -3,6 +3,7 @@ package packages
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"errors"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 // testNow is what the one injected clock reads in every test.
@@ -252,11 +254,16 @@ type seed struct {
 	installPath string
 	// digest is the Digest recorded for the Asset; empty means none.
 	digest string
+	// asset names the raw Asset the Package was installed from; empty names
+	// it after its repo.
+	asset string
+	// pattern is the Asset pattern recorded for the Package; the zero value
+	// records none, as History did before Asset patterns.
+	pattern platform.AssetPattern
 }
 
-// installed records s in History as installed from the raw Asset named after
-// its repo, with its Binary on disk in the Install directory, and returns
-// the Package.
+// installed records s in History as installed from its raw Asset, with its
+// Binary on disk in the Install directory, and returns the Package.
 func (f *fixture) installed(s seed) history.Package {
 	f.t.Helper()
 	path := s.installPath
@@ -277,16 +284,17 @@ func (f *fixture) installed(s seed) history.Package {
 	if err != nil {
 		f.t.Fatalf("open History: %v", err)
 	}
-	asset := s.repo + "_linux_amd64"
+	asset := cmp.Or(s.asset, s.repo+"_linux_amd64")
 	recorded, err := h.RecordInstall(history.Install{
-		Host:     s.host,
-		Owner:    s.owner,
-		Repo:     s.repo,
-		Tag:      s.tag,
-		Asset:    history.AssetInfo{Name: asset, URL: "https://example.invalid/" + s.tag + "/" + asset, Digest: s.digest},
-		Binaries: []history.Binary{{Name: asset, InstalledAs: s.repo, InstallPath: path}},
-		OS:       "linux",
-		Arch:     "amd64",
+		Host:         s.host,
+		Owner:        s.owner,
+		Repo:         s.repo,
+		Tag:          s.tag,
+		Asset:        history.AssetInfo{Name: asset, URL: "https://example.invalid/" + s.tag + "/" + asset, Digest: s.digest},
+		AssetPattern: s.pattern,
+		Binaries:     []history.Binary{{Name: asset, InstalledAs: s.repo, InstallPath: path}},
+		OS:           "linux",
+		Arch:         "amd64",
 	})
 	if err != nil {
 		f.t.Fatalf("seed History: %v", err)

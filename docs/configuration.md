@@ -57,7 +57,7 @@ If the file still can't be deleted, getRelease prints the `sudo rm` command so y
 | `assetPreferences.os` | Detected | The operating system an asset must be for |
 | `assetPreferences.arch` | Detected | The architecture an asset must be for |
 | `assetPreferences.formats` | `tar.gz`, `zip` | Preferred archive formats, best first |
-| `assetPreferences.excludePatterns` | `*.deb`, `*.rpm`, `*.apk`, `*.msi`, `*.pkg`, `*.pkg.tar.zst` | Assets never to pick |
+| `assetPreferences.excludePatterns` | `*.deb`, `*.rpm`, `*.apk`, `*.msi`, `*.pkg`, `*.pkg.tar.zst` | Assets never to pick, unless you name one with [`--asset`](installing.md#pick-the-asset-yourself) |
 
 ## Change a setting
 

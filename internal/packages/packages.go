@@ -51,7 +51,8 @@ type Config struct {
 	Arch string
 	// Formats are the archive formats to prefer, most preferred first.
 	Formats []string
-	// ExcludePatterns are glob patterns of Asset names never to choose.
+	// ExcludePatterns are glob patterns of Asset names never to choose, unless
+	// the user gives an Asset pattern that names one.
 	ExcludePatterns []string
 	// KeepDownloads keeps each download after its Binaries are installed.
 	KeepDownloads bool
@@ -189,7 +190,7 @@ func (m *Manager) reportRelease(o *Outcome, resolution resolve.Resolution) {
 func (m *Manager) run(o *Outcome, req pipeline.Request) error {
 	result, err := m.pipeline.Run(req)
 	if result.AssetChoice != 0 {
-		o.Asset, o.Rosetta = &result.Asset, result.Rosetta
+		o.Asset, o.Rosetta, o.UnmatchedPattern = &result.Asset, result.Rosetta, result.UnmatchedPattern
 	}
 	o.DownloadPath, o.DownloadSize = result.DownloadPath, result.DownloadSize
 	o.ExtractDir, o.DownloadRemoved = result.ExtractDir, result.DownloadRemoved

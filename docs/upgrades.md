@@ -28,6 +28,20 @@ Name a package by one of its binaries, by `owner/repo` or by `host/owner/repo`. 
 - A package is refused if its recorded path isn't absolute or doesn't end in a valid file name.
 - An upgrade prints the same notes as an install when a binary's name [runs another file, or none](installing.md#when-another-file-runs-or-none). `upgrade --all` names each directory that isn't on your `PATH` only once.
 
+### Which asset an upgrade picks
+
+An upgrade picks the file [as a new install does](installing.md#how-the-asset-is-picked). When several files tie, the kind the package was installed from wins, by its [asset pattern](installing.md#the-asset-pattern): from `bat-*-x86_64-unknown-linux-gnu.tar.gz`, it picks `bat-v0.28.0-x86_64-unknown-linux-gnu.tar.gz` among the files that tie with it. So `upgrade --all` doesn't need a terminal to ask on, as from cron or CI.
+
+A pattern getRelease derived never outranks a file that comes out on top. When the file picked doesn't match it, as when a new release adds a kind of file that ranks higher, the package takes that file's pattern from then on, and a note says so:
+
+```text
+⚠️ Note: the asset pattern ripgrep-*-x86_64-unknown-linux-musl.tar.gz no longer matches the asset picked from BurntSushi/ripgrep 16.0.0: ripgrep-16.0.0-x86_64-unknown-linux-gnu.tar.gz
+```
+
+With `--format json`, the note isn't printed, and the [outcome](scripting.md#outcomes) has `unmatchedAssetPattern` instead.
+
+A pattern you gave with [`--asset`](installing.md#pick-the-asset-yourself) decides instead: only the files it matches count. When none of the new release's files matches it, the upgrade of that package fails, since another kind of file isn't the one you asked for. `upgrade --all` goes on with the others. To move on, give another pattern with `getRelease owner/repo --asset <glob>`, or forget the package with `getRelease history remove` and install it again.
+
 ### Check for upgrades in a script
 
 Add `--exit-code` to a dry run, and it exits with status 3 when it would upgrade a package, as `git diff --exit-code` does when it finds a difference. A cron job or a CI check can then test the [exit status](scripting.md#exit-status) instead of reading JSON:

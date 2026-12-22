@@ -12,6 +12,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/pipeline"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
@@ -431,6 +432,71 @@ func TestInstall(t *testing.T) {
 			check: func(t *testing.T, f *fixture, got Outcome) {
 				if got.Err == nil || !strings.Contains(got.Err.Error(), "unsupported GitHub host") || len(f.github.calls) != 0 {
 					t.Errorf("Outcome Err = %v after calls %v, want the Host refused before any request", got.Err, f.github.calls)
+				}
+			},
+		},
+		{
+			name: "given Asset pattern picks an Asset that names no platform",
+			setup: func(f *fixture) {
+				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_linux_amd64"}, {Name: "tool-static"}}})
+			},
+			ref:          toolRef,
+			opts:         InstallOptions{AssetPattern: "tool-STATIC"},
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				want := platform.AssetPattern{Glob: "tool-STATIC", Given: true}
+				if got.Asset == nil || got.Asset.Name != "tool-static" || f.recorded()[0].AssetPattern != want {
+					t.Errorf("Outcome Asset = %+v, recorded Asset pattern %+v; want tool-static and %+v", got.Asset, f.recorded()[0].AssetPattern, want)
+				}
+			},
+		},
+		{
+			name: "reinstall chooses by the Asset pattern given for the Package",
+			setup: func(f *fixture) {
+				f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0", asset: "tool-v1-static", pattern: platform.AssetPattern{Glob: "tool-*-static", Given: true}})
+				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_linux_amd64"}, {Name: "tool-v2-static"}}})
+			},
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				want := platform.AssetPattern{Glob: "tool-*-static", Given: true}
+				if got.Asset == nil || got.Asset.Name != "tool-v2-static" || f.recorded()[0].AssetPattern != want {
+					t.Errorf("Outcome Asset = %+v, recorded Asset pattern %+v; want tool-v2-static and %+v kept", got.Asset, f.recorded()[0].AssetPattern, want)
+				}
+			},
+		},
+		{
+			name: "Asset pattern given for a reinstall replaces the Package's",
+			setup: func(f *fixture) {
+				f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0", asset: "tool-v1-static", pattern: platform.AssetPattern{Glob: "tool-*-static", Given: true}})
+				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_linux_amd64"}, {Name: "tool-v2-static"}}})
+			},
+			ref:          toolRef,
+			opts:         InstallOptions{AssetPattern: "tool_linux_*"},
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				want := platform.AssetPattern{Glob: "tool_linux_*", Given: true}
+				if got.Asset == nil || got.Asset.Name != "tool_linux_amd64" || f.recorded()[0].AssetPattern != want {
+					t.Errorf("Outcome Asset = %+v, recorded Asset pattern %+v; want tool_linux_amd64 and %+v", got.Asset, f.recorded()[0].AssetPattern, want)
+				}
+			},
+		},
+		{
+			name:    "given Asset pattern that matches nothing fails",
+			ref:     toolRef,
+			opts:    InstallOptions{AssetPattern: "*-musl"},
+			want:    Failed,
+			wantTag: "v2.0.0",
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				want := `no matching assets for --asset "*-musl" in release v2.0.0; available: tool_linux_amd64`
+				if got.Err == nil || got.Err.Error() != want || exists(f.cfg.DownloadDir) {
+					t.Errorf("Outcome Err = %v, want %q before downloading", got.Err, want)
 				}
 			},
 		},

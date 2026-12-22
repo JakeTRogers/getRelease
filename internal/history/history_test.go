@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/semver"
 )
 
@@ -60,12 +61,13 @@ func TestRecordInstall(t *testing.T) {
 
 	existing := Package{
 		ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.0.0", PinLevel: PinMinor,
-		Asset:       AssetInfo{Name: "tool_linux_amd64.tar.gz", URL: "https://old"},
-		Binaries:    []Binary{{Name: "tool", InstalledAs: "tool", InstallPath: "/bin/tool"}},
-		OS:          "linux",
-		Arch:        "amd64",
-		InstalledAt: firstInstall,
-		UpdatedAt:   firstInstall,
+		Asset:        AssetInfo{Name: "tool_linux_amd64.tar.gz", URL: "https://old"},
+		AssetPattern: platform.AssetPattern{Glob: "tool_linux_*", Given: true},
+		Binaries:     []Binary{{Name: "tool", InstalledAs: "tool", InstallPath: "/bin/tool"}},
+		OS:           "linux",
+		Arch:         "amd64",
+		InstalledAt:  firstInstall,
+		UpdatedAt:    firstInstall,
 	}
 	newBinaries := []Binary{{Name: "tool", InstalledAs: "tl", InstallPath: "/opt/tl"}}
 
@@ -76,22 +78,30 @@ func TestRecordInstall(t *testing.T) {
 		want    []Package
 	}{
 		{
-			name:    "first install gets an ID and both timestamps",
-			install: Install{Host: "github.com", Owner: "acme", Repo: "tool", Tag: "v1.0.0", OS: "linux", Arch: "amd64", Binaries: newBinaries},
-			want:    []Package{{Owner: "acme", Repo: "tool", Tag: "v1.0.0", OS: "linux", Arch: "amd64", Binaries: newBinaries, InstalledAt: testNow, UpdatedAt: testNow}},
+			name: "first install gets an ID and both timestamps",
+			install: Install{
+				Host: "github.com", Owner: "acme", Repo: "tool", Tag: "v1.0.0", OS: "linux", Arch: "amd64",
+				AssetPattern: platform.AssetPattern{Glob: "tool_*_linux_amd64.tar.gz"}, Binaries: newBinaries,
+			},
+			want: []Package{{
+				Owner: "acme", Repo: "tool", Tag: "v1.0.0", OS: "linux", Arch: "amd64",
+				AssetPattern: platform.AssetPattern{Glob: "tool_*_linux_amd64.tar.gz"}, Binaries: newBinaries, InstalledAt: testNow, UpdatedAt: testNow,
+			}},
 		},
 		{
 			name:    "reinstall keeps ID, InstalledAt and Pin level and refreshes the rest",
 			history: []Package{existing},
 			install: Install{
 				Owner: "Acme", Repo: "Tool", Tag: "v1.1.0", OS: "darwin", Arch: "arm64",
-				Asset:    AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new", Digest: "sha256:ab12"},
-				Binaries: newBinaries,
+				Asset:        AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new", Digest: "sha256:ab12"},
+				AssetPattern: platform.AssetPattern{Glob: "tool_darwin_arm64.tar.gz"},
+				Binaries:     newBinaries,
 			},
 			want: []Package{{
 				ID: "rec1", Owner: "Acme", Repo: "Tool", Tag: "v1.1.0", PinLevel: PinMinor,
-				Asset:    AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new", Digest: "sha256:ab12"},
-				Binaries: newBinaries, OS: "darwin", Arch: "arm64",
+				Asset:        AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new", Digest: "sha256:ab12"},
+				AssetPattern: platform.AssetPattern{Glob: "tool_darwin_arm64.tar.gz"},
+				Binaries:     newBinaries, OS: "darwin", Arch: "arm64",
 				InstalledAt: firstInstall, UpdatedAt: testNow,
 			}},
 		},
@@ -905,6 +915,11 @@ func TestOpen(t *testing.T) {
 			name: "Asset with its Digest",
 			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r","asset":{"name":"r_linux_amd64","url":"https://u","digest":"sha256:ab12"}}]}`,
 			want: []Package{{ID: "1", Owner: "ok", Repo: "r", Asset: AssetInfo{Name: "r_linux_amd64", URL: "https://u", Digest: "sha256:ab12"}}},
+		},
+		{
+			name: "Asset pattern the user gave",
+			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r","assetPattern":{"glob":"r-*-musl.tar.gz","given":true}}]}`,
+			want: []Package{{ID: "1", Owner: "ok", Repo: "r", AssetPattern: platform.AssetPattern{Glob: "r-*-musl.tar.gz", Given: true}}},
 		},
 		{
 			name: "Asset recorded before Digests were",

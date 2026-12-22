@@ -94,12 +94,13 @@ var (
 	downloadAll = &batch{doing: "downloading", summary: installSummary("downloaded"), failed: "download completed with failures"}
 )
 
-// assetChoiceNotes says why each way of choosing picked the Asset.
+// assetChoiceNotes says why each way of choosing picked the Asset. The note
+// for PatternMatch is followed by the Asset pattern.
 var assetChoiceNotes = map[packages.AssetChoice]string{
-	packages.OnlyMatch: "auto-selected, single match",
-	packages.Preferred: "auto-selected, preferred match",
-	packages.Recorded:  "same asset as the installed release",
-	packages.Prompted:  "selected",
+	packages.OnlyMatch:    "auto-selected, single match",
+	packages.Preferred:    "auto-selected, preferred match",
+	packages.PatternMatch: "matches the asset pattern",
+	packages.Prompted:     "selected",
 }
 
 // event writes e as text. Use it as packages.Deps.Events.
@@ -126,7 +127,11 @@ func (r *reporter) event(e packages.Event) {
 		}
 		r.detail("Release: %s", releaseSummary(e.Release))
 	case packages.EventAsset:
-		r.detail("-> %s (%s, %s)", e.Asset.Name, formatBytes(e.Asset.Size), assetChoiceNotes[e.AssetChoice])
+		note := assetChoiceNotes[e.AssetChoice]
+		if e.AssetChoice == packages.PatternMatch {
+			note += " " + e.AssetPattern
+		}
+		r.detail("-> %s (%s, %s)", e.Asset.Name, formatBytes(e.Asset.Size), note)
 		if e.Rosetta {
 			r.under(statusLine(r.out, status.Warning, "No asset for darwin/arm64 — taking %s, built for amd64, to run under Rosetta 2", e.Asset.Name))
 		}
@@ -246,6 +251,9 @@ func (r *reporter) outcome(o packages.Outcome) {
 			r.headline(r.errOut, oneLine, status.Failed, "Failed %s %s: %v", r.all.doing, o.Label(), o.Err)
 		}
 		r.writeWaiting()
+	}
+	if o.UnmatchedPattern != "" {
+		r.statusTo(r.errOut, status.Warning, "Note: the asset pattern %s no longer matches the asset picked from %s %s: %s", o.UnmatchedPattern, o.Label(), o.Release.TagName, o.Asset.Name)
 	}
 	for _, path := range o.Untracked {
 		r.statusTo(r.errOut, status.Warning, "Note: %s from the previous %s install (%s) is no longer tracked; it was left in place", path, o.Label(), o.From)
@@ -392,13 +400,16 @@ type outcomeJSON struct {
 	Asset    *github.Asset `json:"asset,omitempty"`
 	// Rosetta is set when Asset is built for amd64 and runs under Rosetta 2
 	// on a Mac with Apple silicon.
-	Rosetta         bool             `json:"rosetta,omitempty"`
-	DownloadPath    string           `json:"downloadPath,omitempty"`
-	DownloadSize    int64            `json:"downloadSize,omitempty"`
-	ExtractDir      string           `json:"extractDir,omitempty"`
-	DownloadRemoved bool             `json:"downloadRemoved,omitempty"`
-	Binaries        []history.Binary `json:"binaries,omitempty"`
-	Untracked       []string         `json:"untracked,omitempty"`
+	Rosetta bool `json:"rosetta,omitempty"`
+	// UnmatchedAssetPattern is the Package's derived Asset pattern when it
+	// does not match Asset, which was picked as for a new install.
+	UnmatchedAssetPattern string           `json:"unmatchedAssetPattern,omitempty"`
+	DownloadPath          string           `json:"downloadPath,omitempty"`
+	DownloadSize          int64            `json:"downloadSize,omitempty"`
+	ExtractDir            string           `json:"extractDir,omitempty"`
+	DownloadRemoved       bool             `json:"downloadRemoved,omitempty"`
+	Binaries              []history.Binary `json:"binaries,omitempty"`
+	Untracked             []string         `json:"untracked,omitempty"`
 	lookupJSON
 }
 
@@ -412,24 +423,25 @@ type cooldownJSON struct {
 // newOutcomeJSON returns the JSON form of o.
 func newOutcomeJSON(o packages.Outcome) outcomeJSON {
 	view := outcomeJSON{
-		Outcome:           string(o.Kind),
-		Host:              o.Host,
-		Owner:             o.Owner,
-		Repo:              o.Repo,
-		Label:             o.Label(),
-		From:              o.From,
-		RequestedTag:      o.RequestedTag,
-		Reason:            string(o.Reason),
-		BlockedByCooldown: o.BlockedByCooldown,
-		Asset:             o.Asset,
-		Rosetta:           o.Rosetta,
-		DownloadPath:      o.DownloadPath,
-		DownloadSize:      o.DownloadSize,
-		ExtractDir:        o.ExtractDir,
-		DownloadRemoved:   o.DownloadRemoved,
-		Binaries:          o.Binaries,
-		Untracked:         o.Untracked,
-		lookupJSON:        newLookupJSON(o.Lookup),
+		Outcome:               string(o.Kind),
+		Host:                  o.Host,
+		Owner:                 o.Owner,
+		Repo:                  o.Repo,
+		Label:                 o.Label(),
+		From:                  o.From,
+		RequestedTag:          o.RequestedTag,
+		Reason:                string(o.Reason),
+		BlockedByCooldown:     o.BlockedByCooldown,
+		Asset:                 o.Asset,
+		Rosetta:               o.Rosetta,
+		UnmatchedAssetPattern: o.UnmatchedPattern,
+		DownloadPath:          o.DownloadPath,
+		DownloadSize:          o.DownloadSize,
+		ExtractDir:            o.ExtractDir,
+		DownloadRemoved:       o.DownloadRemoved,
+		Binaries:              o.Binaries,
+		Untracked:             o.Untracked,
+		lookupJSON:            newLookupJSON(o.Lookup),
 	}
 	if o.Release != nil {
 		view.To, view.ReleaseName = o.Release.TagName, o.Release.DisplayName()

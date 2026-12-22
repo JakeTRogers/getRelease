@@ -211,8 +211,9 @@ func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePat
 }
 
 // Prefs are the preferences an Asset is chosen by: the platform it must
-// match, the archive formats in order of preference, and glob patterns of
-// Asset names never to choose.
+// match, the archive formats in order of preference, glob patterns of Asset
+// names never to choose but by a given Asset pattern, and the Package's Asset
+// pattern.
 type Prefs struct {
 	OS   string
 	Arch string
@@ -223,6 +224,9 @@ type Prefs struct {
 	Rosetta         bool
 	Formats         []string
 	ExcludePatterns []string
+	// Pattern is the Asset pattern: a given one decides, and a derived one
+	// settles a tie. The zero AssetPattern has none.
+	Pattern AssetPattern
 }
 
 // Platform names the platform an Asset must match, as os/arch, followed by
@@ -263,75 +267,162 @@ func isAppleSilicon(osName, arch string) bool {
 	return NormalizeOS(osName) == "darwin" && NormalizeArch(arch) == "arm64"
 }
 
-// ChooseAsset chooses the Asset to download from a Release's assets. An
-// Asset named exactly recordedName, the one a Package was last installed
-// from, wins outright when keepsRecorded says so. Otherwise the Assets
-// matching prefs are ranked into candidates, and best is the top one when it
-// ranks strictly above the rest. best is nil when nothing matches or when the
-// top candidates tie, leaving the choice among candidates to the caller.
+// AssetPattern is a Package's Asset pattern: a glob that names the kind of
+// Asset it installs from, matched against Asset names ignoring case. History
+// records it with the Package, as JSON.
+type AssetPattern struct {
+	Glob string `json:"glob"`
+	// Given reports that the user gave Glob with --asset. Otherwise getRelease
+	// derived it from the Asset it chose, with DeriveAssetPattern.
+	Given bool `json:"given"`
+}
+
+// Choice is the Asset ChooseAsset found, or the Assets to choose among.
+type Choice struct {
+	// Best is the Asset to take: the top Candidate when it ranks strictly
+	// above the rest, or the one the Asset pattern chose. It is nil when there
+	// is no Candidate or when the top ones tie, leaving the choice among
+	// Candidates to the caller.
+	Best *github.Asset
+	// Candidates are the Assets to choose among, best first.
+	Candidates []github.Asset
+	// ByPattern reports that the Asset pattern chose Best: a given one matched
+	// it alone, or a derived one settled a tie for it.
+	ByPattern bool
+}
+
+// ChooseAsset chooses the Asset to download among the assets of the Release
+// tagged tag.
 //
-// On Linux with musl, an Asset built for glibc is never chosen, not even the
-// recorded one. A Mac with Apple silicon takes an Asset built for amd64 only
-// as a last resort: when no Asset matches it, and Rosetta 2 is installed.
-func ChooseAsset(assets []github.Asset, prefs Prefs, recordedName string) (best *github.Asset, candidates []github.Asset) {
-	candidates = MatchAssets(assets, prefs.OS, prefs.Arch, prefs.Formats, prefs.ExcludePatterns)
+// The Candidates are the Assets that match the platform, ranked as
+// MatchAssets ranks them. On Linux with musl, an Asset built for glibc doesn't
+// match the platform. A Mac with Apple silicon takes an Asset built for amd64
+// only as a last resort: when no other Asset matches it, and Rosetta 2 is
+// installed. When one Candidate ranks above the rest, it is Best, whatever a
+// derived Pattern says.
+//
+// A derived Pattern only settles a tie among the Candidates that rank best:
+// of those it matches, it takes the one of the kind it was derived from, the
+// one whose own pattern, derived with tag, is the same, or else the one it
+// matches. When it matches several of either, they remain to choose among,
+// and when it matches none, the tie stands.
+//
+// A given Pattern stands in for the platform match, the C library and Rosetta
+// 2 included: the Candidates are the Assets it matches, but for the files
+// ShouldSkipAsset leaves out, ranked by format alone.
+func ChooseAsset(assets []github.Asset, tag string, prefs Prefs) Choice {
+	if prefs.Pattern.Given {
+		choice := choose(matchGivenPattern(assets, prefs.Pattern.Glob), prefs.byFormat)
+		choice.ByPattern = choice.Best != nil && len(choice.Candidates) == 1
+		return choice
+	}
+	candidates, arch := prefs.platformCandidates(assets)
+	compare := prefs.byRank(arch)
+	choice := choose(candidates, compare)
+	if choice.Best != nil || len(candidates) == 0 || prefs.Pattern.Glob == "" {
+		return choice
+	}
+	return settleTie(choice, tied(candidates, compare), tag, prefs.Pattern.Glob)
+}
+
+// settleTie settles the tie of choice among tied, its Candidates that rank
+// best, by the derived Asset pattern glob of the Release tagged tag, as
+// ChooseAsset describes.
+func settleTie(choice Choice, tied []github.Asset, tag, glob string) Choice {
+	var matched, sameKind []github.Asset
+	for _, a := range tied {
+		if !MatchesAssetPattern(a.Name, glob) {
+			continue
+		}
+		matched = append(matched, a)
+		if strings.EqualFold(DeriveAssetPattern(a.Name, tag), glob) {
+			sameKind = append(sameKind, a)
+		}
+	}
+	settled := sameKind
+	if len(settled) == 0 {
+		settled = matched
+	}
+	switch len(settled) {
+	case 0:
+		slog.Debug("asset pattern matched none of the assets that tie", "pattern", glob, "tag", tag)
+		return choice
+	case 1:
+		top := settled[0]
+		return Choice{Best: &top, Candidates: settled, ByPattern: true}
+	default:
+		return Choice{Candidates: settled}
+	}
+}
+
+// platformCandidates returns the assets that match the platform of p, best
+// first, and the architecture they match. On Linux with musl, none is built
+// for glibc. A Mac with Apple silicon that no Asset matches falls back on the
+// Assets built for amd64, when Rosetta 2 is installed to run them.
+func (p Prefs) platformCandidates(assets []github.Asset) ([]github.Asset, string) {
+	candidates := MatchAssets(assets, p.OS, p.Arch, p.Formats, p.ExcludePatterns)
 	candidates = slices.DeleteFunc(candidates, func(a github.Asset) bool {
-		if !prefs.wrongLibc(a.Name) {
+		if !p.wrongLibc(a.Name) {
 			return false
 		}
 		slog.Debug("skipping asset (built for glibc, the system has musl)", "name", a.Name)
 		return true
 	})
-	if recordedName != "" && prefs.keepsRecorded(recordedName, candidates) {
-		for i := range assets {
-			if assets[i].Name == recordedName {
-				return &assets[i], nil
-			}
-		}
-	}
-	arch := prefs.Arch
-	if len(candidates) == 0 && prefs.Rosetta && isAppleSilicon(prefs.OS, prefs.Arch) {
+	if len(candidates) == 0 && p.Rosetta && isAppleSilicon(p.OS, p.Arch) {
 		// The last resort of a Mac with Apple silicon is an Asset built for
 		// amd64, which runs under Rosetta 2.
-		candidates, arch = MatchAssets(assets, prefs.OS, "amd64", prefs.Formats, prefs.ExcludePatterns), "amd64"
+		return MatchAssets(assets, p.OS, "amd64", p.Formats, p.ExcludePatterns), "amd64"
 	}
+	return candidates, p.Arch
+}
+
+// byRank compares the Assets named a and b as candidates built for arch, as
+// MatchAssets ranks them: positive when a ranks above b.
+func (p Prefs) byRank(arch string) func(a, b string) int {
+	return func(a, b string) int { return compareAssets(a, b, p.OS, arch, p.Formats) }
+}
+
+// byFormat compares the Assets named a and b by format alone: positive when a
+// is in the more preferred format.
+func (p Prefs) byFormat(a, b string) int {
+	return cmp.Compare(FormatScore(a, p.Formats), FormatScore(b, p.Formats))
+}
+
+// choose returns the Choice among candidates, which it sorts best first by
+// compare: the first is Best when it ranks above the second.
+func choose(candidates []github.Asset, compare func(a, b string) int) Choice {
 	if len(candidates) == 0 {
-		return nil, nil
+		return Choice{}
 	}
-	top, unique := bestAsset(candidates, prefs.OS, arch, prefs.Formats)
-	if !unique {
-		return nil, candidates
+	slices.SortStableFunc(candidates, func(a, b github.Asset) int { return compare(b.Name, a.Name) })
+	if len(tied(candidates, compare)) > 1 {
+		return Choice{Candidates: candidates}
 	}
-	return &top, candidates
+	top := candidates[0]
+	return Choice{Best: &top, Candidates: candidates}
 }
 
-// keepsRecorded reports whether the recorded Asset named name wins outright
-// over candidates, the Assets that match p. On Linux with musl, one built for
-// glibc never does. One built for amd64, which a Mac with Apple silicon took
-// under Rosetta 2 for want of anything else, gives way once the Release has
-// an Asset that matches, and is never taken without Rosetta 2.
-func (p Prefs) keepsRecorded(name string, candidates []github.Asset) bool {
-	if p.wrongLibc(name) {
-		return false
+// tied returns the first of candidates, sorted best first by compare, with
+// those that rank the same.
+func tied(candidates []github.Asset, compare func(a, b string) int) []github.Asset {
+	n := 1
+	for n < len(candidates) && compare(candidates[n].Name, candidates[0].Name) == 0 {
+		n++
 	}
-	return !NeedsRosetta(p.OS, p.Arch, name) || len(candidates) == 0 && p.Rosetta
+	return candidates[:n]
 }
 
-// bestAsset returns the highest-ranked asset and whether that choice is unambiguous.
-func bestAsset(assets []github.Asset, osName, arch string, formats []string) (github.Asset, bool) {
-	if len(assets) == 0 {
-		return github.Asset{}, false
-	}
-
-	best, unique := assets[0], true
-	for _, asset := range assets[1:] {
-		switch rank := compareAssets(asset.Name, best.Name, osName, arch, formats); {
-		case rank > 0:
-			best, unique = asset, true
-		case rank == 0:
-			unique = false
+// matchGivenPattern returns the assets that the given Asset pattern glob
+// matches, apart from those ShouldSkipAsset leaves out. An exclude pattern
+// does not apply: the glob is what the user asked for.
+func matchGivenPattern(assets []github.Asset, glob string) []github.Asset {
+	var matched []github.Asset
+	for _, a := range assets {
+		if ShouldSkipAsset(a.Name) || !MatchesAssetPattern(a.Name, glob) {
+			continue
 		}
+		matched = append(matched, a)
 	}
-
-	return best, unique
+	slog.Debug("matched given asset pattern", "pattern", glob, "count", len(matched))
+	return matched
 }

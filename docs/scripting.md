@@ -15,7 +15,7 @@ When more than one applies, `2` wins over `1`, and `1` over `3`.
 
 getRelease can only ask questions on a terminal. Without one, these fail instead:
 
-- An install where several assets suit your system equally well. Change [`assetPreferences`](configuration.md#all-settings) so that one wins.
+- An install where several assets suit your system equally well. Name the one you want with [`--asset`](installing.md#pick-the-asset-yourself), or change [`assetPreferences`](configuration.md#all-settings) so that one wins. For a package installed before, its [asset pattern](upgrades.md#which-asset-an-upgrade-picks) settles such a tie, so an upgrade asks only when the pattern doesn't single one out.
 - An install of an archive with several binaries. Choose them with [`--binary`](installing.md#archives-with-several-binaries).
 - A binary name that several packages installed. Use `owner/repo`.
 - `history clear`, and `config reset` with no key. Add `--force`.
@@ -28,7 +28,7 @@ Text output is for people: it has emoji in it, in a pipe too, and its wording ca
 | --- | --- |
 | `getRelease owner/repo`, `getRelease upgrade` | An array of [outcomes](#outcomes) |
 | `getRelease list` | An array of releases, or of assets when you name a tag, with the fields GitHub gives them |
-| `getRelease history list` | An array of packages, as history records them. Each one's `asset` has its [`digest`](installing.md#what-happens-to-the-download), unless history has none |
+| `getRelease history list` | An array of packages, as history records them. Each one's `asset` has its [`digest`](installing.md#what-happens-to-the-download), unless history has none. Its `assetPattern` has the `glob` of its [asset pattern](installing.md#the-asset-pattern), and `given`, which is `true` when you gave it with `--asset`. A package that hasn't been upgraded or installed again since getRelease began keeping patterns has none yet |
 | `getRelease uninstall` | [What happened](#uninstall) to each binary and to the package |
 | `getRelease relocate` | [What happened](#relocation) to each binary |
 | `getRelease config show` | Every setting |
@@ -62,6 +62,7 @@ If an install or an upgrade fails, the array is still printed, with the failure 
 | `cooldown` | Set when a [fallback release](cooldown.md#when-the-latest-release-is-too-new) was used: the cooldown in `days`, the `skippedTag` that was too new, and its age in `skippedAgeDays` |
 | `asset` | The asset that was picked, with the fields GitHub gives it. Its [`digest`](installing.md#what-happens-to-the-download) is left out when GitHub reports none |
 | `rosetta` | `true` when the asset is built for `amd64` and runs [under Rosetta 2](installing.md#on-a-mac-with-apple-silicon), because a Mac with Apple silicon had no other to take |
+| `unmatchedAssetPattern` | The package's [asset pattern](upgrades.md#which-asset-an-upgrade-picks), when it no longer matches the asset that was picked |
 | `downloadPath`, `downloadSize`, `extractDir` | Where the asset was downloaded, its size in bytes, and where it was unpacked |
 | `downloadRemoved` | `true` once the download has been deleted after the install |
 | `binaries` | The `name`, `installedAs` and `installPath` of each binary that was installed or upgraded |
