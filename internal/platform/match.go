@@ -248,13 +248,6 @@ func (p Prefs) wrongLibc(name string) bool {
 	return p.musl() && ContainsKeyword(name, glibcKeywords)
 }
 
-// NeedsRosetta reports whether the Asset named name needs Rosetta 2 to run on
-// osName and arch: whether they are those of a Mac with Apple silicon and the
-// Asset is built for amd64 alone.
-func NeedsRosetta(osName, arch, name string) bool {
-	return isAppleSilicon(osName, arch) && ContainsKeyword(name, ArchKeywords("amd64")) && !ContainsKeyword(name, ArchKeywords("arm64"))
-}
-
 // isAppleSilicon reports whether osName and arch are those of a Mac with
 // Apple silicon.
 func isAppleSilicon(osName, arch string) bool {
@@ -283,6 +276,9 @@ type Choice struct {
 	// ByPattern reports that the Asset pattern chose Best: a given one matched
 	// it alone, or a derived one settled a tie for it.
 	ByPattern bool
+	// Rosetta reports that the Candidates are built for amd64, the last
+	// resort of a Mac with Apple silicon, which runs them under Rosetta 2.
+	Rosetta bool
 }
 
 // ChooseAsset chooses the Asset to download among the assets of the Release
@@ -310,13 +306,18 @@ func ChooseAsset(assets []github.Asset, tag string, prefs Prefs) Choice {
 		choice.ByPattern = choice.Best != nil && len(choice.Candidates) == 1
 		return choice
 	}
-	candidates, arch := prefs.platformCandidates(assets)
+	candidates, rosetta := prefs.platformCandidates(assets)
+	arch := prefs.Arch
+	if rosetta {
+		arch = "amd64"
+	}
 	compare := prefs.byRank(arch)
 	choice := choose(candidates, compare)
-	if choice.Best != nil || len(candidates) == 0 || prefs.Pattern.Glob == "" {
-		return choice
+	if choice.Best == nil && len(candidates) > 0 && prefs.Pattern.Glob != "" {
+		choice = settleTie(choice, tied(candidates, compare), tag, prefs.Pattern.Glob)
 	}
-	return settleTie(choice, tied(candidates, compare), tag, prefs.Pattern.Glob)
+	choice.Rosetta = rosetta
+	return choice
 }
 
 // settleTie settles the tie of choice among tied, its Candidates that rank
@@ -350,11 +351,11 @@ func settleTie(choice Choice, tied []github.Asset, tag, glob string) Choice {
 }
 
 // platformCandidates returns the assets that match the platform of p, best
-// first, and the architecture they match. On Linux with musl, none is built
-// for glibc. A Mac with Apple silicon that no Asset matches falls back on the
-// Assets built for amd64, when Rosetta 2 is installed to run them.
-func (p Prefs) platformCandidates(assets []github.Asset) ([]github.Asset, string) {
-	candidates := MatchAssets(assets, p.OS, p.Arch, p.Formats, p.ExcludePatterns)
+// first. On Linux with musl, none is built for glibc. A Mac with Apple
+// silicon that no Asset matches falls back on the Assets built for amd64,
+// when Rosetta 2 is installed to run them, and then rosetta is set.
+func (p Prefs) platformCandidates(assets []github.Asset) (candidates []github.Asset, rosetta bool) {
+	candidates = MatchAssets(assets, p.OS, p.Arch, p.Formats, p.ExcludePatterns)
 	candidates = slices.DeleteFunc(candidates, func(a github.Asset) bool {
 		if !p.wrongLibc(a.Name) {
 			return false
@@ -365,9 +366,9 @@ func (p Prefs) platformCandidates(assets []github.Asset) ([]github.Asset, string
 	if len(candidates) == 0 && p.Rosetta && isAppleSilicon(p.OS, p.Arch) {
 		// The last resort of a Mac with Apple silicon is an Asset built for
 		// amd64, which runs under Rosetta 2.
-		return MatchAssets(assets, p.OS, "amd64", p.Formats, p.ExcludePatterns), "amd64"
+		return MatchAssets(assets, p.OS, "amd64", p.Formats, p.ExcludePatterns), true
 	}
-	return candidates, p.Arch
+	return candidates, false
 }
 
 // byRank compares the Assets named a and b as candidates built for arch, as

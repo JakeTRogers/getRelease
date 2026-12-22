@@ -285,13 +285,10 @@ func (p Pipeline) Run(req Request) (Result, error) {
 		return result, err
 	}
 	asset := c.asset
-	result.Asset, result.AssetChoice = asset, c.choice
+	result.Asset, result.AssetChoice, result.Rosetta = asset, c.choice, c.rosetta
 	if !pattern.Given && pattern.Glob != "" && !platform.MatchesGlob(asset.Name, pattern.Glob) {
 		result.UnmatchedPattern = pattern.Glob
 	}
-	// An Asset that a given Asset pattern names is the user's choice, not a
-	// last resort, whatever it is built for.
-	result.Rosetta = !pattern.Given && platform.NeedsRosetta(req.OS, req.Arch, asset.Name)
 	p.report(Step{Kind: StepAsset, Asset: asset, AssetChoice: c.choice, AssetPattern: c.pattern, Rosetta: result.Rosetta})
 	if err := checkRecordedDigest(req.Package, req.Release, asset); err != nil {
 		return result, err
@@ -392,6 +389,11 @@ type chosen struct {
 	// pattern is the glob of the Asset pattern that chose the Asset, when
 	// choice is PatternMatch.
 	pattern string
+	// rosetta reports that the Asset is built for amd64, the last resort of a
+	// Mac with Apple silicon, which runs it under Rosetta 2. An Asset that a
+	// given Asset pattern names is the user's choice, not a last resort,
+	// whatever it is built for.
+	rosetta bool
 }
 
 // chooseAsset chooses the Asset to download from req.Release by the platform
@@ -408,13 +410,17 @@ func (p Pipeline) chooseAsset(req Request, pattern platform.AssetPattern) (chose
 		Pattern:         pattern,
 	}
 	choice := platform.ChooseAsset(req.Release.Assets, req.Release.TagName, prefs)
+	c := chosen{rosetta: choice.Rosetta}
 	switch candidates := choice.Candidates; {
 	case choice.Best != nil && choice.ByPattern:
-		return chosen{asset: *choice.Best, choice: PatternMatch, pattern: pattern.Glob}, nil
+		c.asset, c.choice, c.pattern = *choice.Best, PatternMatch, pattern.Glob
+		return c, nil
 	case choice.Best != nil && len(candidates) == 1:
-		return chosen{asset: *choice.Best, choice: OnlyMatch}, nil
+		c.asset, c.choice = *choice.Best, OnlyMatch
+		return c, nil
 	case choice.Best != nil:
-		return chosen{asset: *choice.Best, choice: Preferred}, nil
+		c.asset, c.choice = *choice.Best, Preferred
+		return c, nil
 	case len(candidates) == 0:
 		return chosen{}, noMatchingAsset(req, pattern, prefs)
 	}
@@ -425,7 +431,8 @@ func (p Pipeline) chooseAsset(req Request, pattern platform.AssetPattern) (chose
 	if i < 0 || i >= len(choice.Candidates) {
 		return chosen{}, fmt.Errorf("choosing asset: choice %d out of range", i)
 	}
-	return chosen{asset: choice.Candidates[i], choice: Prompted}, nil
+	c.asset, c.choice = choice.Candidates[i], Prompted
+	return c, nil
 }
 
 // noMatchingAsset returns the error for a Release with no Asset to choose

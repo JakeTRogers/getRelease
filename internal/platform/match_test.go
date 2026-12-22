@@ -261,6 +261,8 @@ func TestChooseAsset(t *testing.T) {
 		wantCandidates []string
 		// wantByPattern is whether the Asset pattern chose wantBest.
 		wantByPattern bool
+		// wantRosetta is whether the Candidates run under Rosetta 2.
+		wantRosetta bool
 	}{
 		{
 			name:           "single match",
@@ -499,6 +501,7 @@ func TestChooseAsset(t *testing.T) {
 			prefs:          appleSiliconWithRosetta,
 			wantBest:       "tool_darwin_amd64.tar.gz",
 			wantCandidates: []string{"tool_darwin_amd64.tar.gz", "tool_darwin_amd64.zip"},
+			wantRosetta:    true,
 		},
 		{
 			name:           "universal Asset ranks above one built for amd64 under Rosetta 2",
@@ -531,6 +534,7 @@ func TestChooseAsset(t *testing.T) {
 			wantBest:       "tool-extra_darwin_amd64.tar.gz",
 			wantCandidates: []string{"tool-extra_darwin_amd64.tar.gz"},
 			wantByPattern:  true,
+			wantRosetta:    true,
 		},
 		{
 			name:    "derived Asset pattern of an amd64 build is not taken without Rosetta 2",
@@ -580,6 +584,9 @@ func TestChooseAsset(t *testing.T) {
 			}
 			if got.ByPattern != tt.wantByPattern {
 				t.Errorf("ChooseAsset() ByPattern = %v, want %v", got.ByPattern, tt.wantByPattern)
+			}
+			if got.Rosetta != tt.wantRosetta {
+				t.Errorf("ChooseAsset() Rosetta = %v, want %v", got.Rosetta, tt.wantRosetta)
 			}
 		})
 	}
