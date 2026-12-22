@@ -68,19 +68,26 @@ func MatchesExcludePattern(name string, patterns []string) bool {
 // ContainsKeyword checks if the asset name (lowered) contains any of the keywords.
 // Keywords are matched as delimited substrings: they must be bounded by
 // start/end of string or a non-alphanumeric character to avoid false matches
-// (e.g. "win" should not match "darwin").
+// (e.g. "win" should not match "darwin"). Every occurrence counts, so the
+// "linux" that starts "linuxkit" does not hide the one in
+// "linuxkit-linux-amd64".
 func ContainsKeyword(name string, keywords []string) bool {
 	lower := strings.ToLower(name)
 	for _, kw := range keywords {
-		idx := strings.Index(lower, strings.ToLower(kw))
-		if idx < 0 {
-			continue
-		}
-		// Check that the match is at a word boundary
-		before := idx == 0 || !isAlphaNum(lower[idx-1])
-		after := idx+len(kw) >= len(lower) || !isAlphaNum(lower[idx+len(kw)])
-		if before && after {
-			return true
+		kw = strings.ToLower(kw)
+		for offset := 0; offset <= len(lower); {
+			idx := strings.Index(lower[offset:], kw)
+			if idx < 0 {
+				break
+			}
+			start, end := offset+idx, offset+idx+len(kw)
+			// Check that the match is at a word boundary
+			before := start == 0 || !isAlphaNum(lower[start-1])
+			after := end == len(lower) || !isAlphaNum(lower[end])
+			if before && after {
+				return true
+			}
+			offset = start + 1
 		}
 	}
 	return false

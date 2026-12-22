@@ -89,6 +89,8 @@ func TestContainsKeyword(t *testing.T) {
 		// "win" does NOT match "Windows" at word boundary (followed by 'd');
 		// in practice, OSKeywords sends both "windows" and "win"
 		{"win does not match windows", "k9s_Windows_amd64.zip", []string{"win"}, false},
+		// A keyword inside a word does not hide a delimited one after it.
+		{"delimited match after one inside a word", "linuxkit-linux-amd64", []string{"linux"}, true},
 	}
 
 	for _, tt := range tests {
