@@ -25,11 +25,12 @@ func (r Release) DisplayName() string {
 // Asset represents a downloadable file attached to a GitHub release.
 type Asset struct {
 	Name string `json:"name"`
-	// DownloadURL is the public browser download URL, used for anonymous
-	// downloads.
+	// DownloadURL is the public browser download URL, which
+	// Client.DownloadAsset downloads from without the token.
 	DownloadURL string `json:"browser_download_url"`
-	// APIURL is the REST API endpoint for the asset, used for authenticated
-	// downloads since private-repo assets are only served through the API.
+	// APIURL is the REST API endpoint for the asset, which
+	// Client.DownloadAsset downloads through, with the token, when the asset
+	// needs it: private-repo assets are only served through the API.
 	APIURL        string    `json:"url"`
 	Size          int64     `json:"size"`
 	ContentType   string    `json:"content_type"`

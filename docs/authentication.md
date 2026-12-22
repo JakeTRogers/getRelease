@@ -1,6 +1,6 @@
 # Authentication
 
-getRelease works without signing in. GitHub then allows 60 API requests an hour from your IP address. With a token you get 5,000, and you can install from private repositories the token can read.
+getRelease works without signing in. GitHub then allows 60 API requests an hour from your IP address. With a token you get 5,000, and you can install from private repositories the token can read. Downloads from public repositories on github.com don't count against either limit: getRelease makes them without the token, and uses it only to download from a private repository or a GitHub Enterprise Cloud host.
 
 If you use the [GitHub CLI](https://cli.github.com/) and you're signed in, there's nothing to set up.
 

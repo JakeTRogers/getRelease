@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -69,11 +70,8 @@ func NewClientForHost(host string) *Client {
 }
 
 // WithToken sets the token used to authenticate API requests and returns the
-// client for chaining. An empty token leaves the client anonymous. The token
-// is also used for asset downloads from the client's configured GitHub
-// host, which is required for private-repo downloads; Go's http.Client
-// strips the Authorization header on the redirect to the actual storage
-// host.
+// client for chaining. An empty token leaves the client anonymous. Asset
+// downloads use the token only when they need it, as DownloadAsset describes.
 func (c *Client) WithToken(token string) *Client {
 	c.token = token
 	return c
@@ -96,6 +94,13 @@ func (c *Client) isTrustedDownloadHost(rawURL string) bool {
 		return host == DefaultHost || host == "www."+DefaultHost || host == "api."+DefaultHost
 	}
 	return host == webHost || host == "api."+webHost
+}
+
+// hostRequiresAuthentication reports whether the client's host serves
+// nothing, release asset downloads included, without authentication, as a
+// *.ghe.com host does.
+func (c *Client) hostRequiresAuthentication() bool {
+	return isEnterpriseCloud(c.webHost)
 }
 
 // NewClientWithHTTP creates a client with a custom http.Client (useful for testing).
@@ -394,24 +399,58 @@ func (c *Client) listReleasesPage(owner, repo string, perPage, page int) ([]Rele
 }
 
 // DownloadAsset downloads a release asset to destPath, writing directly to
-// disk, following GitHub's redirect to the actual file URL. Anonymous
-// downloads use the asset's browser download URL. When a token is set, the
-// asset's API URL is preferred with the token attached, since private-repo
-// assets are only served through the API; GitHub redirects to a signed
-// storage URL and Go's http.Client strips the Authorization header on that
-// cross-host redirect.
+// disk, following GitHub's redirect to the actual file URL.
+//
+// The asset comes from its browser download URL, without the token, since
+// those downloads do not count against the API rate limit. When that URL
+// answers 404, which is what a private repository answers, a client with a
+// token downloads the asset through its API URL with the token instead. On a
+// *.ghe.com host, which requires authentication for everything, such a client
+// goes straight to the API URL. The token goes only to an API URL on the
+// client's own host; GitHub redirects that request to a signed storage URL,
+// and Go's http.Client strips the Authorization header on that cross-host
+// redirect.
 //
 // The client's overall request timeout does not apply: the download is
 // instead aborted when no data arrives for the stall timeout, so slow but
 // progressing downloads of large assets complete. A partially written file
 // is removed on failure. Rate limits are detected from response headers or a
 // bounded error-body preview.
-func (c *Client) DownloadAsset(asset Asset, destPath string) (n int64, err error) {
-	downloadURL := asset.DownloadURL
-	if c.token != "" && asset.APIURL != "" && c.isTrustedDownloadHost(asset.APIURL) {
-		downloadURL = asset.APIURL
+func (c *Client) DownloadAsset(asset Asset, destPath string) (int64, error) {
+	if c.token == "" || asset.APIURL == "" || !c.isTrustedDownloadHost(asset.APIURL) {
+		return c.download(asset.DownloadURL, "", destPath)
 	}
+	if c.hostRequiresAuthentication() {
+		slog.Debug("downloading asset through the API, since the host requires authentication", "url", asset.APIURL)
+		return c.download(asset.APIURL, c.token, destPath)
+	}
+	n, err := c.download(asset.DownloadURL, "", destPath)
+	if !isDownloadNotFound(err) {
+		return n, err
+	}
+	slog.Debug("asset not found at its browser download URL, downloading it through the API", "url", asset.APIURL)
+	return c.download(asset.APIURL, c.token, destPath)
+}
 
+// downloadStatusError reports a download answered with neither 200 nor a
+// rate limit.
+type downloadStatusError struct {
+	status int
+}
+
+func (e *downloadStatusError) Error() string {
+	return fmt.Sprintf("download returned status %d", e.status)
+}
+
+// isDownloadNotFound reports whether err is a download answered with 404.
+func isDownloadNotFound(err error) bool {
+	statusErr, ok := errors.AsType[*downloadStatusError](err)
+	return ok && statusErr.status == http.StatusNotFound
+}
+
+// download downloads downloadURL to destPath as DownloadAsset describes,
+// sending token as the Authorization header unless it is empty.
+func (c *Client) download(downloadURL, token, destPath string) (n int64, err error) {
 	stallTimeout := cmp.Or(c.downloadStallTimeout, defaultDownloadStallTimeout)
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
@@ -425,8 +464,8 @@ func (c *Client) DownloadAsset(asset Asset, destPath string) (n int64, err error
 		return 0, fmt.Errorf("creating download request: %w", err)
 	}
 	req.Header.Set("Accept", "application/octet-stream")
-	if c.token != "" && c.isTrustedDownloadHost(downloadURL) {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
 	httpClient := *c.httpClient
@@ -454,7 +493,7 @@ func (c *Client) DownloadAsset(asset Asset, destPath string) (n int64, err error
 				return 0, rateErr
 			}
 		}
-		return 0, fmt.Errorf("download returned status %d", resp.StatusCode)
+		return 0, &downloadStatusError{status: resp.StatusCode}
 	}
 
 	out, err := os.Create(destPath)

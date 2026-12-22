@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1208,87 +1210,19 @@ func TestClient_AuthorizationHeader(t *testing.T) {
 		}
 	})
 
-	t.Run("token sent to github.com but stripped after cross-host redirect", func(t *testing.T) {
+	t.Run("token sent to the API URL but stripped after cross-host redirect", func(t *testing.T) {
 		t.Parallel()
 
-		var githubAuth, cdnAuth string
-		cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			cdnAuth = r.Header.Get("Authorization")
-			_, _ = w.Write([]byte("asset-bytes"))
-		}))
-		defer cdn.Close()
-
-		gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			githubAuth = r.Header.Get("Authorization")
+		web := newRecordingServer(t, serve(http.StatusNotFound, ""))
+		api := newRecordingServer(t, func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "http://objects.githubusercontent.com/asset", http.StatusFound)
-		}))
-		defer gh.Close()
-
-		// Route requests for github.com and objects.githubusercontent.com to
-		// the local test servers so we can exercise real cross-host redirect
-		// handling without touching the network.
-		dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, _, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			switch host {
-			case "github.com":
-				return net.Dial(network, gh.Listener.Addr().String())
-			case "objects.githubusercontent.com":
-				return net.Dial(network, cdn.Listener.Addr().String())
-			default:
-				return net.Dial(network, addr)
-			}
-		}
-		httpClient := &http.Client{Transport: &http.Transport{DialContext: dial}}
-
-		client := NewClientWithHTTP(httpClient, "").WithToken("test-token")
-		dest := filepath.Join(t.TempDir(), "asset")
-		if _, err := client.DownloadAsset(Asset{DownloadURL: "http://github.com/owner/repo/releases/download/v1/asset"}, dest); err != nil {
-			t.Fatalf("DownloadAsset() error: %v", err)
-		}
-		if githubAuth != "Bearer test-token" {
-			t.Errorf("github.com Authorization header = %q, want %q", githubAuth, "Bearer test-token")
-		}
-		if cdnAuth != "" {
-			t.Errorf("CDN Authorization header = %q, want empty after cross-host redirect", cdnAuth)
-		}
-	})
-
-	t.Run("authenticated download prefers API asset URL", func(t *testing.T) {
-		t.Parallel()
-
-		var apiAuth string
-		var apiHits, webHits int
-		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			apiHits++
-			apiAuth = r.Header.Get("Authorization")
-			_, _ = w.Write([]byte("asset-bytes"))
-		}))
-		defer api.Close()
-
-		web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			webHits++
-			_, _ = w.Write([]byte("asset-bytes"))
-		}))
-		defer web.Close()
-
-		dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, _, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			switch host {
-			case "api.github.com":
-				return net.Dial(network, api.Listener.Addr().String())
-			case "github.com":
-				return net.Dial(network, web.Listener.Addr().String())
-			default:
-				return net.Dial(network, addr)
-			}
-		}
-		httpClient := &http.Client{Transport: &http.Transport{DialContext: dial}}
+		})
+		storage := newRecordingServer(t, serve(http.StatusOK, "asset-bytes"))
+		httpClient := routeHosts(t, map[string]*httptest.Server{
+			"github.com":                    web.Server,
+			"api.github.com":                api.Server,
+			"objects.githubusercontent.com": storage.Server,
+		})
 
 		client := NewClientWithHTTP(httpClient, "").WithToken("test-token")
 		dest := filepath.Join(t.TempDir(), "asset")
@@ -1299,11 +1233,11 @@ func TestClient_AuthorizationHeader(t *testing.T) {
 		if _, err := client.DownloadAsset(asset, dest); err != nil {
 			t.Fatalf("DownloadAsset() error: %v", err)
 		}
-		if apiHits != 1 || webHits != 0 {
-			t.Errorf("hits = api %d, web %d; want api 1, web 0", apiHits, webHits)
+		if got, want := api.authorizations(), []string{"Bearer test-token"}; !slices.Equal(got, want) {
+			t.Errorf("API URL Authorization headers = %q, want %q", got, want)
 		}
-		if apiAuth != "Bearer test-token" {
-			t.Errorf("API Authorization header = %q, want %q", apiAuth, "Bearer test-token")
+		if got, want := storage.authorizations(), []string{""}; !slices.Equal(got, want) {
+			t.Errorf("storage Authorization headers = %q, want %q after cross-host redirect", got, want)
 		}
 	})
 
@@ -1326,6 +1260,168 @@ func TestClient_AuthorizationHeader(t *testing.T) {
 			t.Errorf("Authorization header = %q, want empty for anonymous download", gotAuth)
 		}
 	})
+}
+
+// recordingServer is a test server standing in for one host. It records the
+// Authorization header of each request it gets.
+type recordingServer struct {
+	*httptest.Server
+	mu    sync.Mutex
+	auths []string
+}
+
+// newRecordingServer starts a recordingServer that answers with handle, and
+// closes it when the test ends.
+func newRecordingServer(t *testing.T, handle http.HandlerFunc) *recordingServer {
+	t.Helper()
+	s := &recordingServer{}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.auths = append(s.auths, r.Header.Get("Authorization"))
+		s.mu.Unlock()
+		handle(w, r)
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+// authorizations returns the Authorization header of each request the server
+// got, in order, with "" for a request that had none.
+func (s *recordingServer) authorizations() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.auths)
+}
+
+// serve returns a handler that answers every request with status and body.
+func serve(status int, body string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+// routeHosts returns an HTTP client that sends the requests for each host in
+// routes to its test server and refuses any other, so a test can stand in for
+// GitHub's hosts without touching the network.
+func routeHosts(t *testing.T, routes map[string]*httptest.Server) *http.Client {
+	t.Helper()
+	var dialer net.Dialer
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			srv, ok := routes[host]
+			if !ok {
+				return nil, fmt.Errorf("no test server for host %s", host)
+			}
+			return dialer.DialContext(ctx, network, srv.Listener.Addr().String())
+		},
+	}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: transport}
+}
+
+func TestClient_DownloadAsset_URLChoice(t *testing.T) {
+	t.Parallel()
+
+	const (
+		fromBrowserURL = "served from the browser download URL"
+		fromAPIURL     = "served from the API URL"
+	)
+	tests := []struct {
+		name  string
+		host  string
+		token string
+		// apiHost is the host of the Asset's API URL, when it is not api.<host>.
+		apiHost string
+		// webStatus is what the Asset's browser download URL answers.
+		webStatus int
+		// wantWeb and wantAPI are the Authorization headers that the Asset's
+		// browser download URL and API URL got, one for each request.
+		wantWeb, wantAPI []string
+		// wantFile is what is downloaded, when wantErr is empty.
+		wantFile string
+		wantErr  string
+	}{
+		{
+			name: "a token downloads a public Asset from its browser URL, without the token",
+			host: "github.com", token: "test-token", webStatus: http.StatusOK,
+			wantWeb: []string{""}, wantFile: fromBrowserURL,
+		},
+		{
+			name: "a token downloads through the API URL, with the token, when the browser URL answers 404",
+			host: "github.com", token: "test-token", webStatus: http.StatusNotFound,
+			wantWeb: []string{""}, wantAPI: []string{"Bearer test-token"}, wantFile: fromAPIURL,
+		},
+		{
+			name: "a token on a ghe.com Host downloads through the API URL straight away",
+			host: "acme.ghe.com", token: "test-token", webStatus: http.StatusOK,
+			wantAPI: []string{"Bearer test-token"}, wantFile: fromAPIURL,
+		},
+		{
+			name: "an anonymous run does not try the API URL when the browser URL answers 404",
+			host: "github.com", webStatus: http.StatusNotFound,
+			wantWeb: []string{""}, wantErr: "download returned status 404",
+		},
+		{
+			name: "a token does not try the API URL when the browser URL fails otherwise",
+			host: "github.com", token: "test-token", webStatus: http.StatusForbidden,
+			wantWeb: []string{""}, wantErr: "download returned status 403",
+		},
+		{
+			name: "a token is never sent to an API URL off the client's Host",
+			host: "github.com", token: "test-token", apiHost: "api.example.com", webStatus: http.StatusNotFound,
+			wantWeb: []string{""}, wantErr: "download returned status 404",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			apiHost := cmp.Or(tt.apiHost, "api."+tt.host)
+			web := newRecordingServer(t, serve(tt.webStatus, fromBrowserURL))
+			api := newRecordingServer(t, serve(http.StatusOK, fromAPIURL))
+			client := NewClientForHost(tt.host).WithToken(tt.token)
+			client.httpClient = routeHosts(t, map[string]*httptest.Server{tt.host: web.Server, apiHost: api.Server})
+			asset := Asset{
+				Name:        "tool.tar.gz",
+				DownloadURL: "http://" + tt.host + "/owner/repo/releases/download/v1.0.0/tool.tar.gz",
+				APIURL:      "http://" + apiHost + "/repos/owner/repo/releases/assets/1",
+			}
+			dest := filepath.Join(t.TempDir(), asset.Name)
+
+			n, err := client.DownloadAsset(asset, dest)
+
+			if tt.wantErr != "" {
+				if err == nil || err.Error() != tt.wantErr {
+					t.Fatalf("DownloadAsset() error = %v, want %q", err, tt.wantErr)
+				}
+				if _, statErr := os.Stat(dest); !os.IsNotExist(statErr) {
+					t.Errorf("failed download created %s (stat err: %v)", dest, statErr)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("DownloadAsset() error: %v", err)
+				}
+				got, readErr := os.ReadFile(dest)
+				if readErr != nil {
+					t.Fatalf("read downloaded file: %v", readErr)
+				}
+				if string(got) != tt.wantFile || n != int64(len(tt.wantFile)) {
+					t.Errorf("DownloadAsset() wrote %d bytes, %q; want %q", n, got, tt.wantFile)
+				}
+			}
+			if got := web.authorizations(); !slices.Equal(got, tt.wantWeb) {
+				t.Errorf("browser download URL Authorization headers = %q, want %q", got, tt.wantWeb)
+			}
+			if got := api.authorizations(); !slices.Equal(got, tt.wantAPI) {
+				t.Errorf("API URL Authorization headers = %q, want %q", got, tt.wantAPI)
+			}
+		})
+	}
 }
 
 func TestClient_IsTrustedDownloadHost(t *testing.T) {

@@ -18,9 +18,15 @@ func NormalizeHost(host string) (string, error) {
 	switch {
 	case host == "", host == DefaultHost, host == "www."+DefaultHost:
 		return DefaultHost, nil
-	case strings.HasSuffix(host, ".ghe.com"):
+	case isEnterpriseCloud(host):
 		return host, nil
 	default:
 		return "", fmt.Errorf("unsupported GitHub host %q: getRelease supports github.com or a *.ghe.com host (GitHub Enterprise Cloud with data residency); self-hosted GitHub Enterprise Server is not supported", host)
 	}
+}
+
+// isEnterpriseCloud reports whether host, in lower case, is a host of GitHub
+// Enterprise Cloud with data residency: a *.ghe.com host.
+func isEnterpriseCloud(host string) bool {
+	return strings.HasSuffix(host, ".ghe.com")
 }
