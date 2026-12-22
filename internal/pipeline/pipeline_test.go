@@ -494,15 +494,21 @@ func TestRunChoosesAsset(t *testing.T) {
 		assets []string
 		// recorded, when set, makes the run an Upgrade of a Package last
 		// installed from the Asset of that name.
-		recorded     string
-		libc         platform.Libc
+		recorded string
+		libc     platform.Libc
+		// appleSilicon makes the run for a Mac with Apple silicon, which has
+		// Rosetta 2 when rosetta is set.
+		appleSilicon bool
+		rosetta      bool
 		chooserPicks int
 		chooserErr   error
 		wantAsset    string
 		wantChoice   AssetChoice
-		wantPrompt   []string
-		wantErr      error
-		wantErrText  string
+		// wantRosetta is whether the Asset runs under Rosetta 2.
+		wantRosetta bool
+		wantPrompt  []string
+		wantErr     error
+		wantErrText string
 	}{
 		{
 			name:       "preferred format among several matches",
@@ -553,21 +559,59 @@ func TestRunChoosesAsset(t *testing.T) {
 			wantAsset:  "tool-x86_64-unknown-linux-musl.tar.gz",
 			wantChoice: OnlyMatch,
 		},
+		{
+			name:         "Apple silicon takes an Asset built for amd64 under Rosetta 2",
+			appleSilicon: true,
+			rosetta:      true,
+			assets:       []string{"tool_darwin_amd64.tar.gz", "tool_linux_arm64.tar.gz"},
+			wantAsset:    "tool_darwin_amd64.tar.gz",
+			wantChoice:   OnlyMatch,
+			wantRosetta:  true,
+		},
+		{
+			name:         "Apple silicon without Rosetta 2 names the available ones",
+			appleSilicon: true,
+			assets:       []string{"tool_darwin_amd64.tar.gz", "checksums.txt"},
+			wantErr:      ErrNoMatchingAsset,
+			wantErrText:  "no matching assets for darwin/arm64 (without Rosetta 2) in release v2.0.0; available: tool_darwin_amd64.tar.gz, checksums.txt",
+		},
+		{
+			name:         "Apple silicon upgrades from a recorded amd64 Asset to a universal one",
+			appleSilicon: true,
+			rosetta:      true,
+			assets:       []string{"tool_darwin_amd64.tar.gz", "tool_darwin_all.tar.gz"},
+			recorded:     "tool_darwin_amd64.tar.gz",
+			wantAsset:    "tool_darwin_all.tar.gz",
+			wantChoice:   OnlyMatch,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t, nil)
-			f.pipeline.Libc = tt.libc
+			f.pipeline.Libc, f.pipeline.Rosetta = tt.libc, tt.rosetta
 			f.chooser.asset, f.chooser.assetErr = tt.chooserPicks, tt.chooserErr
+			var chosen []Step
+			f.pipeline.Progress = func(s Step) {
+				if s.Kind == StepAsset {
+					chosen = append(chosen, s)
+				}
+			}
 			var assets []github.Asset
 			for _, name := range tt.assets {
 				assets = append(assets, github.Asset{Name: name})
 			}
 			req := f.request(assets...)
 			if tt.recorded != "" {
-				req = f.upgradeRequest(recordedPackage(tt.recorded), assets...)
+				pkg := recordedPackage(tt.recorded)
+				if tt.appleSilicon {
+					pkg.OS, pkg.Arch = "darwin", "arm64"
+				}
+				req = f.upgradeRequest(pkg, assets...)
+			}
+			if tt.appleSilicon {
+				req.OS, req.Arch = "darwin", "arm64"
 			}
 			req.Until = Chosen
 
@@ -580,6 +624,12 @@ func TestRunChoosesAsset(t *testing.T) {
 			}
 			if got.Asset.Name != tt.wantAsset || got.AssetChoice != tt.wantChoice {
 				t.Errorf("Run() Asset = %q (%v), want %q (%v)", got.Asset.Name, got.AssetChoice, tt.wantAsset, tt.wantChoice)
+			}
+			if got.Rosetta != tt.wantRosetta {
+				t.Errorf("Run() Rosetta = %v, want %v", got.Rosetta, tt.wantRosetta)
+			}
+			if tt.wantErr == nil && (len(chosen) != 1 || chosen[0].Asset.Name != tt.wantAsset || chosen[0].Rosetta != tt.wantRosetta) {
+				t.Errorf("Progress told of choosing %+v, want %s once, under Rosetta 2: %v", chosen, tt.wantAsset, tt.wantRosetta)
 			}
 			var prompted []string
 			if len(f.chooser.assetCalls) > 0 {

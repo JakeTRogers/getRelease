@@ -101,6 +101,10 @@ var systemPath = lookup.SystemPath
 // systemLibc returns the C library that Binaries run with.
 var systemLibc = platform.SystemLibc
 
+// systemRosetta reports whether Rosetta 2 is installed, so that a Mac with
+// Apple silicon can run Binaries built for amd64.
+var systemRosetta = platform.SystemRosetta
+
 // isTerminal reports whether a stream is a terminal that can show color.
 var isTerminal = status.IsTerminal
 

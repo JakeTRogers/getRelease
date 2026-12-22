@@ -173,9 +173,10 @@ type fixture struct {
 	prompts     *fakePrompts
 	history     *history.History
 	historyPath string
-	// cfg is the Config the Manager is built with; change it before the
-	// first call to manager.
-	cfg Config
+	// cfg is the Config the Manager is built with, and rosetta whether
+	// Rosetta 2 is installed; change them before the first call to manager.
+	cfg     Config
+	rosetta bool
 	// binDir is the Install directory.
 	binDir string
 	// path holds the directories on PATH, first to last: the Install
@@ -218,6 +219,7 @@ func (f *fixture) manager() *Manager {
 		Prompts:   f.prompts,
 		Installer: copyInstaller{},
 		Path:      lookuptest.Path(f.path...),
+		Rosetta:   f.rosetta,
 		History:   f.history,
 		Now:       clock,
 		Config:    f.cfg,

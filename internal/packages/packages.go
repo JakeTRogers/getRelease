@@ -77,6 +77,9 @@ type Deps struct {
 	// with musl, neither an Install nor an Upgrade chooses an Asset built for
 	// glibc.
 	Libc platform.Libc
+	// Rosetta is set when Rosetta 2 is installed. A Mac with Apple silicon
+	// then takes an Asset built for amd64 when no other Asset matches it.
+	Rosetta bool
 	// History is the opened History the Manager reads Packages from and
 	// records them in.
 	History *history.History
@@ -131,6 +134,7 @@ func New(d Deps) *Manager {
 		Formats:         d.Config.Formats,
 		ExcludePatterns: d.Config.ExcludePatterns,
 		Libc:            d.Libc,
+		Rosetta:         d.Rosetta,
 		KeepDownloads:   d.Config.KeepDownloads,
 		AutoExtract:     d.Config.AutoExtract,
 		Progress: func(s pipeline.Step) {
@@ -185,7 +189,7 @@ func (m *Manager) reportRelease(o *Outcome, resolution resolve.Resolution) {
 func (m *Manager) run(o *Outcome, req pipeline.Request) error {
 	result, err := m.pipeline.Run(req)
 	if result.AssetChoice != 0 {
-		o.Asset = &result.Asset
+		o.Asset, o.Rosetta = &result.Asset, result.Rosetta
 	}
 	o.DownloadPath, o.DownloadSize = result.DownloadPath, result.DownloadSize
 	o.ExtractDir, o.DownloadRemoved = result.ExtractDir, result.DownloadRemoved

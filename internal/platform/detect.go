@@ -75,6 +75,10 @@ func OSKeywords(os string) []string {
 	}
 }
 
+// universalKeywords name a universal Asset for macOS, built for every
+// architecture: goreleaser says "all", others "universal" or "universal2".
+var universalKeywords = []string{"all", "universal", "universal2"}
+
 // ArchKeywords returns the set of asset-name keywords that match the given
 // architecture, which may be any name NormalizeArch accepts.
 func ArchKeywords(arch string) []string {

@@ -92,6 +92,9 @@ type Outcome struct {
 	Err error
 	// Asset is the Asset chosen from Release, or nil when none was.
 	Asset *github.Asset
+	// Rosetta reports that Asset is built for amd64 and runs under Rosetta 2
+	// on a Mac with Apple silicon, which had no other Asset to take.
+	Rosetta bool
 	// DownloadPath is where the Asset was downloaded, DownloadSize bytes, and
 	// ExtractDir where it was extracted; each is empty when that did not
 	// happen. DownloadRemoved reports that the download and what was

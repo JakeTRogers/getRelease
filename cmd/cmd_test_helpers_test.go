@@ -82,10 +82,11 @@ func latestV2Client(t *testing.T) *fakeReleaseClient {
 // useTestCommandDeps swaps the seams of deps.go for the test: prompts that
 // take their default, client as the GitHub client when it is not nil, a config
 // file of the test's own with no environment over it, no sudo on PATH, an
-// empty PATH to look Binaries up on, glibc for the C library, and no stream
-// that is a terminal. Use useTestSudo for a test that is to have a sudo,
-// usePath for one that is to have directories on PATH, and useTerminals for
-// one that is to have terminals. A test on a system with musl sets systemLibc.
+// empty PATH to look Binaries up on, glibc for the C library, no Rosetta 2,
+// and no stream that is a terminal. Use useTestSudo for a test that is to have
+// a sudo, usePath for one that is to have directories on PATH, and
+// useTerminals for one that is to have terminals. A test on a system with musl
+// sets systemLibc, and one on a Mac with Rosetta 2 sets systemRosetta.
 func useTestCommandDeps(t *testing.T, client releaseClient) {
 	t.Helper()
 
@@ -95,6 +96,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	oldSudo := systemSudo
 	oldPath := systemPath
 	oldLibc := systemLibc
+	oldRosetta := systemRosetta
 	oldConfig := openConfig
 	oldTerminal := isTerminal
 
@@ -119,6 +121,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	})
 	usePath()
 	systemLibc = func() platform.Libc { return platform.Glibc }
+	systemRosetta = func() bool { return false }
 	isTerminal = func(io.Writer) bool { return false }
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	openConfig = func() (*config.Store, error) {
@@ -132,6 +135,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		systemSudo = oldSudo
 		systemPath = oldPath
 		systemLibc = oldLibc
+		systemRosetta = oldRosetta
 		openConfig = oldConfig
 		isTerminal = oldTerminal
 	})

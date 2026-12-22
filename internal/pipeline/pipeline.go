@@ -103,6 +103,9 @@ type Pipeline struct {
 	// Libc is the C library of the system the Binaries run on. On Linux with
 	// musl, an Asset built for glibc is never chosen.
 	Libc platform.Libc
+	// Rosetta is set when Rosetta 2 is installed, so that a Mac with Apple
+	// silicon takes an Asset built for amd64 when no other Asset matches it.
+	Rosetta bool
 	// KeepDownloads keeps the work directory after a successful install.
 	KeepDownloads bool
 	// AutoExtract extracts an archive Asset when Until is Downloaded.
@@ -118,7 +121,7 @@ type Pipeline struct {
 type StepKind int
 
 const (
-	// StepAsset: the Asset is chosen (Asset, AssetChoice).
+	// StepAsset: the Asset is chosen (Asset, AssetChoice, Rosetta).
 	StepAsset StepKind = iota + 1
 	// StepDownloading: the download of Asset is about to start.
 	StepDownloading
@@ -137,9 +140,12 @@ type Step struct {
 	Kind        StepKind
 	Asset       github.Asset
 	AssetChoice AssetChoice
-	Path        string
-	Size        int64
-	Binary      history.Binary
+	// Rosetta is set when Asset is built for amd64 and runs under Rosetta 2
+	// on a Mac with Apple silicon.
+	Rosetta bool
+	Path    string
+	Size    int64
+	Binary  history.Binary
 }
 
 // Until is the last step Run takes.
@@ -208,6 +214,9 @@ const (
 type Result struct {
 	Asset       github.Asset
 	AssetChoice AssetChoice
+	// Rosetta reports that Asset is built for amd64 and runs under Rosetta 2
+	// on a Mac with Apple silicon, which had no other Asset to take.
+	Rosetta bool
 	// WorkDir is the directory the Asset was downloaded into.
 	WorkDir      string
 	DownloadPath string
@@ -251,7 +260,8 @@ func (p Pipeline) Run(req Request) (Result, error) {
 		return result, err
 	}
 	result.Asset, result.AssetChoice = asset, choice
-	p.report(Step{Kind: StepAsset, Asset: asset, AssetChoice: choice})
+	result.Rosetta = platform.NeedsRosetta(req.OS, req.Arch, asset.Name)
+	p.report(Step{Kind: StepAsset, Asset: asset, AssetChoice: choice, Rosetta: result.Rosetta})
 	if err := checkRecordedDigest(req.Package, req.Release, asset); err != nil {
 		return result, err
 	}
@@ -331,7 +341,7 @@ func (p Pipeline) chooseAsset(req Request) (github.Asset, AssetChoice, error) {
 	if req.Upgrade != nil {
 		recordedName = req.Upgrade.Asset.Name
 	}
-	prefs := platform.Prefs{OS: req.OS, Arch: req.Arch, Libc: p.Libc, Formats: p.Formats, ExcludePatterns: p.ExcludePatterns}
+	prefs := platform.Prefs{OS: req.OS, Arch: req.Arch, Libc: p.Libc, Rosetta: p.Rosetta, Formats: p.Formats, ExcludePatterns: p.ExcludePatterns}
 	best, candidates := platform.ChooseAsset(req.Release.Assets, prefs, recordedName)
 	switch {
 	case best != nil && candidates == nil:

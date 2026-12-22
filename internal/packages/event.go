@@ -22,7 +22,9 @@ const (
 	// install. RequestedTag is the tag an Install asked for, and Skipped is
 	// set when Release is a Fallback release.
 	EventRelease
-	// EventAsset: Asset is chosen, in the way AssetChoice says.
+	// EventAsset: Asset is chosen, in the way AssetChoice says. Rosetta is
+	// set when it is built for amd64 and runs under Rosetta 2 on a Mac with
+	// Apple silicon.
 	EventAsset
 	// EventDownloading: the download of Asset is about to start.
 	EventDownloading
@@ -71,6 +73,7 @@ type Event struct {
 	Skipped     *Skipped
 	Asset       github.Asset
 	AssetChoice AssetChoice
+	Rosetta     bool
 	Path        string
 	Size        int64
 	Binary      history.Binary
@@ -87,7 +90,7 @@ func (e Event) Label() string {
 func stepEvent(s pipeline.Step) (Event, bool) {
 	switch s.Kind {
 	case pipeline.StepAsset:
-		return Event{Kind: EventAsset, Asset: s.Asset, AssetChoice: AssetChoice(s.AssetChoice)}, true
+		return Event{Kind: EventAsset, Asset: s.Asset, AssetChoice: AssetChoice(s.AssetChoice), Rosetta: s.Rosetta}, true
 	case pipeline.StepDownloading:
 		return Event{Kind: EventDownloading, Asset: s.Asset}, true
 	case pipeline.StepDownloaded:

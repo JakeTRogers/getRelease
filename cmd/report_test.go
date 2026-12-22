@@ -65,6 +65,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 	}
 	installing := packages.Event{Kind: packages.EventInstalling, Binary: binary}
 	removed := packages.Event{Kind: packages.EventRemoved, Path: "/work"}
+	amd64Asset := github.Asset{Name: "tool_darwin_amd64", Size: 2048, Digest: "sha256:cd34", DownloadURL: "https://example.invalid/tool_darwin_amd64"}
 
 	tests := []struct {
 		name    string
@@ -130,6 +131,55 @@ func TestReporterWritesARunAsText(t *testing.T) {
   Installing tool -> /bin/tool
   Removed download directory /work
 📦 Installed cli/tool v1.2.3 -> /bin/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+		},
+		{
+			name:    "Install of an Asset built for amd64 under Rosetta 2",
+			opening: installOpening,
+			events: []packages.Event{
+				stepsTo(release, "", nil)[2],
+				{Kind: packages.EventAsset, Asset: amd64Asset, AssetChoice: packages.OnlyMatch, Rosetta: true},
+				{Kind: packages.EventDownloading, Asset: amd64Asset},
+				{Kind: packages.EventDownloaded, Asset: amd64Asset, Path: "/work/tool_darwin_amd64", Size: 2048},
+				installing, removed, outcome(packages.Installed, func(o *packages.Outcome) { o.Binaries = []history.Binary{binary} }),
+			},
+			want: `🔄 Installing cli/tool v1.2.3
+⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64, built for amd64, to run under Rosetta 2
+  Downloading tool_darwin_amd64...
+  Installing tool -> /bin/tool
+📦 Installed cli/tool v1.2.3 -> /bin/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔄 Installing cli/tool v1.2.3
+  Release: Tool 1.2.3 (v1.2.3)
+  -> tool_darwin_amd64 (2.0 KB, auto-selected, single match)
+⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64, built for amd64, to run under Rosetta 2
+  Downloading tool_darwin_amd64...
+  Downloaded 2.0 KB
+  Installing tool -> /bin/tool
+  Removed download directory /work
+📦 Installed cli/tool v1.2.3 -> /bin/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+		},
+		{
+			name:   "dry run to an Asset built for amd64 under Rosetta 2",
+			dryRun: true,
+			events: []packages.Event{
+				stepsTo(release, "", nil)[2],
+				{Kind: packages.EventAsset, Asset: amd64Asset, AssetChoice: packages.Recorded, Rosetta: true},
+				outcome(packages.WouldUpgrade, func(o *packages.Outcome) { o.Asset = &amd64Asset }),
+			},
+			want: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
+⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64, built for amd64, to run under Rosetta 2
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
+  Release: Tool 1.2.3 (v1.2.3)
+  -> tool_darwin_amd64 (2.0 KB, same asset as the installed release)
+⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64, built for amd64, to run under Rosetta 2
+  Download URL: https://example.invalid/tool_darwin_amd64
 📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
 `,
 		},
@@ -721,6 +771,8 @@ func TestReporterJSON(t *testing.T) {
 	upgraded := packages.Outcome{
 		Kind: packages.Upgraded, Host: "github.com", Owner: "cli", Repo: "other", From: "v1.0.0",
 		Release:         &github.Release{TagName: "v2.0.0"},
+		Asset:           &github.Asset{Name: "other_darwin_amd64", Size: 34},
+		Rosetta:         true,
 		DownloadRemoved: true,
 	}
 
@@ -806,6 +858,17 @@ func TestReporterJSON(t *testing.T) {
     "from": "v1.0.0",
     "to": "v2.0.0",
     "releaseName": "v2.0.0",
+    "asset": {
+      "name": "other_darwin_amd64",
+      "browser_download_url": "",
+      "url": "",
+      "size": 34,
+      "content_type": "",
+      "download_count": 0,
+      "created_at": "0001-01-01T00:00:00Z",
+      "updated_at": "0001-01-01T00:00:00Z"
+    },
+    "rosetta": true,
     "downloadRemoved": true
   }
 ]

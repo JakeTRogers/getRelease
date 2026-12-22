@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"cmp"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -128,12 +129,40 @@ func libcScore(name, osName string) int {
 	}
 }
 
+// isUniversal reports whether name is that of a universal Asset for osName,
+// one built for every architecture. Only macOS has them. A name that also
+// names an architecture is that architecture's, so "all" in a project's name,
+// as in all-tools_darwin_amd64, does not make its Asset universal.
+func isUniversal(name, osName string) bool {
+	return NormalizeOS(osName) == "darwin" && ContainsKeyword(name, universalKeywords) &&
+		!ContainsKeyword(name, ArchKeywords("amd64")) && !ContainsKeyword(name, ArchKeywords("arm64"))
+}
+
 func assetScore(name, osName string, formats []string) int {
 	return FormatScore(name, formats)*10 + libcScore(name, osName)
 }
 
+// compareAssets ranks the Assets named a and b against each other as
+// candidates for osName and arch: positive when a ranks above b. One built for
+// arch ranks above a universal one whatever their formats, and then the
+// preferred format and, on Linux, the libc decide.
+func compareAssets(a, b, osName, arch string, formats []string) int {
+	return cmp.Or(
+		cmp.Compare(archScore(a, arch), archScore(b, arch)),
+		cmp.Compare(assetScore(a, osName, formats), assetScore(b, osName, formats)),
+	)
+}
+
+// archScore is 1 for a candidate built for arch, and 0 for a universal one.
+func archScore(name, arch string) int {
+	if ContainsKeyword(name, ArchKeywords(arch)) {
+		return 1
+	}
+	return 0
+}
+
 // MatchAssets filters and ranks release assets based on OS, arch, and format preferences.
-// It returns matching assets sorted by format score (highest first).
+// It returns matching assets best first, as compareAssets ranks them.
 func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePatterns []string) []github.Asset {
 	osKw := OSKeywords(osName)
 	archKw := ArchKeywords(arch)
@@ -164,7 +193,7 @@ func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePat
 		}
 
 		// Step 4: must match arch keyword
-		if len(archKw) > 0 && !ContainsKeyword(name, archKw) {
+		if len(archKw) > 0 && !ContainsKeyword(name, archKw) && !isUniversal(name, osName) {
 			slog.Debug("skipping asset (arch mismatch)", "name", name)
 			continue
 		}
@@ -174,7 +203,7 @@ func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePat
 
 	// Step 5: sort by overall preference score (highest first)
 	sort.SliceStable(candidates, func(i, j int) bool {
-		return assetScore(candidates[i].Name, osName, formats) > assetScore(candidates[j].Name, osName, formats)
+		return compareAssets(candidates[i].Name, candidates[j].Name, osName, arch, formats) > 0
 	})
 
 	slog.Debug("matched assets", "count", len(candidates))
@@ -188,17 +217,24 @@ type Prefs struct {
 	OS   string
 	Arch string
 	// Libc is the C library of the system the Asset is for.
-	Libc            Libc
+	Libc Libc
+	// Rosetta is set when Rosetta 2 is installed, so that a Mac with Apple
+	// silicon can run an Asset built for amd64.
+	Rosetta         bool
 	Formats         []string
 	ExcludePatterns []string
 }
 
 // Platform names the platform an Asset must match, as os/arch, followed by
-// "(musl)" on Linux with musl.
+// "(musl)" on Linux with musl and by "(without Rosetta 2)" on a Mac with
+// Apple silicon that cannot run an Asset built for amd64.
 func (p Prefs) Platform() string {
 	name := p.OS + "/" + p.Arch
-	if p.musl() {
+	switch {
+	case p.musl():
 		name += " (musl)"
+	case isAppleSilicon(p.OS, p.Arch) && !p.Rosetta:
+		name += " (without Rosetta 2)"
 	}
 	return name
 }
@@ -214,21 +250,30 @@ func (p Prefs) wrongLibc(name string) bool {
 	return p.musl() && ContainsKeyword(name, glibcKeywords)
 }
 
+// NeedsRosetta reports whether the Asset named name needs Rosetta 2 to run on
+// osName and arch: whether they are those of a Mac with Apple silicon and the
+// Asset is built for amd64 alone.
+func NeedsRosetta(osName, arch, name string) bool {
+	return isAppleSilicon(osName, arch) && ContainsKeyword(name, ArchKeywords("amd64")) && !ContainsKeyword(name, ArchKeywords("arm64"))
+}
+
+// isAppleSilicon reports whether osName and arch are those of a Mac with
+// Apple silicon.
+func isAppleSilicon(osName, arch string) bool {
+	return NormalizeOS(osName) == "darwin" && NormalizeArch(arch) == "arm64"
+}
+
 // ChooseAsset chooses the Asset to download from a Release's assets. An
 // Asset named exactly recordedName, the one a Package was last installed
-// from, wins outright. Otherwise the Assets matching prefs are ranked into
-// candidates, and best is the top one when it ranks strictly above the
-// rest. best is nil when nothing matches or when the top candidates tie,
-// leaving the choice among candidates to the caller. On Linux with musl, an
-// Asset built for glibc is never chosen, not even the recorded one.
+// from, wins outright when keepsRecorded says so. Otherwise the Assets
+// matching prefs are ranked into candidates, and best is the top one when it
+// ranks strictly above the rest. best is nil when nothing matches or when the
+// top candidates tie, leaving the choice among candidates to the caller.
+//
+// On Linux with musl, an Asset built for glibc is never chosen, not even the
+// recorded one. A Mac with Apple silicon takes an Asset built for amd64 only
+// as a last resort: when no Asset matches it, and Rosetta 2 is installed.
 func ChooseAsset(assets []github.Asset, prefs Prefs, recordedName string) (best *github.Asset, candidates []github.Asset) {
-	if recordedName != "" && !prefs.wrongLibc(recordedName) {
-		for i := range assets {
-			if assets[i].Name == recordedName {
-				return &assets[i], nil
-			}
-		}
-	}
 	candidates = MatchAssets(assets, prefs.OS, prefs.Arch, prefs.Formats, prefs.ExcludePatterns)
 	candidates = slices.DeleteFunc(candidates, func(a github.Asset) bool {
 		if !prefs.wrongLibc(a.Name) {
@@ -237,35 +282,53 @@ func ChooseAsset(assets []github.Asset, prefs Prefs, recordedName string) (best 
 		slog.Debug("skipping asset (built for glibc, the system has musl)", "name", a.Name)
 		return true
 	})
+	if recordedName != "" && prefs.keepsRecorded(recordedName, candidates) {
+		for i := range assets {
+			if assets[i].Name == recordedName {
+				return &assets[i], nil
+			}
+		}
+	}
+	arch := prefs.Arch
+	if len(candidates) == 0 && prefs.Rosetta && isAppleSilicon(prefs.OS, prefs.Arch) {
+		// The last resort of a Mac with Apple silicon is an Asset built for
+		// amd64, which runs under Rosetta 2.
+		candidates, arch = MatchAssets(assets, prefs.OS, "amd64", prefs.Formats, prefs.ExcludePatterns), "amd64"
+	}
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	top, unique := bestAsset(candidates, prefs.OS, prefs.Formats)
+	top, unique := bestAsset(candidates, prefs.OS, arch, prefs.Formats)
 	if !unique {
 		return nil, candidates
 	}
 	return &top, candidates
 }
 
+// keepsRecorded reports whether the recorded Asset named name wins outright
+// over candidates, the Assets that match p. On Linux with musl, one built for
+// glibc never does. One built for amd64, which a Mac with Apple silicon took
+// under Rosetta 2 for want of anything else, gives way once the Release has
+// an Asset that matches, and is never taken without Rosetta 2.
+func (p Prefs) keepsRecorded(name string, candidates []github.Asset) bool {
+	if p.wrongLibc(name) {
+		return false
+	}
+	return !NeedsRosetta(p.OS, p.Arch, name) || len(candidates) == 0 && p.Rosetta
+}
+
 // bestAsset returns the highest-ranked asset and whether that choice is unambiguous.
-func bestAsset(assets []github.Asset, osName string, formats []string) (github.Asset, bool) {
+func bestAsset(assets []github.Asset, osName, arch string, formats []string) (github.Asset, bool) {
 	if len(assets) == 0 {
 		return github.Asset{}, false
 	}
 
-	best := assets[0]
-	bestScore := assetScore(best.Name, osName, formats)
-	unique := true
-
+	best, unique := assets[0], true
 	for _, asset := range assets[1:] {
-		score := assetScore(asset.Name, osName, formats)
-		if score > bestScore {
-			best = asset
-			bestScore = score
-			unique = true
-			continue
-		}
-		if score == bestScore {
+		switch rank := compareAssets(asset.Name, best.Name, osName, arch, formats); {
+		case rank > 0:
+			best, unique = asset, true
+		case rank == 0:
 			unique = false
 		}
 	}

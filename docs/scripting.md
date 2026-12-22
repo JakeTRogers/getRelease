@@ -61,6 +61,7 @@ If an install or an upgrade fails, the array is still printed, with the failure 
 | `error` | What went wrong, when the outcome is `failed` |
 | `cooldown` | Set when a [fallback release](cooldown.md#when-the-latest-release-is-too-new) was used: the cooldown in `days`, the `skippedTag` that was too new, and its age in `skippedAgeDays` |
 | `asset` | The asset that was picked, with the fields GitHub gives it. Its [`digest`](installing.md#what-happens-to-the-download) is left out when GitHub reports none |
+| `rosetta` | `true` when the asset is built for `amd64` and runs [under Rosetta 2](installing.md#on-a-mac-with-apple-silicon), because a Mac with Apple silicon had no other to take |
 | `downloadPath`, `downloadSize`, `extractDir` | Where the asset was downloaded, its size in bytes, and where it was unpacked |
 | `downloadRemoved` | `true` once the download has been deleted after the install |
 | `binaries` | The `name`, `installedAs` and `installPath` of each binary that was installed or upgraded |

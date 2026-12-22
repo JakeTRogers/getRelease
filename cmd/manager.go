@@ -22,6 +22,7 @@ func newManager(cmd *cobra.Command, cfg *config.Config, h *history.History, even
 		Installer: newBinaryInstaller(config.InstallCommand.In(cfg)),
 		Path:      systemPath(),
 		Libc:      systemLibc(),
+		Rosetta:   systemRosetta(),
 		History:   h,
 		Now:       time.Now,
 		Config: packages.Config{

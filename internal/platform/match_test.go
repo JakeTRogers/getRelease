@@ -247,6 +247,8 @@ func TestChooseAsset(t *testing.T) {
 
 	linux := Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz", "zip"}}
 	muslLinux := Prefs{OS: "linux", Arch: "amd64", Libc: Musl, Formats: []string{"tar.gz", "zip"}}
+	appleSilicon := Prefs{OS: "darwin", Arch: "arm64", Formats: []string{"tar.gz", "zip"}}
+	appleSiliconWithRosetta := Prefs{OS: "darwin", Arch: "arm64", Rosetta: true, Formats: []string{"tar.gz", "zip"}}
 	tests := []struct {
 		name           string
 		assets         []string
@@ -349,6 +351,79 @@ func TestChooseAsset(t *testing.T) {
 			prefs:    Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz"}, ExcludePatterns: []string{"*debug*"}},
 			wantBest: "tool_linux_amd64.tar.gz", wantCandidates: []string{"tool_linux_amd64.tar.gz"},
 		},
+		{
+			name:           "universal Asset for macOS matches Apple silicon",
+			assets:         []string{"tool_darwin_all.tar.gz", "tool_linux_arm64.tar.gz"},
+			prefs:          appleSilicon,
+			wantBest:       "tool_darwin_all.tar.gz",
+			wantCandidates: []string{"tool_darwin_all.tar.gz"},
+		},
+		{
+			name:           "universal Asset of a project whose name holds all",
+			assets:         []string{"firewall_darwin_all.tar.gz"},
+			prefs:          appleSilicon,
+			wantBest:       "firewall_darwin_all.tar.gz",
+			wantCandidates: []string{"firewall_darwin_all.tar.gz"},
+		},
+		{
+			name:           "Asset for Apple silicon ranks above a universal one in a preferred format",
+			assets:         []string{"tool_darwin_all.tar.gz", "tool_darwin_arm64.zip"},
+			prefs:          appleSilicon,
+			wantBest:       "tool_darwin_arm64.zip",
+			wantCandidates: []string{"tool_darwin_arm64.zip", "tool_darwin_all.tar.gz"},
+		},
+		{
+			name:           "Asset for an Intel Mac ranks above a universal one",
+			assets:         []string{"tool-macos-universal2.tar.gz", "tool_darwin_arm64.zip", "tool-macos-x86_64.zip"},
+			prefs:          Prefs{OS: "darwin", Arch: "amd64", Formats: []string{"tar.gz", "zip"}},
+			wantBest:       "tool-macos-x86_64.zip",
+			wantCandidates: []string{"tool-macos-x86_64.zip", "tool-macos-universal2.tar.gz"},
+		},
+		{
+			name:   "Asset that names amd64 is not universal, and not taken without Rosetta 2",
+			assets: []string{"all-tools_darwin_amd64.tar.gz"},
+			prefs:  appleSilicon,
+		},
+		{
+			name:           "Asset built for amd64 under Rosetta 2 when nothing runs on Apple silicon",
+			assets:         []string{"tool_darwin_amd64.zip", "tool_linux_arm64.tar.gz", "tool_darwin_amd64.tar.gz"},
+			prefs:          appleSiliconWithRosetta,
+			wantBest:       "tool_darwin_amd64.tar.gz",
+			wantCandidates: []string{"tool_darwin_amd64.tar.gz", "tool_darwin_amd64.zip"},
+		},
+		{
+			name:           "universal Asset ranks above one built for amd64 under Rosetta 2",
+			assets:         []string{"tool_darwin_amd64.tar.gz", "tool_darwin_all.zip"},
+			prefs:          appleSiliconWithRosetta,
+			wantBest:       "tool_darwin_all.zip",
+			wantCandidates: []string{"tool_darwin_all.zip"},
+		},
+		{
+			name:           "recorded Asset built for amd64 gives way to one for Apple silicon",
+			assets:         []string{"tool_darwin_amd64.tar.gz", "tool_darwin_arm64.zip"},
+			prefs:          appleSiliconWithRosetta,
+			recorded:       "tool_darwin_amd64.tar.gz",
+			wantBest:       "tool_darwin_arm64.zip",
+			wantCandidates: []string{"tool_darwin_arm64.zip"},
+		},
+		{
+			name:     "recorded Asset built for amd64 stays while nothing runs on Apple silicon",
+			assets:   []string{"tool_darwin_amd64.tar.gz", "tool-extra_darwin_amd64.tar.gz"},
+			prefs:    appleSiliconWithRosetta,
+			recorded: "tool-extra_darwin_amd64.tar.gz",
+			wantBest: "tool-extra_darwin_amd64.tar.gz",
+		},
+		{
+			name:     "recorded Asset built for amd64 is not taken without Rosetta 2",
+			assets:   []string{"tool_darwin_amd64.tar.gz"},
+			prefs:    appleSilicon,
+			recorded: "tool_darwin_amd64.tar.gz",
+		},
+		{
+			name:   "universal names count only for macOS",
+			assets: []string{"tool_linux_all.tar.gz", "tool_windows_universal.zip"},
+			prefs:  linux,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -387,6 +462,9 @@ func TestPrefsPlatform(t *testing.T) {
 		{prefs: Prefs{OS: "linux", Arch: "amd64"}, want: "linux/amd64"},
 		{prefs: Prefs{OS: "linux", Arch: "arm64", Libc: Musl}, want: "linux/arm64 (musl)"},
 		{prefs: Prefs{OS: "windows", Arch: "amd64", Libc: Musl}, want: "windows/amd64"},
+		{prefs: Prefs{OS: "darwin", Arch: "arm64"}, want: "darwin/arm64 (without Rosetta 2)"},
+		{prefs: Prefs{OS: "darwin", Arch: "arm64", Rosetta: true}, want: "darwin/arm64"},
+		{prefs: Prefs{OS: "darwin", Arch: "amd64"}, want: "darwin/amd64"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.want, func(t *testing.T) {

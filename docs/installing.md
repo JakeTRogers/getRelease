@@ -50,8 +50,8 @@ getRelease installs each repository in turn, the way `upgrade --all` upgrades ea
 ## How the asset is picked
 
 1. Files getRelease can't install are skipped: checksums, signatures, metadata, and app packages such as `.dmg`. So is anything that matches [`assetPreferences.excludePatterns`](configuration.md#all-settings).
-2. Files whose names don't mention your operating system and architecture are skipped. Other spellings count, such as `x86_64` for `amd64`.
-3. The rest are ranked by archive format: `tar.gz` first and then `zip`, unless you [change the order](configuration.md#all-settings). On Linux, when the formats are equal, an asset built for glibc ranks above one built for musl, except [on a system with musl](#on-alpine-and-other-systems-with-musl).
+2. Files whose names don't mention your operating system and architecture are skipped. Other spellings count, such as `x86_64` for `amd64`. On macOS, a universal file, whose name says `all`, `universal` or `universal2` where the architecture goes, counts for every architecture.
+3. The rest are ranked by archive format: `tar.gz` first and then `zip`, unless you [change the order](configuration.md#all-settings). On macOS, a file built for your architecture ranks above a universal one, whatever their formats. On Linux, when the formats are equal, an asset built for glibc ranks above one built for musl, except [on a system with musl](#on-alpine-and-other-systems-with-musl).
 
 If one file comes out on top, getRelease uses it without asking. If several tie, it asks you to choose. If none is left, the install fails and lists the files in the release.
 
@@ -66,6 +66,20 @@ Most Linux systems run binaries with the glibc C library. Alpine and a few other
 - Files built for glibc, whose names say `gnu` or `glibc`, are skipped. If nothing else is left, the install fails and lists the files in the release.
 - A file whose name says neither still counts: most Go binaries, for example, run anywhere. When the formats are equal, one built for musl ranks above it.
 - Upgrades follow the same rules, even for a package that was installed from a glibc build.
+
+### On a Mac with Apple silicon
+
+A Mac with Apple silicon also runs programs built for Intel Macs, under Rosetta 2. So when a release has no file for `arm64` and no universal one, getRelease takes one built for `amd64`, as long as Rosetta 2 is installed, and says so:
+
+```text
+⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64.tar.gz, built for amd64, to run under Rosetta 2
+```
+
+With `--format json`, the line isn't printed, and the [outcome](scripting.md#outcomes) has `"rosetta": true` instead.
+
+- getRelease knows Rosetta 2 is installed when `arch -arch x86_64 /usr/bin/true` works. To install it, run `softwareupdate --install-rosetta`.
+- Without Rosetta 2, the install fails and lists the files in the release. The error names your system as `darwin/arm64 (without Rosetta 2)`.
+- A package installed from a file built for `amd64` moves to one for `arm64`, or a universal one, at its first upgrade to a release that has one.
 
 ## Archives with several binaries
 

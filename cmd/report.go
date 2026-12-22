@@ -127,6 +127,9 @@ func (r *reporter) event(e packages.Event) {
 		r.detail("Release: %s", releaseSummary(e.Release))
 	case packages.EventAsset:
 		r.detail("-> %s (%s, %s)", e.Asset.Name, formatBytes(e.Asset.Size), assetChoiceNotes[e.AssetChoice])
+		if e.Rosetta {
+			r.under(statusLine(r.out, status.Warning, "No asset for darwin/arm64 — taking %s, built for amd64, to run under Rosetta 2", e.Asset.Name))
+		}
 	case packages.EventDownloading:
 		r.step("Downloading %s...", e.Asset.Name)
 	case packages.EventDownloaded:
@@ -385,8 +388,11 @@ type outcomeJSON struct {
 	Error string `json:"error,omitempty"`
 	// Cooldown is set when a Fallback release replaced a Release inside the
 	// Cooldown.
-	Cooldown        *cooldownJSON    `json:"cooldown,omitempty"`
-	Asset           *github.Asset    `json:"asset,omitempty"`
+	Cooldown *cooldownJSON `json:"cooldown,omitempty"`
+	Asset    *github.Asset `json:"asset,omitempty"`
+	// Rosetta is set when Asset is built for amd64 and runs under Rosetta 2
+	// on a Mac with Apple silicon.
+	Rosetta         bool             `json:"rosetta,omitempty"`
 	DownloadPath    string           `json:"downloadPath,omitempty"`
 	DownloadSize    int64            `json:"downloadSize,omitempty"`
 	ExtractDir      string           `json:"extractDir,omitempty"`
@@ -416,6 +422,7 @@ func newOutcomeJSON(o packages.Outcome) outcomeJSON {
 		Reason:            string(o.Reason),
 		BlockedByCooldown: o.BlockedByCooldown,
 		Asset:             o.Asset,
+		Rosetta:           o.Rosetta,
 		DownloadPath:      o.DownloadPath,
 		DownloadSize:      o.DownloadSize,
 		ExtractDir:        o.ExtractDir,

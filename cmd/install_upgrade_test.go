@@ -276,6 +276,69 @@ func TestInstallOfSeveralRepositoriesChecksEveryArgumentFirst(t *testing.T) {
 	}
 }
 
+// TestInstallOnAppleSiliconUnderRosetta checks that whether Rosetta 2 is
+// installed reaches the choice of the Asset: a Mac with Apple silicon takes an
+// Asset built for amd64, when there is no other, only with Rosetta 2, and says
+// so.
+func TestInstallOnAppleSiliconUnderRosetta(t *testing.T) {
+	tests := []struct {
+		name    string
+		rosetta bool
+		// want is stdout, with {{BIN}} for the Install directory.
+		want    string
+		wantErr string
+	}{
+		{
+			name:    "with Rosetta 2",
+			rosetta: true,
+			want: `🔄 Installing cli/tool v2.0.0
+⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64, built for amd64, to run under Rosetta 2
+  Downloading tool_darwin_amd64...
+  Installing tool_darwin_amd64 -> {{BIN}}/tool
+📦 Installed cli/tool v2.0.0 -> {{BIN}}/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v2.0.0
+`,
+		},
+		{
+			name:    "without Rosetta 2",
+			wantErr: "no matching assets for darwin/arm64 (without Rosetta 2) in release v2.0.0; available: tool_darwin_amd64, tool_linux_arm64",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			baseDir := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
+			useTestCommandDeps(t, &fakeReleaseClient{
+				getLatestRelease: func(_, _ string) (*github.Release, error) {
+					return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_darwin_amd64"}, {Name: "tool_linux_arm64"}}}, nil
+				},
+				downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
+					return writeDownloadedBinary(t, destPath), nil
+				},
+			})
+			systemRosetta = func() bool { return tt.rosetta }
+			installDir := filepath.Join(baseDir, "bin")
+			setTestConfig(t, filepath.Join(baseDir, "downloads"), installDir)
+			setConfig(t, "assetPreferences.os", "darwin")
+			setConfig(t, "assetPreferences.arch", "arm64")
+
+			out, _, err := runCommand(t, false, []string{"cli/tool"}, nil)
+			if tt.wantErr != "" {
+				if err == nil || err.Error() != tt.wantErr {
+					t.Fatalf("runRoot() error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("runRoot() error: %v", err)
+			}
+			if got := strings.ReplaceAll(out, installDir, "{{BIN}}"); got != tt.want {
+				t.Errorf("stdout =\n%s\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
 // setupUpgradeAll records a Package for each way an Upgrade can go, and returns
 // the Install directory. A Release that is out is named after its tag.
 func setupUpgradeAll(t *testing.T) (binDir string) {
