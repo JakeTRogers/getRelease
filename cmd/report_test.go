@@ -113,7 +113,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 				stepsTo(release, "", nil)[2],
 				{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool", Size: 2048}, AssetChoice: packages.OnlyMatch},
 				{Kind: packages.EventDownloading, Asset: github.Asset{Name: "tool", Size: 2048}},
-				{Kind: packages.EventDownloaded, Asset: github.Asset{Name: "tool", Size: 2048}, Path: "/work/tool", Size: 2048},
+				{Kind: packages.EventDownloaded, Asset: github.Asset{Name: "tool", Size: 2048}, Path: "/work/tool", Size: 2048, Unchecked: true},
 				installing, removed, outcome(packages.Installed, func(o *packages.Outcome) { o.Binaries = []history.Binary{binary} }),
 			},
 			want: `🔄 Installing cli/tool v1.2.3

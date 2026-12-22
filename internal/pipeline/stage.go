@@ -29,7 +29,8 @@ type staged struct {
 
 // stage creates a work directory under downloadDir, named for repo at now,
 // and downloads asset into it. A download that does not have the Digest
-// GitHub reports for asset is refused, and kept. An archive is extracted into
+// GitHub reports for asset is refused, and kept; one GitHub reports no Digest
+// for is not checked. An archive is extracted into
 // the work directory's extractedDirName when extract is set. Each step is
 // reported to report as it happens.
 func stage(client Client, downloadDir, repo string, now time.Time, asset github.Asset, extract bool, report func(Step)) (staged, error) {
@@ -46,9 +47,14 @@ func stage(client Client, downloadDir, repo string, now time.Time, asset github.
 		return s, fmt.Errorf("downloading asset: %w", err)
 	}
 	s.path, s.size = path, size
-	report(Step{Kind: StepDownloaded, Asset: asset, Path: path, Size: size})
-	if err := checkDigest(path, asset); err != nil {
-		return s, err
+	// GitHub reports no Digest for an Asset uploaded before it kept them, and
+	// such an Asset is installed unchecked.
+	checked := asset.Digest != ""
+	report(Step{Kind: StepDownloaded, Asset: asset, Path: path, Size: size, Unchecked: !checked})
+	if checked {
+		if err := checkDigest(path, asset); err != nil {
+			return s, err
+		}
 	}
 	if !extract || !archive.IsArchive(asset.Name) {
 		return s, nil

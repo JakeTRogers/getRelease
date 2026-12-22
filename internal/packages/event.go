@@ -28,7 +28,9 @@ const (
 	EventAsset
 	// EventDownloading: the download of Asset is about to start.
 	EventDownloading
-	// EventDownloaded: Asset is downloaded to Path, Size bytes.
+	// EventDownloaded: Asset is downloaded to Path, Size bytes. Unchecked is
+	// set when GitHub reports no Digest for Asset, so that the download is
+	// not checked against one.
 	EventDownloaded
 	// EventExtracted: Asset is extracted into Path.
 	EventExtracted
@@ -78,6 +80,7 @@ type Event struct {
 	// AssetPattern is the glob of the Asset pattern that chose Asset, when
 	// AssetChoice is PatternMatch.
 	AssetPattern string
+	Unchecked    bool
 	Path         string
 	Size         int64
 	Binary       history.Binary
@@ -98,7 +101,7 @@ func stepEvent(s pipeline.Step) (Event, bool) {
 	case pipeline.StepDownloading:
 		return Event{Kind: EventDownloading, Asset: s.Asset}, true
 	case pipeline.StepDownloaded:
-		return Event{Kind: EventDownloaded, Asset: s.Asset, Path: s.Path, Size: s.Size}, true
+		return Event{Kind: EventDownloaded, Asset: s.Asset, Path: s.Path, Size: s.Size, Unchecked: s.Unchecked}, true
 	case pipeline.StepExtracted:
 		return Event{Kind: EventExtracted, Asset: s.Asset, Path: s.Path}, true
 	case pipeline.StepInstalling:

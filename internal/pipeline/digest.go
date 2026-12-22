@@ -13,12 +13,8 @@ import (
 )
 
 // checkDigest refuses the download of asset at path when it does not have
-// the Digest GitHub reports for asset. An Asset GitHub reports no Digest for
-// is not checked.
+// the Digest GitHub reports for asset.
 func checkDigest(path string, asset github.Asset) error {
-	if asset.Digest == "" {
-		return nil
-	}
 	got, err := digestOf(path)
 	if err != nil {
 		return fmt.Errorf("checking the Digest of %s: %w", asset.Name, err)

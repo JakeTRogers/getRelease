@@ -125,7 +125,8 @@ const (
 	StepAsset StepKind = iota + 1
 	// StepDownloading: the download of Asset is about to start.
 	StepDownloading
-	// StepDownloaded: the Asset is downloaded to Path, Size bytes.
+	// StepDownloaded: the Asset is downloaded to Path, Size bytes, and is
+	// checked against its Digest next, unless Unchecked.
 	StepDownloaded
 	// StepExtracted: the Asset is extracted into Path.
 	StepExtracted
@@ -146,9 +147,12 @@ type Step struct {
 	// AssetPattern is the glob of the Asset pattern that chose Asset, when
 	// AssetChoice is PatternMatch.
 	AssetPattern string
-	Path         string
-	Size         int64
-	Binary       history.Binary
+	// Unchecked is set when GitHub reports no Digest for Asset, so that its
+	// download is not checked against one.
+	Unchecked bool
+	Path      string
+	Size      int64
+	Binary    history.Binary
 }
 
 // Until is the last step Run takes.

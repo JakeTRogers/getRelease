@@ -416,6 +416,9 @@ func TestRunChecksTheDownloadAgainstItsDigest(t *testing.T) {
 		wantErr error
 		// wantInErr are what the refusal names.
 		wantInErr []string
+		// wantUnchecked is whether the download step says the download is
+		// not checked.
+		wantUnchecked bool
 	}{
 		{
 			name:    "matching Digest is installed",
@@ -423,9 +426,10 @@ func TestRunChecksTheDownloadAgainstItsDigest(t *testing.T) {
 			content: rawScript,
 		},
 		{
-			name:    "Asset without a Digest is installed unchecked",
-			asset:   github.Asset{Name: "tool_linux_amd64"},
-			content: rawScript,
+			name:          "Asset without a Digest is installed unchecked",
+			asset:         github.Asset{Name: "tool_linux_amd64"},
+			content:       rawScript,
+			wantUnchecked: true,
 		},
 		{
 			name:      "another Digest is refused",
@@ -456,12 +460,21 @@ func TestRunChecksTheDownloadAgainstItsDigest(t *testing.T) {
 
 			f := newFixture(t, map[string][]byte{tt.asset.Name: tt.content(t)})
 			f.pipeline.AutoExtract = true
+			var downloaded []Step
+			f.pipeline.Progress = func(s Step) {
+				if s.Kind == StepDownloaded {
+					downloaded = append(downloaded, s)
+				}
+			}
 			req := f.request(tt.asset)
 			req.Until = tt.until
 
 			got, err := f.pipeline.Run(req)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Run() error = %v, want %v", err, tt.wantErr)
+			}
+			if len(downloaded) != 1 || downloaded[0].Unchecked != tt.wantUnchecked {
+				t.Errorf("Progress told of downloading %+v, want it once, unchecked: %v", downloaded, tt.wantUnchecked)
 			}
 			if tt.wantErr == nil {
 				if len(f.installer.targets) != 1 || len(f.history.installs) != 1 {
