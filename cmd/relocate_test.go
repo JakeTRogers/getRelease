@@ -258,6 +258,11 @@ func setupRelocate(t *testing.T) (oldDir, newDir string) {
 	oldDir = filepath.Join(root, "old")
 	newDir = filepath.Join(root, "new")
 	setTestConfig(t, t.TempDir(), oldDir)
+	// Left set, these would take what a later test has the root command write.
+	t.Cleanup(func() {
+		relocateCmd.SetOut(nil)
+		relocateCmd.SetErr(nil)
+	})
 	return oldDir, newDir
 }
 
@@ -272,13 +277,35 @@ func execRelocate(t *testing.T, dir string) (stdout, stderr string, err error) {
 
 func TestRelocateMovesBinariesAndSetsInstallDir(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
+
+	assertRelocates(t, newDir, oldDir, newDir)
+}
+
+// TestRelocateTakesADotForTheCurrentDirectory checks that the current directory
+// can still be named, now that an empty argument is refused.
+func TestRelocateTakesADotForTheCurrentDirectory(t *testing.T) {
+	oldDir, newDir := setupRelocate(t)
+	if err := os.Mkdir(newDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(newDir)
+
+	assertRelocates(t, ".", oldDir, newDir)
+}
+
+// assertRelocates records a Binary in oldDir and checks that relocate, given
+// arg, moves it to newDir and makes that the configured Install directory. It
+// runs the root command, so that arg is validated as the user's would be.
+func assertRelocates(t *testing.T, arg, oldDir, newDir string) {
+	t.Helper()
 	oldPath, newPath := filepath.Join(oldDir, "tool"), filepath.Join(newDir, "tool")
+	usePath(newDir)
 	writeExecutableFile(t, oldPath)
 	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
 
-	out, _, err := execRelocate(t, newDir)
+	out, err := executeRoot(t, "relocate", arg)
 	if err != nil {
-		t.Fatalf("relocate error: %v\noutput: %s", err, out)
+		t.Fatalf("getRelease relocate %s error: %v\noutput: %s", arg, err, out)
 	}
 
 	want := "🚚 Moved acme/tool: " + oldPath + " -> " + newPath + "\n🔧 Set installDir to " + newDir + "\n"
@@ -481,6 +508,50 @@ func TestRelocateRejectsFileAsDirectory(t *testing.T) {
 
 	if got := configFileContents(t); out != "" || got != configBefore {
 		t.Errorf("output %q, config %q; want nothing written", out, got)
+	}
+}
+
+// TestRelocateRefusesAnEmptyArgument gives relocate an empty value for the
+// directory, as an unset shell variable does, which it once took for the current
+// one. The command fails, saying that the argument was empty, and does nothing.
+func TestRelocateRefusesAnEmptyArgument(t *testing.T) {
+	for _, flags := range [][]string{nil, {"--dry-run"}, {"--format", "json"}, {"--dry-run", "--format", "json"}} {
+		args := append([]string{"relocate", ""}, flags...)
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			oldDir, _ := setupRelocate(t)
+			oldPath, cwd := filepath.Join(oldDir, "tool"), t.TempDir()
+			t.Chdir(cwd)
+			writeExecutableFile(t, oldPath)
+			historyPath := writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+			historyBefore, err := os.ReadFile(historyPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			configBefore := configFileContents(t)
+
+			out, err := executeRoot(t, args...)
+			if err == nil || !strings.HasPrefix(err.Error(), "the directory argument was given an empty value") {
+				t.Errorf("getRelease %q error = %v, want one that says the directory argument was given an empty value", args, err)
+			}
+			if status, _ := exitStatus(err); status != 1 {
+				t.Errorf("exit status = %d, want 1", status)
+			}
+			if out != "" {
+				t.Errorf("output = %q, want none", out)
+			}
+			if _, err := os.Stat(oldPath); err != nil {
+				t.Errorf("the recorded Binary: %v", err)
+			}
+			if entries, err := os.ReadDir(cwd); err != nil || len(entries) != 0 {
+				t.Errorf("the current directory has %v (error: %v), want nothing put there", entries, err)
+			}
+			if after, err := os.ReadFile(historyPath); err != nil || !bytes.Equal(after, historyBefore) {
+				t.Errorf("History = %s (error: %v), want it left at %s", after, err, historyBefore)
+			}
+			if got := configFileContents(t); got != configBefore {
+				t.Errorf("config =\n%s\nwant it left at\n%s", got, configBefore)
+			}
+		})
 	}
 }
 

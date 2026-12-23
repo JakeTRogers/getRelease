@@ -17,9 +17,23 @@ import (
 var relocateCmd = &cobra.Command{
 	Use:          "relocate <dir>",
 	Short:        "Move every recorded install to a new install directory",
-	Args:         cobra.ExactArgs(1),
+	Args:         validateRelocateArgs,
 	SilenceUsage: true,
 	RunE:         runRelocate,
+}
+
+// validateRelocateArgs requires one argument, the new Install directory, and
+// refuses an empty value for it, as an unset shell variable gives. Made
+// absolute, that would be the current directory, which the user can name with a
+// dot.
+func validateRelocateArgs(cmd *cobra.Command, args []string) error {
+	if err := cobra.ExactArgs(1)(cmd, args); err != nil {
+		return err
+	}
+	if args[0] == "" {
+		return errors.New("the directory argument was given an empty value; name the directory to move to, or . for the current one")
+	}
+	return nil
 }
 
 // runRelocate performs a Relocation to the directory args names through the

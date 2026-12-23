@@ -20,6 +20,8 @@ getRelease cli/tool --tag "$TAG"           # fails when TAG is unset or empty
 getRelease cli/tool ${TAG:+"--tag=$TAG"}   # leaves --tag out instead
 ```
 
+The directory you give [`relocate`](upgrades.md#move-everything-to-another-directory) needs a value too. An empty value is an error with status 1, with `--dry-run` as well, and nothing is moved or changed. To move everything to the current directory, name it with a dot: `getRelease relocate .`
+
 ## Prompts
 
 getRelease can only ask questions on a terminal. Without one, these fail instead:
