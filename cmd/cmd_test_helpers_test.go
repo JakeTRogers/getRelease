@@ -44,12 +44,15 @@ func toolAtV2(assets ...string) *githubtest.GitHub {
 	return &githubtest.GitHub{Releases: map[string][]github.Release{"cli/tool": {release("v2.0.0", assets...)}}}
 }
 
-// TestMain keeps the tests away from the config and History of whoever runs
-// them. Until a test calls useTestCommandDeps, opening the config or finding
-// the History file panics. An error could go unnoticed: list and completion go
-// on without a History they cannot open, and a test that expects a command to
-// fail could take it for that failure.
+// TestMain keeps the tests away from GitHub, and from the config and History of
+// whoever runs them. Until a test calls useTestCommandDeps, asking for a GitHub
+// client, opening the config or finding the History file panics. An error could
+// go unnoticed: list and completion go on without a History they cannot open,
+// and a test that expects a command to fail could take it for that failure.
 func TestMain(m *testing.M) {
+	newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
+		panic("this test would ask the real GitHub: call useTestCommandDeps first")
+	}
 	openConfig = func() (*config.Store, error) {
 		panic("this test would open the real config: call useTestCommandDeps first")
 	}
@@ -59,16 +62,17 @@ func TestMain(m *testing.M) {
 	m.Run()
 }
 
-// useTestCommandDeps swaps the seams of deps.go for the test: gh for GitHub
-// when it is not nil, prompts that take their default, a config file of the
-// test's own with no environment over it, a History file of the test's own, no
-// sudo on PATH, an empty PATH to look Binaries up on, glibc for the C library,
-// no Rosetta 2, and no stream that is a terminal. Neither file is there yet, as
-// on a new machine. Use useTestSudo for a test that is to have a sudo, usePath
-// for one that is to have directories on PATH, and useTerminals for one that is
-// to have terminals. A test on a system with musl sets systemLibc, and one on a
-// Mac with Rosetta 2 sets systemRosetta.
-func useTestCommandDeps(t *testing.T, gh *githubtest.GitHub) {
+// useTestCommandDeps swaps the seams of deps.go for the test: gh for GitHub,
+// prompts that take their default, a config file of the test's own with no
+// environment over it, a History file of the test's own, no sudo on PATH, an
+// empty PATH to look Binaries up on, glibc for the C library, no Rosetta 2, and
+// no stream that is a terminal. Neither file is there yet, as on a new machine.
+// gh is nil for a test whose commands are not to ask GitHub for anything: one
+// that does fails the test. Use useTestSudo for a test that is to have a sudo,
+// usePath for one that is to have directories on PATH, and useTerminals for one
+// that is to have terminals. A test on a system with musl sets systemLibc, and
+// one on a Mac with Rosetta 2 sets systemRosetta.
+func useTestCommandDeps(t testing.TB, gh *githubtest.GitHub) {
 	t.Helper()
 
 	oldClient := newGitHubClient
@@ -82,10 +86,12 @@ func useTestCommandDeps(t *testing.T, gh *githubtest.GitHub) {
 	oldHistory := historyFilePath
 	oldTerminal := isTerminal
 
-	if gh != nil {
-		newGitHubClient = func(host, _ string, _ func(github.Wait)) (releaseClient, error) {
-			return gh.Client(host)
+	newGitHubClient = func(host, _ string, _ func(github.Wait)) (releaseClient, error) {
+		if gh == nil {
+			t.Errorf("asked GitHub on %s, want nothing asked: this test gives useTestCommandDeps no GitHub", history.EffectiveHost(host))
+			return nil, errors.New("no GitHub in this test")
 		}
+		return gh.Client(host)
 	}
 	selectItems = func(_ []string, _ string) (int, error) {
 		return 0, nil

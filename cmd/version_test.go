@@ -12,8 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-
-	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 func TestVersionCommand(t *testing.T) {
@@ -141,10 +139,6 @@ func TestRootRejectsPositionalArguments(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-				t.Fatal("positional arguments must be rejected before creating a GitHub client")
-				return nil, nil
-			}
 
 			out, err := executeRoot(t, tt.args...)
 			if err == nil || !strings.Contains(err.Error(), `unknown command "typo" for "getRelease"`) {
@@ -166,10 +160,6 @@ func TestRootUnknownCommandKeepsSuggestions(t *testing.T) {
 
 func TestListRejectsMultipleRepositoryArguments(t *testing.T) {
 	useTestCommandDeps(t, nil)
-	newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-		t.Fatal("extra arguments must be rejected before creating a GitHub client")
-		return nil, nil
-	}
 
 	_, err := executeRoot(t, "list", "cli/tool", "cli/other")
 	if err == nil || !strings.Contains(err.Error(), "accepts at most one repository argument, received 2") {
@@ -231,10 +221,6 @@ func TestRootRefusesFlagsForOneRepositoryWithSeveral(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-				t.Fatal("refused flags must be refused before creating a GitHub client")
-				return nil, nil
-			}
 
 			if _, err := executeRoot(t, tt.args...); err == nil || err.Error() != tt.wantErr {
 				t.Fatalf("getRelease %v error = %v, want %q", tt.args, err, tt.wantErr)
@@ -257,10 +243,6 @@ func TestRootRepositoryArgumentConflicts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-				t.Fatal("conflicting arguments must be rejected before creating a GitHub client")
-				return nil, nil
-			}
 
 			if _, err := executeRoot(t, tt.args...); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("getRelease %v error = %v, want substring %q", tt.args, err, tt.wantErr)

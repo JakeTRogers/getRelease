@@ -247,10 +247,6 @@ func TestInstallOfSeveralRepositoriesChecksEveryArgumentFirst(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			baseDir := t.TempDir()
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-				t.Fatal("newGitHubClient() called, want the run stopped before reaching GitHub")
-				return nil, nil
-			}
 			setTestConfig(t, filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
 
 			_, _, err := runCommand(t, false, tt.args, tt.flags)
@@ -950,10 +946,6 @@ func TestInstallAndUpgradeStopOnUnreadableHistory(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			baseDir := t.TempDir()
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-				t.Fatal("newGitHubClient() called, want the run stopped before reaching GitHub")
-				return nil, nil
-			}
 			setTestConfig(t, filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
 			corrupt := writeUnreadableHistory(t)
 
