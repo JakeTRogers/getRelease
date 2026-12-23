@@ -914,7 +914,10 @@ func TestOpen(t *testing.T) {
 		{
 			name: "Asset with its Digest",
 			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r","asset":{"name":"r_linux_amd64","url":"https://u","digest":"sha256:ab12"}}]}`,
-			want: []Package{{ID: "1", Owner: "ok", Repo: "r", Asset: AssetInfo{Name: "r_linux_amd64", URL: "https://u", Digest: "sha256:ab12"}}},
+			want: []Package{{
+				ID: "1", Owner: "ok", Repo: "r", Asset: AssetInfo{Name: "r_linux_amd64", URL: "https://u", Digest: "sha256:ab12"},
+				AssetPattern: platform.AssetPattern{Glob: "r_linux_amd64"},
+			}},
 		},
 		{
 			name: "Asset pattern the user gave",
@@ -922,9 +925,33 @@ func TestOpen(t *testing.T) {
 			want: []Package{{ID: "1", Owner: "ok", Repo: "r", AssetPattern: platform.AssetPattern{Glob: "r-*-musl.tar.gz", Given: true}}},
 		},
 		{
+			name: "Asset pattern derived for an Asset recorded before Asset patterns were",
+			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r","tag":"v1.2.0","asset":{"name":"r-1.2.0-linux-amd64.tar.gz","url":"https://u"}}]}`,
+			want: []Package{{
+				ID: "1", Owner: "ok", Repo: "r", Tag: "v1.2.0", Asset: AssetInfo{Name: "r-1.2.0-linux-amd64.tar.gz", URL: "https://u"},
+				AssetPattern: platform.AssetPattern{Glob: "r-*-linux-amd64.tar.gz"},
+			}},
+		},
+		{
+			name: "no Asset pattern for a Package recorded without an Asset name",
+			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r","tag":"v1.2.0","assetPattern":{"glob":"","given":true}}]}`,
+			want: []Package{{ID: "1", Owner: "ok", Repo: "r", Tag: "v1.2.0"}},
+		},
+		{
+			name: "Asset pattern without a glob counts as missing",
+			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r","asset":{"name":"r_linux_amd64","url":"https://u"},"assetPattern":{"glob":"","given":true}}]}`,
+			want: []Package{{
+				ID: "1", Owner: "ok", Repo: "r", Asset: AssetInfo{Name: "r_linux_amd64", URL: "https://u"},
+				AssetPattern: platform.AssetPattern{Glob: "r_linux_amd64"},
+			}},
+		},
+		{
 			name: "Asset recorded before Digests were",
 			data: `{"version":1,"records":[{"id":"1","owner":"ok","repo":"r","asset":{"name":"r_linux_amd64","url":"https://u"}}]}`,
-			want: []Package{{ID: "1", Owner: "ok", Repo: "r", Asset: AssetInfo{Name: "r_linux_amd64", URL: "https://u"}}},
+			want: []Package{{
+				ID: "1", Owner: "ok", Repo: "r", Asset: AssetInfo{Name: "r_linux_amd64", URL: "https://u"},
+				AssetPattern: platform.AssetPattern{Glob: "r_linux_amd64"},
+			}},
 		},
 	}
 	for _, tt := range tests {

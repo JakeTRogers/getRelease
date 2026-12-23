@@ -506,9 +506,9 @@ func TestRunChoosesAsset(t *testing.T) {
 	tests := []struct {
 		name   string
 		assets []string
-		// recorded, when set, makes the run an Upgrade of a Package last
-		// installed from the Asset of that name.
-		recorded string
+		// derived, when set, makes the run an Upgrade of a Package with that
+		// derived Asset pattern.
+		derived string
 		// given is the Asset pattern given for the run.
 		given string
 		libc  platform.Libc
@@ -576,7 +576,7 @@ func TestRunChoosesAsset(t *testing.T) {
 			name:          "musl system upgrades from a recorded glibc build to the musl build",
 			libc:          platform.Musl,
 			assets:        []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-unknown-linux-musl.tar.gz"},
-			recorded:      "tool-x86_64-unknown-linux-gnu.tar.gz",
+			derived:       "tool-x86_64-unknown-linux-gnu.tar.gz",
 			wantAsset:     "tool-x86_64-unknown-linux-musl.tar.gz",
 			wantChoice:    OnlyMatch,
 			wantUnmatched: "tool-x86_64-unknown-linux-gnu.tar.gz",
@@ -584,7 +584,7 @@ func TestRunChoosesAsset(t *testing.T) {
 		{
 			name:        "Upgrade settles a tie by the Asset pattern derived from the recorded Asset",
 			assets:      []string{"tool-v2.0.0_linux_amd64.tar.gz", "tool-extended-v2.0.0_linux_amd64.tar.gz"},
-			recorded:    "tool-extended-v1.0.0_linux_amd64.tar.gz",
+			derived:     "tool-extended-*_linux_amd64.tar.gz",
 			wantAsset:   "tool-extended-v2.0.0_linux_amd64.tar.gz",
 			wantChoice:  PatternMatch,
 			wantPattern: "tool-extended-*_linux_amd64.tar.gz",
@@ -592,7 +592,7 @@ func TestRunChoosesAsset(t *testing.T) {
 		{
 			name:          "Upgrade takes the Asset that ranks best over the kind of the recorded one",
 			assets:        []string{"tool-v2.0.0-x86_64-unknown-linux-gnu.tar.gz", "tool-v2.0.0-x86_64-unknown-linux-musl.tar.gz"},
-			recorded:      "tool-v1.0.0-x86_64-unknown-linux-musl.tar.gz",
+			derived:       "tool-*-x86_64-unknown-linux-musl.tar.gz",
 			wantAsset:     "tool-v2.0.0-x86_64-unknown-linux-gnu.tar.gz",
 			wantChoice:    Preferred,
 			wantUnmatched: "tool-*-x86_64-unknown-linux-musl.tar.gz",
@@ -600,7 +600,7 @@ func TestRunChoosesAsset(t *testing.T) {
 		{
 			name:          "Upgrade whose Asset pattern matches none of the Assets that tie asks",
 			assets:        []string{"tool-v2.0.0_linux_amd64.tar.gz", "tool-extended-v2.0.0_linux_amd64.tar.gz"},
-			recorded:      "tool-static-v1.0.0_linux_amd64.tar.gz",
+			derived:       "tool-static-*_linux_amd64.tar.gz",
 			chooserPicks:  1,
 			wantAsset:     "tool-extended-v2.0.0_linux_amd64.tar.gz",
 			wantChoice:    Prompted,
@@ -610,7 +610,7 @@ func TestRunChoosesAsset(t *testing.T) {
 		{
 			name:          "Upgrade whose Asset pattern matches nothing chooses by the platform",
 			assets:        []string{"tool-v2.0.0-x86_64-linux.zip", "tool-v2.0.0-x86_64-linux.tar.gz"},
-			recorded:      "tool-v1.0.0-x86_64-unknown-linux-gnu.tar.gz",
+			derived:       "tool-*-x86_64-unknown-linux-gnu.tar.gz",
 			wantAsset:     "tool-v2.0.0-x86_64-linux.tar.gz",
 			wantChoice:    Preferred,
 			wantUnmatched: "tool-*-x86_64-unknown-linux-gnu.tar.gz",
@@ -667,7 +667,7 @@ func TestRunChoosesAsset(t *testing.T) {
 			appleSilicon:  true,
 			rosetta:       true,
 			assets:        []string{"tool_darwin_amd64.tar.gz", "tool_darwin_all.tar.gz"},
-			recorded:      "tool_darwin_amd64.tar.gz",
+			derived:       "tool_darwin_amd64.tar.gz",
 			wantAsset:     "tool_darwin_all.tar.gz",
 			wantChoice:    OnlyMatch,
 			wantUnmatched: "tool_darwin_amd64.tar.gz",
@@ -701,8 +701,9 @@ func TestRunChoosesAsset(t *testing.T) {
 				assets = append(assets, github.Asset{Name: name})
 			}
 			req := f.request(assets...)
-			if tt.recorded != "" {
-				pkg := recordedPackage(tt.recorded)
+			if tt.derived != "" {
+				pkg := recordedPackage("")
+				pkg.AssetPattern = platform.AssetPattern{Glob: tt.derived}
 				if tt.appleSilicon {
 					pkg.OS, pkg.Arch = "darwin", "arm64"
 				}

@@ -28,7 +28,7 @@ Text output is for people: it has emoji in it, in a pipe too, and its wording ca
 | --- | --- |
 | `getRelease owner/repo`, `getRelease upgrade` | An array of [outcomes](#outcomes) |
 | `getRelease list` | An array of releases, or of assets when you name a tag, with the fields GitHub gives them |
-| `getRelease history list` | An array of packages, as history records them. Each one's `asset` has its [`digest`](installing.md#what-happens-to-the-download), unless history has none. Its `assetPattern` has the `glob` of its [asset pattern](installing.md#the-asset-pattern), and `given`, which is `true` when you gave it with `--asset`. A package that hasn't been upgraded or installed again since getRelease began keeping patterns has none yet |
+| `getRelease history list` | An array of packages, as history records them. Each one's `asset` has its [`digest`](installing.md#what-happens-to-the-download), unless history has none. Its `assetPattern` has the `glob` of its [asset pattern](installing.md#the-asset-pattern), and `given`, which is `true` when you gave it with `--asset` |
 | `getRelease uninstall` | [What happened](#uninstall) to each binary and to the package |
 | `getRelease relocate` | [What happened](#relocation) to each binary |
 | `getRelease config show` | Every setting |

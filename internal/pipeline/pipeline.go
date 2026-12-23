@@ -362,21 +362,15 @@ func (p Pipeline) now() time.Time {
 	return p.Now()
 }
 
-// assetPattern returns the Asset pattern of req: the glob the user gave, or
-// else that of the Package. A Package recorded before Asset
-// patterns derives its own from the Asset and tag History recorded. Without
-// either there is none.
+// assetPattern returns the Asset pattern to choose the Asset of req by: the
+// one the user gave for the run, or else that of the Package. Without either
+// it is the zero AssetPattern.
 func (req Request) assetPattern() platform.AssetPattern {
-	pkg := req.Package
 	switch {
 	case req.AssetPattern != "":
 		return platform.AssetPattern{Glob: req.AssetPattern, Given: true}
-	case pkg == nil:
-		return platform.AssetPattern{}
-	case pkg.AssetPattern.Glob != "":
-		return pkg.AssetPattern
-	case pkg.Asset.Name != "":
-		return platform.AssetPattern{Glob: platform.DeriveAssetPattern(pkg.Asset.Name, pkg.Tag)}
+	case req.Package != nil:
+		return req.Package.AssetPattern
 	default:
 		return platform.AssetPattern{}
 	}

@@ -54,7 +54,8 @@ func WithClock(now func() time.Time) Option {
 
 // Open reads the History file at path. A missing file is an empty History.
 // An unknown file version is an error; a malformed Package is logged and
-// skipped, and an invalid Pin level is cleared.
+// skipped, an invalid Pin level is cleared, and a missing Asset pattern is
+// derived from the recorded Asset and tag.
 func Open(path string, opts ...Option) (*History, error) {
 	h := &History{path: path, now: time.Now, lock: defaultLockTiming}
 	for _, opt := range opts {
@@ -118,6 +119,10 @@ func read(path string) ([]Package, error) {
 		if !isValidPinLevel(p.PinLevel) {
 			slog.Warn("normalizing invalid pin level in history record", "id", p.ID, "owner", p.Owner, "repo", p.Repo, "pinLevel", p.PinLevel)
 			p.PinLevel = PinNone
+		}
+		if p.AssetPattern.Glob == "" {
+			// It was recorded before History kept Asset patterns.
+			p.AssetPattern = derivedPattern(p.Asset, p.Tag)
 		}
 		pkgs = append(pkgs, p)
 	}
@@ -273,6 +278,12 @@ func (h *History) RecordInstall(in Install) (Recorded, error) {
 		recorded.Untracked = untracked(previous.Binaries, in.Binaries)
 	}
 	return recorded, nil
+}
+
+// derivedPattern returns the Asset pattern derived from asset, of the Release
+// tagged tag. It is the zero AssetPattern when asset has no name.
+func derivedPattern(asset AssetInfo, tag string) platform.AssetPattern {
+	return platform.AssetPattern{Glob: platform.DeriveAssetPattern(asset.Name, tag)}
 }
 
 // upsert records Package p in pkgs. A Package already there keeps its ID,

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -310,6 +311,20 @@ func (f *fixture) installed(s seed) history.Package {
 		f.t.Fatalf("seeded Package: %v", err)
 	}
 	return pkg
+}
+
+// write makes pkgs the Packages in the History file, exactly as they are, for
+// what History itself would not record, and reads it again.
+func (f *fixture) write(pkgs ...history.Package) {
+	f.t.Helper()
+	data, err := json.Marshal(map[string]any{"version": 1, "records": pkgs})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(f.historyPath, data, 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+	f.reopen()
 }
 
 // reopen reads History from its file again.

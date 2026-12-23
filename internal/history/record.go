@@ -96,8 +96,9 @@ type Package struct {
 	Tag      string    `json:"tag"`
 	PinLevel PinLevel  `json:"pinLevel,omitempty"`
 	Asset    AssetInfo `json:"asset"`
-	// AssetPattern names the kind of Asset the Package installs from. A
-	// Package recorded before Asset patterns has the zero AssetPattern.
+	// AssetPattern names the kind of Asset the Package installs from. History
+	// derives it for a Package recorded without one, so it is the zero
+	// AssetPattern only when no Asset name is recorded either.
 	AssetPattern platform.AssetPattern `json:"assetPattern,omitzero"`
 	Binaries     []Binary              `json:"binaries"`
 	OS           string                `json:"os"`

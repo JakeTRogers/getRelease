@@ -488,6 +488,29 @@ func TestInstall(t *testing.T) {
 			},
 		},
 		{
+			name: "reinstall of a Package recorded without an Asset name asks as a new install does",
+			setup: func(f *fixture) {
+				pkg := f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0"})
+				pkg.Asset, pkg.AssetPattern = history.AssetInfo{}, platform.AssetPattern{}
+				f.write(pkg)
+				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_linux_amd64"}, {Name: "tool-extended_linux_amd64"}}})
+				f.prompts.asset = 1
+			},
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				if !slices.Equal(f.prompts.asked, []string{"asset"}) || got.Asset == nil || got.Asset.Name != "tool-extended_linux_amd64" || got.UnmatchedPattern != "" {
+					t.Errorf("asked %v, Outcome Asset = %+v with unmatched pattern %q; want the Asset picked in the prompt, and no pattern to miss it", f.prompts.asked, got.Asset, got.UnmatchedPattern)
+				}
+				// The Asset is named now, so there is something to derive from.
+				if p := f.recorded()[0].AssetPattern; p != (platform.AssetPattern{Glob: "tool-extended_linux_amd64"}) {
+					t.Errorf("recorded Asset pattern = %+v, want the one derived from the Asset picked", p)
+				}
+			},
+		},
+		{
 			name:    "given Asset pattern that matches nothing fails",
 			ref:     toolRef,
 			opts:    InstallOptions{AssetPattern: "*-musl"},

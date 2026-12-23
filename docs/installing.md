@@ -91,7 +91,7 @@ getRelease remembers the kind of file each package installs from as an **asset p
 
 [Upgrades](upgrades.md#which-asset-an-upgrade-picks) and reinstalls rank the files as a new install does. A pattern getRelease derived only settles a tie, so a choice you made among files that tied isn't asked again: of the files that tie, it takes the one whose name differs only in its version from the file the package was installed from, or else the only one it matches. If it matches several of them or none, you're asked to choose, as for a new install. When one file comes out on top, it's used whatever the pattern says, and the package takes that file's pattern from then on. A pattern you gave with [`--asset`](#pick-the-asset-yourself) decides instead, as it did when you gave it.
 
-A package installed before getRelease kept asset patterns gets one at its next upgrade or reinstall, from the file and release that history recorded. `history list --format json` shows each package's `assetPattern`.
+A package installed before getRelease kept asset patterns has one too, from the file and release that history recorded. `history list --format json` shows each package's `assetPattern`.
 
 ## Pick the asset yourself
 
