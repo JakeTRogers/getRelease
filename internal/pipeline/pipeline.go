@@ -2,7 +2,8 @@
 // Run chooses the Asset, checks it against the Digest History recorded for it
 // and against the Cooldown, downloads it into a work directory, checks the
 // download against the Asset's Digest, extracts it, finds its Binaries,
-// installs them, records the install in History and removes the download.
+// installs each so that it can be run, records the install in History and
+// removes the download.
 // Install and upgrade differ only in how the Binaries are chosen: a new
 // install takes those its globs match, or asks, and uses the Install-as name
 // it was given; an upgrade replaces the Binaries recorded for its Package.
@@ -280,7 +281,13 @@ func (p Pipeline) Run(req Request) (Result, error) {
 	}
 	for _, pl := range placements {
 		p.report(Step{Kind: StepInstalling, Binary: pl.binary})
+		if err := s.makeExecutable(pl.source); err != nil {
+			return result, err
+		}
 		if err := installer.Install(pl.source, pl.binary.InstallPath); err != nil {
+			return result, fmt.Errorf("installing %s: %w", pl.binary.Name, err)
+		}
+		if err := install.EnsureExecutable(pl.binary.InstallPath); err != nil {
 			return result, fmt.Errorf("installing %s: %w", pl.binary.Name, err)
 		}
 		result.Binaries = append(result.Binaries, pl.binary)

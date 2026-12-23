@@ -317,6 +317,35 @@ func TestRelocateKeepsInstallDirWhenBinaryIsBlocked(t *testing.T) {
 	}
 }
 
+// TestRelocateLeavesTheModeOfTheOriginalAlone checks that a Relocation does not
+// make a Binary executable before installCommand has it, as an Install does: it
+// is an installed file, which stays where it is when the move fails.
+func TestRelocateLeavesTheModeOfTheOriginalAlone(t *testing.T) {
+	oldDir, newDir := setupRelocate(t)
+	setConfig(t, "installCommand", "ln -s {source} {target}")
+	oldPath := filepath.Join(oldDir, "tool")
+	writeExecutableFile(t, oldPath)
+	if err := os.Chmod(oldPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(oldPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+
+	if out, _, err := execRelocate(t, newDir); err == nil {
+		t.Fatalf("relocate error = nil, want the link to the old copy refused\noutput: %s", out)
+	}
+	after, err := os.Stat(oldPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Mode() != before.Mode() {
+		t.Errorf("mode of %s = %v, want it left at %v", oldPath, after.Mode(), before.Mode())
+	}
+}
+
 func TestRelocateDryRunWritesNoConfig(t *testing.T) {
 	oldDir, newDir := setupRelocate(t)
 	oldPath := filepath.Join(oldDir, "tool")

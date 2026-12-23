@@ -31,6 +31,10 @@ A command of your own is run directly, not through a shell, so quotes, pipes and
 getRelease config set installCommand 'doas install -m 755 {source} {target}'
 ```
 
+On an install or an upgrade, getRelease makes the downloaded file executable before it runs your command. So a command that doesn't set the mode, such as `cp {source} {target}`, leaves a binary you can run.
+
+If nobody may run the binary after your command, for example because `cp` keeps the mode of a file it writes over, getRelease makes it executable for everyone who may read it. It leaves any other mode your command sets, such as `700`, alone. If it isn't allowed to change the mode, for example because root owns the file, the install or upgrade fails, and the error shows the `chmod` command to run. Run that, then install or upgrade again.
+
 If your command links to the downloaded file instead of copying it, also [keep the downloads](installing.md#what-happens-to-the-download).
 
 ### Deleting with sudo

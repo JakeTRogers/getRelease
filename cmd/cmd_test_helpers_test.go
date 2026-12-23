@@ -304,6 +304,20 @@ func makeReadOnly(t *testing.T, dir string) {
 	})
 }
 
+// assertExecutable checks that the file at path, or the one a link there leads
+// to, is there and can be run. Windows has no mode that says so.
+func assertExecutable(t *testing.T, path string) {
+	t.Helper()
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("installed Binary: %v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o100 == 0 {
+		t.Errorf("mode of %s = %v, want it executable", path, info.Mode())
+	}
+}
+
 // testConfigStore opens the config the commands under test read.
 func testConfigStore(t *testing.T) *config.Store {
 	t.Helper()

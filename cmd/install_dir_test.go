@@ -24,7 +24,8 @@ func setupMissingInstallDir(t *testing.T) string {
 }
 
 // TestMissingInstallDirIsCreated checks that install and upgrade, with the
-// real Installers, put a Binary into a directory that is not there.
+// real Installers, put a Binary that can be run into a directory that is not
+// there.
 func TestMissingInstallDirIsCreated(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -45,9 +46,7 @@ func TestMissingInstallDirIsCreated(t *testing.T) {
 			if _, _, err := runCommand(t, tt.upgrade, tt.args, nil); err != nil {
 				t.Fatalf("error = %v, want the Binary installed", err)
 			}
-			if _, err := os.Stat(filepath.Join(binDir, "tool")); err != nil {
-				t.Fatalf("installed Binary missing: %v", err)
-			}
+			assertExecutable(t, filepath.Join(binDir, "tool"))
 		})
 	}
 }

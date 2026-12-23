@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
@@ -221,6 +222,39 @@ func createDirCommand(dir string) string {
 		return `mkdir "` + dir + `"`
 	}
 	return "sudo mkdir -p " + shell.Quote(dir)
+}
+
+// EnsureExecutable gives the file an Installer put at path an executable bit
+// when it has none, for each of those who may read it: a command such as cp
+// keeps the mode of a file it writes over. A mode with such a bit is left as it
+// is, and so is a file that cannot be examined, as when a command run with sudo
+// put it in a directory the user may not enter. Windows has no such bit. When
+// the mode cannot be changed, the error shows the command that does.
+func EnsureExecutable(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	// The Installers cleaned the path, and uncleaned it can name another file.
+	path = filepath.Clean(path)
+	info, err := os.Stat(path)
+	if err != nil {
+		slog.Debug("cannot tell whether the installed file is executable", "path", path, "err", err)
+		return nil
+	}
+	mode := info.Mode()
+	if !mode.IsRegular() || mode&0o111 != 0 {
+		return nil
+	}
+	mode |= (mode & 0o444) >> 2
+	err = os.Chmod(path, mode)
+	// The message names path already, so only the cause is kept.
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+		err = pathErr.Err
+	}
+	if err != nil {
+		return fmt.Errorf("making %s executable: %w; make it executable yourself: sudo chmod %o %s", path, err, mode.Perm(), shell.Quote(path))
+	}
+	return nil
 }
 
 // nonDirectory returns what keeps dir from being a directory: dir itself or

@@ -1112,6 +1112,50 @@ func TestRunRefusesNonExecutableRawAsset(t *testing.T) {
 	}
 }
 
+// TestRunChangesNoFileOutsideThePayload checks that a Binary that has become a
+// link leading outside the payload ends the run, with the file it leads to left
+// as it was. An archive that holds such a link is not extracted, so the test
+// puts one there itself.
+func TestRunChangesNoFileOutsideThePayload(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, map[string][]byte{"tool_linux_amd64.tar.gz": githubtest.TarGz("tool")})
+	outside := filepath.Join(f.dir, "outside")
+	if err := os.WriteFile(outside, []byte(githubtest.Script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var extractDir string
+	f.pipeline.Progress = func(s Step) {
+		switch s.Kind {
+		case StepExtracted:
+			extractDir = s.Path
+		case StepInstalling:
+			source := filepath.Join(extractDir, s.Binary.Name)
+			if err := errors.Join(os.Remove(source), os.Symlink(outside, source)); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+
+	if _, err := f.pipeline.Run(f.request(github.Asset{Name: "tool_linux_amd64.tar.gz"})); err == nil {
+		t.Error("Run() error = nil, want the link refused")
+	}
+	if len(f.installer.targets) != 0 || len(f.history.installs) != 0 {
+		t.Errorf("installed %v, recorded %v; want nothing", f.installer.targets, f.history.installs)
+	}
+	after, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Mode() != before.Mode() {
+		t.Errorf("mode of the file outside = %v, want it left at %v", after.Mode(), before.Mode())
+	}
+}
+
 func TestRunReportsStepsAsTheyHappen(t *testing.T) {
 	t.Parallel()
 
