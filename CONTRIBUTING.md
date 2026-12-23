@@ -18,6 +18,28 @@ That writes `coverage.out`. To see which lines it covers:
 go tool cover -html=coverage.out
 ```
 
+## Check what the tests catch
+
+`scripts/mutate.sh` plants small mistakes in the code, one at a time, and lists those that no test in the module caught. It needs `jq`, runs [gremlins](https://github.com/go-gremlins/gremlins), and leaves your working tree alone. It is worth running:
+
+- **After a test refactoring**, with the packages whose code the tests cover. All of their code is changed, and that of every package below them:
+
+    ```sh
+    scripts/mutate.sh ./internal/install
+    ```
+
+- **In the review of a risky change**, with the commit it is based on. Only the code that differs from where the branch left that commit is changed:
+
+    ```sh
+    scripts/mutate.sh main
+    ```
+
+A listed mistake is a question, not a failure: some make no difference to what the code does. One under "No verdict" was stopped by the memory cap or the time limit, or didn't compile, so it says nothing about the tests.
+
+gremlins changes operators and conditions. It doesn't try returning an empty value or removing a statement, so a clean result doesn't rule those mistakes out.
+
+The script runs four test runs at a time, each with at most 2 GB of memory. Run it once at a time: on an overloaded machine, a test can fail for lack of processes and count as having caught a mistake.
+
 ## Set up the hooks
 
 [pre-commit](https://pre-commit.com/) checks every commit:
