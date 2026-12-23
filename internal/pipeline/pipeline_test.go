@@ -156,7 +156,6 @@ func newFixture(t *testing.T, content map[string][]byte) *fixture {
 		Now:         func() time.Time { return testNow },
 		DownloadDir: filepath.Join(dir, "downloads"),
 		InstallDir:  filepath.Join(dir, "bin"),
-		Formats:     []string{"tar.gz", "zip"},
 	}
 	return f
 }
@@ -169,8 +168,7 @@ func (f *fixture) request(assets ...github.Asset) Request {
 		Owner:   "cli",
 		Repo:    "tool",
 		Release: &github.Release{TagName: "v2.0.0", Assets: assets},
-		OS:      "linux",
-		Arch:    "amd64",
+		Prefs:   platform.Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz", "zip"}},
 	}
 }
 
@@ -765,7 +763,7 @@ func TestRunRefusesAnAssetReplacedSinceItWasInstalled(t *testing.T) {
 func (f *fixture) upgradeRequest(pkg history.Package, assets ...github.Asset) Request {
 	req := f.request(assets...)
 	req.Package, req.Upgrade = &pkg, true
-	req.OS, req.Arch = pkg.OS, pkg.Arch
+	req.Prefs.OS, req.Prefs.Arch = pkg.OS, pkg.Arch
 	return req
 }
 

@@ -132,6 +132,33 @@ func TestInstallOnMuslChoosesTheMuslBuild(t *testing.T) {
 	}
 }
 
+// TestInstallChoosesByTheConfiguredPreferences checks that the configured
+// formats and exclude patterns reach the choice of the Asset. Without the
+// formats, the first Asset here would do, and without the exclude patterns the
+// second.
+func TestInstallChoosesByTheConfiguredPreferences(t *testing.T) {
+	client := latestV2Client(t)
+	client.getLatestRelease = func(_, _ string) (*github.Release, error) {
+		return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{
+			{Name: "tool_linux_amd64.tar.gz"},
+			{Name: "tool-debug_linux_amd64.zip"},
+			{Name: "tool_linux_amd64.zip"},
+		}}, nil
+	}
+	useTestCommandDeps(t, client)
+	setTestConfig(t, t.TempDir(), t.TempDir())
+	setConfig(t, "assetPreferences.formats", "zip,tar.gz")
+	setConfig(t, "assetPreferences.excludePatterns", "*-debug_*")
+
+	out, _, err := runCommand(t, false, []string{"cli/tool"}, map[string]string{"download-only": "true"})
+	if err != nil {
+		t.Fatalf("runRoot() error: %v", err)
+	}
+	if want := "\n  Downloading tool_linux_amd64.zip...\n"; !strings.Contains(out, want) {
+		t.Errorf("stdout =\n%s\nwant it to hold %s", out, want)
+	}
+}
+
 // severalRepositories are the arguments of an install of several
 // repositories, as setupSeveralInstalls serves them: one that installs, one
 // that fails and one that installs the tag it names.

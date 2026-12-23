@@ -206,7 +206,7 @@ func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePat
 	return candidates
 }
 
-// Prefs are what an Asset is chosen by, besides an Asset pattern: the platform
+// Prefs is what an Asset is chosen by, besides an Asset pattern: the platform
 // it must match, the machine it is for, the archive formats in order of
 // preference and the Assets never to choose.
 type Prefs struct {

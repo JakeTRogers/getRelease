@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -144,7 +145,7 @@ func TestInstall(t *testing.T) {
 		{
 			name: "Mac with Apple silicon takes an Asset built for amd64 under Rosetta 2",
 			setup: func(f *fixture) {
-				f.cfg.OS, f.cfg.Arch, f.rosetta = "darwin", "arm64", true
+				f.prefs.OS, f.prefs.Arch, f.prefs.Rosetta = "darwin", "arm64", true
 				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_darwin_amd64"}}})
 			},
 			ref:          toolRef,
@@ -288,7 +289,7 @@ func TestInstall(t *testing.T) {
 		{
 			name: "configured platform",
 			setup: func(f *fixture) {
-				f.cfg.OS, f.cfg.Arch = "linux", "arm64"
+				f.prefs.OS, f.prefs.Arch = "linux", "arm64"
 				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_linux_amd64"}, {Name: "tool_linux_arm64"}}})
 			},
 			ref:          toolRef,
@@ -299,6 +300,23 @@ func TestInstall(t *testing.T) {
 				f.assertChoice(got, platform.Choice{Asset: github.Asset{Name: "tool_linux_arm64"}, How: platform.OnlyMatch})
 				if pkg := f.recorded()[0]; pkg.OS != "linux" || pkg.Arch != "arm64" {
 					t.Errorf("recorded platform %s/%s, want the configured one, linux/arm64", pkg.OS, pkg.Arch)
+				}
+			},
+		},
+		{
+			name: "running platform when none is configured",
+			setup: func(f *fixture) {
+				f.prefs.OS, f.prefs.Arch = "", ""
+				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_plan9_mips"}, {Name: "tool_" + runtime.GOOS + "_" + runtime.GOARCH}}})
+			},
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				f.assertChoice(got, platform.Choice{Asset: github.Asset{Name: "tool_" + runtime.GOOS + "_" + runtime.GOARCH}, How: platform.OnlyMatch})
+				if pkg := f.recorded()[0]; pkg.OS != runtime.GOOS || pkg.Arch != runtime.GOARCH {
+					t.Errorf("recorded platform %s/%s, want the running one, %s/%s", pkg.OS, pkg.Arch, runtime.GOOS, runtime.GOARCH)
 				}
 			},
 		},

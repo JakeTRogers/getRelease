@@ -44,16 +44,6 @@ type Config struct {
 	DownloadDir string
 	// InstallDir is the Install directory new Binaries are installed into.
 	InstallDir string
-	// OS and Arch override the platform an Install's Asset must match, under
-	// Go's names for them; empty means the running platform. An Upgrade keeps
-	// its Package's platform.
-	OS   string
-	Arch string
-	// Formats are the archive formats to prefer, most preferred first.
-	Formats []string
-	// ExcludePatterns are glob patterns of Asset names never to choose, unless
-	// the user gives an Asset pattern that names one.
-	ExcludePatterns []string
 	// KeepDownloads keeps each download after its Binaries are installed.
 	KeepDownloads bool
 	// AutoExtract extracts the archive of a download-only Install.
@@ -74,9 +64,10 @@ type Deps struct {
 	Installer install.Installer
 	// Path is the PATH that the Binaries put on disk are looked up on.
 	Path lookup.Path
-	// System is what is known of the machine the Binaries put on disk run
-	// on. An Upgrade chooses its Asset for it as an Install does.
-	System platform.System
+	// Prefs is what an Asset is chosen by. Its OS and Arch are the platform of
+	// an Install, under Go's names for them; empty means the running one. An
+	// Upgrade keeps its Package's platform.
+	Prefs platform.Prefs
 	// History is the opened History the Manager reads Packages from and
 	// records them in.
 	History *history.History
@@ -104,8 +95,8 @@ type Manager struct {
 	pipeline pipeline.Pipeline
 	path     lookup.Path
 	events   func(Event)
-	os       string
-	arch     string
+	// prefs is what an Install's Asset is chosen by.
+	prefs platform.Prefs
 }
 
 // New returns a Manager working with d.
@@ -118,21 +109,18 @@ func New(d Deps) *Manager {
 		policy: resolve.NewPolicy(d.Config.Cooldown, d.Config.TrustedOwners, d.Now),
 		path:   d.Path,
 		events: d.Events,
+		prefs:  installPrefs(d.Prefs),
 	}
-	m.os, m.arch = installPlatform(d.Config)
 	m.pipeline = pipeline.Pipeline{
-		Installer:       d.Installer,
-		Chooser:         d.Prompts,
-		History:         d.History,
-		Cooldown:        m.policy,
-		Now:             d.Now,
-		DownloadDir:     d.Config.DownloadDir,
-		InstallDir:      d.Config.InstallDir,
-		Formats:         d.Config.Formats,
-		ExcludePatterns: d.Config.ExcludePatterns,
-		System:          d.System,
-		KeepDownloads:   d.Config.KeepDownloads,
-		AutoExtract:     d.Config.AutoExtract,
+		Installer:     d.Installer,
+		Chooser:       d.Prompts,
+		History:       d.History,
+		Cooldown:      m.policy,
+		Now:           d.Now,
+		DownloadDir:   d.Config.DownloadDir,
+		InstallDir:    d.Config.InstallDir,
+		KeepDownloads: d.Config.KeepDownloads,
+		AutoExtract:   d.Config.AutoExtract,
 		Progress: func(s pipeline.Step) {
 			if e, ok := stepEvent(s); ok {
 				m.emit(e)
@@ -142,11 +130,12 @@ func New(d Deps) *Manager {
 	return m
 }
 
-// installPlatform returns the OS and architecture an Install's Asset must
-// match: the configured overrides, or the running platform.
-func installPlatform(cfg Config) (osName, arch string) {
+// installPrefs returns what an Install's Asset is chosen by: prefs, with the
+// running platform where it names none.
+func installPrefs(prefs platform.Prefs) platform.Prefs {
 	detected := platform.Detect()
-	return cmp.Or(cfg.OS, detected.OS), cmp.Or(cfg.Arch, detected.Arch)
+	prefs.OS, prefs.Arch = cmp.Or(prefs.OS, detected.OS), cmp.Or(prefs.Arch, detected.Arch)
+	return prefs
 }
 
 // source returns the client for host, and Release resolution through it under

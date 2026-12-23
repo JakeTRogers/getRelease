@@ -176,10 +176,10 @@ type fixture struct {
 	prompts     *fakePrompts
 	history     *history.History
 	historyPath string
-	// cfg is the Config the Manager is built with, and rosetta whether
-	// Rosetta 2 is installed; change them before the first call to manager.
-	cfg     Config
-	rosetta bool
+	// cfg and prefs are the Config and the Prefs the Manager is built with;
+	// change them before the first call to manager.
+	cfg   Config
+	prefs platform.Prefs
 	// binDir is the Install directory.
 	binDir string
 	// path holds the directories on PATH, first to last: the Install
@@ -199,13 +199,8 @@ func newFixture(t *testing.T) *fixture {
 		historyPath: filepath.Join(dir, "history.json"),
 		binDir:      filepath.Join(dir, "bin"),
 	}
-	f.cfg = Config{
-		DownloadDir: filepath.Join(dir, "downloads"),
-		InstallDir:  f.binDir,
-		OS:          "linux",
-		Arch:        "amd64",
-		Formats:     []string{"tar.gz", "zip"},
-	}
+	f.cfg = Config{DownloadDir: filepath.Join(dir, "downloads"), InstallDir: f.binDir}
+	f.prefs = platform.Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz", "zip"}}
 	f.path = []string{f.binDir}
 	h, err := history.Open(f.historyPath, history.WithClock(clock))
 	if err != nil {
@@ -222,7 +217,7 @@ func (f *fixture) manager() *Manager {
 		Prompts:   f.prompts,
 		Installer: copyInstaller{},
 		Path:      lookuptest.Path(f.path...),
-		System:    platform.System{Rosetta: f.rosetta},
+		Prefs:     f.prefs,
 		History:   f.history,
 		Now:       clock,
 		Config:    f.cfg,

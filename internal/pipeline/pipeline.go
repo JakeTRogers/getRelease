@@ -93,13 +93,6 @@ type Pipeline struct {
 	DownloadDir string
 	// InstallDir is the Install directory new Binaries are installed into.
 	InstallDir string
-	// Formats are the archive formats to prefer, most preferred first.
-	Formats []string
-	// ExcludePatterns are glob patterns of Asset names never to choose, unless
-	// the user gives an Asset pattern that names one.
-	ExcludePatterns []string
-	// System is what is known of the machine the Binaries run on.
-	System platform.System
 	// KeepDownloads keeps the work directory after a successful install.
 	KeepDownloads bool
 	// AutoExtract extracts an archive Asset when Until is Downloaded.
@@ -167,9 +160,9 @@ type Request struct {
 	Owner   string
 	Repo    string
 	Release *github.Release
-	// OS and Arch are the platform the Asset must match.
-	OS   string
-	Arch string
+	// Prefs is what the Asset is chosen by. Its OS and Arch are the platform
+	// History records for the Package.
+	Prefs platform.Prefs
 	// Package is the repository's Package in History, or nil when it has
 	// none. Its Asset pattern settles a tie among the Assets that match the
 	// platform best, unless AssetPattern is given. When Release is the one it
@@ -239,7 +232,9 @@ func (p Pipeline) Run(req Request) (Result, error) {
 		}
 	}
 
-	choice, err := p.chooseAsset(req)
+	choice, err := platform.ChooseAsset(req.Release, req.Prefs, req.assetPattern(), func(candidates []github.Asset) (int, error) {
+		return p.Chooser.Asset(history.PackageLabel(req.Host, req.Owner, req.Repo), candidates)
+	})
 	if err != nil {
 		return result, err
 	}
@@ -332,21 +327,6 @@ func (req Request) assetPattern() platform.AssetPattern {
 	}
 }
 
-// chooseAsset makes the Asset choice for req, asking the Chooser when several
-// Assets tie.
-func (p Pipeline) chooseAsset(req Request) (*platform.Choice, error) {
-	prefs := platform.Prefs{
-		OS:              req.OS,
-		Arch:            req.Arch,
-		System:          p.System,
-		Formats:         p.Formats,
-		ExcludePatterns: p.ExcludePatterns,
-	}
-	return platform.ChooseAsset(req.Release, prefs, req.assetPattern(), func(candidates []github.Asset) (int, error) {
-		return p.Chooser.Asset(history.PackageLabel(req.Host, req.Owner, req.Repo), candidates)
-	})
-}
-
 // record records the Install in History. A failure leaves the work directory
 // in place, since the installed Binaries are not tracked.
 func (p Pipeline) record(req Request, asset github.Asset, result *Result) error {
@@ -360,8 +340,8 @@ func (p Pipeline) record(req Request, asset github.Asset, result *Result) error 
 		// be the Package's, which another run may have replaced meanwhile.
 		GivenPattern: req.AssetPattern,
 		Binaries:     result.Binaries,
-		OS:           req.OS,
-		Arch:         req.Arch,
+		OS:           req.Prefs.OS,
+		Arch:         req.Prefs.Arch,
 	}
 	recorded, err := p.History.RecordInstall(in)
 	if err != nil {

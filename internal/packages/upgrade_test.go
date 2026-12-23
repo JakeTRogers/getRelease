@@ -402,6 +402,88 @@ func TestUpgrade(t *testing.T) {
 	}
 }
 
+// TestUpgradeChoosesByTheSamePreferencesAsAnInstall checks that an Upgrade
+// chooses its Asset by the Prefs that the Manager is given, as an Install does,
+// except for the platform: that is the one its Package was installed for, and
+// the configured one decides for an Install alone. An Upgrade that lost the
+// preference a case is about would take another Asset, or find none.
+func TestUpgradeChoosesByTheSamePreferencesAsAnInstall(t *testing.T) {
+	t.Parallel()
+
+	linux := platform.Info{OS: "linux", Arch: "amd64"}
+	tests := []struct {
+		name string
+		// installedFor is the platform the Package was installed for.
+		installedFor platform.Info
+		prefs        platform.Prefs
+		// assets are the names of the new Release's Assets.
+		assets    []string
+		wantAsset string
+	}{
+		{
+			name:         "platform of the Package, not the configured one",
+			installedFor: linux,
+			prefs:        platform.Prefs{OS: "darwin", Arch: "arm64"},
+			assets:       []string{"tool_darwin_arm64", "tool_linux_amd64"},
+			wantAsset:    "tool_linux_amd64",
+		},
+		{
+			name:         "formats",
+			installedFor: linux,
+			prefs:        platform.Prefs{Formats: []string{"appimage"}},
+			assets:       []string{"tool_linux_amd64", "tool_linux_amd64.appimage"},
+			wantAsset:    "tool_linux_amd64.appimage",
+		},
+		{
+			name:         "exclude patterns",
+			installedFor: linux,
+			prefs:        platform.Prefs{ExcludePatterns: []string{"*-gnu"}},
+			assets:       []string{"tool-linux-amd64-gnu", "tool-linux-amd64-musl"},
+			wantAsset:    "tool-linux-amd64-musl",
+		},
+		{
+			name:         "C library of the system",
+			installedFor: linux,
+			prefs:        platform.Prefs{System: platform.System{Libc: platform.Musl}},
+			assets:       []string{"tool-linux-amd64-gnu", "tool-linux-amd64-musl"},
+			wantAsset:    "tool-linux-amd64-musl",
+		},
+		{
+			name:         "Rosetta 2 on the system",
+			installedFor: platform.Info{OS: "darwin", Arch: "arm64"},
+			prefs:        platform.Prefs{System: platform.System{Rosetta: true}},
+			assets:       []string{"tool_darwin_amd64"},
+			wantAsset:    "tool_darwin_amd64",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			pkg := f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0"})
+			pkg.OS, pkg.Arch = tt.installedFor.OS, tt.installedFor.Arch
+			f.prefs = tt.prefs
+			latest := github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30)}
+			for _, name := range tt.assets {
+				latest.Assets = append(latest.Assets, github.Asset{Name: name})
+			}
+			f.serve("cli/tool", latest)
+
+			got, err := f.manager().Upgrade(pkg, UpgradeOptions{})
+			if err != nil || got.Kind != Upgraded {
+				t.Fatalf("Upgrade() = %s (%v), %v; want upgraded", got.Kind, got.Err, err)
+			}
+			if got.Choice.Asset.Name != tt.wantAsset {
+				t.Errorf("Upgrade() took %s, want %s", got.Choice.Asset.Name, tt.wantAsset)
+			}
+			if recorded := f.recorded()[0]; recorded.OS != tt.installedFor.OS || recorded.Arch != tt.installedFor.Arch {
+				t.Errorf("recorded platform %s/%s, want the Package's own, %s/%s", recorded.OS, recorded.Arch, tt.installedFor.OS, tt.installedFor.Arch)
+			}
+		})
+	}
+}
+
 func TestUpgradeStopsOnACancelledPrompt(t *testing.T) {
 	t.Parallel()
 
