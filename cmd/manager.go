@@ -8,6 +8,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 // newManager builds the module that performs Installs and Upgrades for cmd,
@@ -16,11 +17,12 @@ import (
 func newManager(cmd *cobra.Command, cfg *config.Config, h *history.History, events func(packages.Event)) *packages.Manager {
 	return packages.New(packages.Deps{
 		Client: func(host string) (packages.Client, error) {
-			return newGitHubClient(host, config.Token.In(cfg))
+			return newGitHubClient(host, config.Token.In(cfg), printWaits(cmd.ErrOrStderr()))
 		},
 		Prompts:   promptChooser{},
 		Installer: newBinaryInstaller(config.InstallCommand.In(cfg)),
 		Path:      systemPath(),
+		System:    platform.System{Libc: systemLibc(), Rosetta: systemRosetta()},
 		History:   h,
 		Now:       time.Now,
 		Config: packages.Config{

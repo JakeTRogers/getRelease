@@ -51,7 +51,8 @@ type Config struct {
 	Arch string
 	// Formats are the archive formats to prefer, most preferred first.
 	Formats []string
-	// ExcludePatterns are glob patterns of Asset names never to choose.
+	// ExcludePatterns are glob patterns of Asset names never to choose, unless
+	// the user gives an Asset pattern that names one.
 	ExcludePatterns []string
 	// KeepDownloads keeps each download after its Binaries are installed.
 	KeepDownloads bool
@@ -73,6 +74,9 @@ type Deps struct {
 	Installer install.Installer
 	// Path is the PATH that the Binaries put on disk are looked up on.
 	Path lookup.Path
+	// System is what is known of the machine the Binaries put on disk run
+	// on. An Upgrade chooses its Asset for it as an Install does.
+	System platform.System
 	// History is the opened History the Manager reads Packages from and
 	// records them in.
 	History *history.History
@@ -126,6 +130,7 @@ func New(d Deps) *Manager {
 		InstallDir:      d.Config.InstallDir,
 		Formats:         d.Config.Formats,
 		ExcludePatterns: d.Config.ExcludePatterns,
+		System:          d.System,
 		KeepDownloads:   d.Config.KeepDownloads,
 		AutoExtract:     d.Config.AutoExtract,
 		Progress: func(s pipeline.Step) {
@@ -154,11 +159,14 @@ func (m *Manager) source(host string) (Client, resolve.Resolver, error) {
 	return client, resolve.New(client, m.policy), nil
 }
 
-// packageOf returns the Package that owner/repo on host has in History, if
-// it has one.
-func (m *Manager) packageOf(host, owner, repo string) (history.Package, bool) {
+// packageOf returns the Package that owner/repo on host has in History, or
+// nil when it has none.
+func (m *Manager) packageOf(host, owner, repo string) *history.Package {
 	pkg, err := m.history.Resolve(history.Target{Host: host, Owner: owner, Repo: repo})
-	return pkg, err == nil
+	if err != nil {
+		return nil
+	}
+	return &pkg
 }
 
 // reportRelease notes in o the Release that Release resolution chose, and
@@ -177,7 +185,7 @@ func (m *Manager) reportRelease(o *Outcome, resolution resolve.Resolution) {
 func (m *Manager) run(o *Outcome, req pipeline.Request) error {
 	result, err := m.pipeline.Run(req)
 	if result.AssetChoice != 0 {
-		o.Asset = &result.Asset
+		o.Asset, o.Rosetta, o.UnmatchedPattern = &result.Asset, result.Rosetta, result.UnmatchedPattern
 	}
 	o.DownloadPath, o.DownloadSize = result.DownloadPath, result.DownloadSize
 	o.ExtractDir, o.DownloadRemoved = result.ExtractDir, result.DownloadRemoved
@@ -211,6 +219,22 @@ func (m *Manager) finish(o Outcome, err error) (Outcome, error) {
 	}
 	m.emit(Event{Kind: EventFinished, Outcome: o})
 	return o, nil
+}
+
+// each does do to each of items in turn, and returns one Outcome for each. One
+// that fails does not stop the others, since do returns its failure as an
+// Outcome. A prompt the user cancels stops it, and it returns the Outcomes so
+// far with the error.
+func each[T any](items []T, do func(T) (Outcome, error)) ([]Outcome, error) {
+	outcomes := make([]Outcome, 0, len(items))
+	for _, item := range items {
+		o, err := do(item)
+		if err != nil {
+			return outcomes, err
+		}
+		outcomes = append(outcomes, o)
+	}
+	return outcomes, nil
 }
 
 // emit reports e, if anyone is listening.

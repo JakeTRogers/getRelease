@@ -11,6 +11,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
@@ -52,8 +53,9 @@ func effectiveConfig(store *config.Store) (*config.Config, error) {
 }
 
 // newGitHubClient returns the client for host. configToken is the token
-// config key's value, the first place a token is looked for.
-var newGitHubClient = func(host, configToken string) (releaseClient, error) {
+// config key's value, the first place a token is looked for. The client tells
+// reportWait about each Wait before it tries a request again.
+var newGitHubClient = func(host, configToken string, reportWait func(github.Wait)) (releaseClient, error) {
 	normalized, err := github.NormalizeHost(host)
 	if err != nil {
 		return nil, err
@@ -68,7 +70,7 @@ var newGitHubClient = func(host, configToken string) (releaseClient, error) {
 	} else {
 		slog.Debug("no GitHub token found, using anonymous API requests")
 	}
-	return github.NewClientForHost(normalized).WithToken(token), nil
+	return github.NewClientForHost(normalized).WithToken(token).WithWaitReporter(reportWait), nil
 }
 
 var selectItems = selector.Select
@@ -95,6 +97,13 @@ var systemSudo = install.SystemSudo
 
 // systemPath returns the PATH that Binaries are looked up on.
 var systemPath = lookup.SystemPath
+
+// systemLibc returns the C library that Binaries run with.
+var systemLibc = platform.SystemLibc
+
+// systemRosetta reports whether Rosetta 2 is installed, so that a Mac with
+// Apple silicon can run Binaries built for amd64.
+var systemRosetta = platform.SystemRosetta
 
 // isTerminal reports whether a stream is a terminal that can show color.
 var isTerminal = status.IsTerminal

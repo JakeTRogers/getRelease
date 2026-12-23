@@ -11,6 +11,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
 
@@ -61,8 +62,97 @@ func TestUpgrade(t *testing.T) {
 				if !pkg.InstalledAt.Equal(firstInstall) || !pkg.UpdatedAt.Equal(testNow) {
 					t.Errorf("recorded Package installed %v, updated %v; want the first Install kept and the Upgrade at the clock's time", pkg.InstalledAt, pkg.UpdatedAt)
 				}
-				if e, _ := f.event(EventAsset); e.AssetChoice != Recorded {
-					t.Errorf("Asset event choice = %v, want the Asset the Package was installed from", e.AssetChoice)
+				// The one Asset that matches the platform is taken; the Asset
+				// pattern only settles a tie.
+				if e, _ := f.event(EventAsset); e.AssetChoice != OnlyMatch || e.AssetPattern != "" {
+					t.Errorf("Asset event choice = %v by %q, want the only match", e.AssetChoice, e.AssetPattern)
+				}
+				// An Asset name without the version is its own Asset pattern.
+				if got, want := pkg.AssetPattern, (platform.AssetPattern{Glob: "tool_linux_amd64"}); got != want {
+					t.Errorf("recorded Asset pattern = %+v, want %+v", got, want)
+				}
+			},
+		},
+		{
+			name: "Package recorded before Asset patterns settles a tie by the kind of Asset it was installed from",
+			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-linux-static"},
+			// Without the Asset pattern, the two would tie.
+			releases: []github.Release{{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{
+				{Name: "tool-v2.0.0-x86_64-linux"},
+				{Name: "tool-v2.0.0-x86_64-linux-static"},
+			}}},
+			want:         Upgraded,
+			wantTag:      "v2.0.0",
+			wantRecorded: "v2.0.0",
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				if got.Asset == nil || got.Asset.Name != "tool-v2.0.0-x86_64-linux-static" || got.UnmatchedPattern != "" {
+					t.Errorf("Outcome Asset = %+v with unmatched pattern %q, want the static Asset the Package was installed from", got.Asset, got.UnmatchedPattern)
+				}
+				if e, _ := f.event(EventAsset); e.AssetChoice != PatternMatch || e.AssetPattern != "tool-*-x86_64-linux-static" {
+					t.Errorf("Asset event choice = %v by %q, want the match of the pattern derived from the recorded Asset", e.AssetChoice, e.AssetPattern)
+				}
+				if len(f.prompts.asked) != 0 {
+					t.Errorf("asked %v, want no prompt", f.prompts.asked)
+				}
+				want := platform.AssetPattern{Glob: "tool-*-x86_64-linux-static"}
+				if got := f.recorded()[0].AssetPattern; got != want {
+					t.Errorf("recorded Asset pattern = %+v, want %+v derived from the new Asset", got, want)
+				}
+			},
+		},
+		{
+			name: "derived Asset pattern gives way to an Asset that ranks above the ones it matches",
+			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-unknown-linux-musl", pattern: platform.AssetPattern{Glob: "tool-*-x86_64-unknown-linux-musl"}},
+			releases: []github.Release{{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{
+				{Name: "tool-v2.0.0-x86_64-unknown-linux-gnu"},
+				{Name: "tool-v2.0.0-x86_64-unknown-linux-musl"},
+			}}},
+			want:         Upgraded,
+			wantTag:      "v2.0.0",
+			wantRecorded: "v2.0.0",
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				if got.Asset == nil || got.Asset.Name != "tool-v2.0.0-x86_64-unknown-linux-gnu" || got.UnmatchedPattern != "tool-*-x86_64-unknown-linux-musl" {
+					t.Errorf("Outcome Asset = %+v with unmatched pattern %q, want the Asset built for glibc, which the ranking prefers, and the musl pattern unmatched", got.Asset, got.UnmatchedPattern)
+				}
+				if p := f.recorded()[0].AssetPattern; p != (platform.AssetPattern{Glob: "tool-*-x86_64-unknown-linux-gnu"}) {
+					t.Errorf("recorded Asset pattern = %+v, want the one derived from the new Asset", p)
+				}
+			},
+		},
+		{
+			name: "Asset pattern given for the Package that matches nothing fails",
+			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-unknown-linux-musl", pattern: platform.AssetPattern{Glob: "*-musl", Given: true}},
+			releases: []github.Release{{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{
+				{Name: "tool-v2.0.0-x86_64-unknown-linux-gnu"},
+			}}},
+			want:         Failed,
+			wantTag:      "v2.0.0",
+			wantRecorded: "v1.0.0",
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				want := `no matching assets for --asset "*-musl" in release v2.0.0; available: tool-v2.0.0-x86_64-unknown-linux-gnu`
+				if got.Err == nil || got.Err.Error() != want || exists(f.cfg.DownloadDir) {
+					t.Errorf("Outcome Err = %v, want %q before downloading", got.Err, want)
+				}
+				if p := f.recorded()[0].AssetPattern; p != (platform.AssetPattern{Glob: "*-musl", Given: true}) {
+					t.Errorf("recorded Asset pattern = %+v, want the given one kept", p)
+				}
+			},
+		},
+		{
+			name: "derived Asset pattern that matches nothing gives way to the ranking",
+			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-unknown-linux-gnu", pattern: platform.AssetPattern{Glob: "tool-*-x86_64-unknown-linux-gnu"}},
+			releases: []github.Release{{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{
+				{Name: "tool-v2.0.0-linux-amd64"},
+			}}},
+			want:         Upgraded,
+			wantTag:      "v2.0.0",
+			wantRecorded: "v2.0.0",
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				if got.Asset == nil || got.Asset.Name != "tool-v2.0.0-linux-amd64" || got.UnmatchedPattern != "tool-*-x86_64-unknown-linux-gnu" {
+					t.Errorf("Outcome Asset = %+v with unmatched pattern %q, want the ranking's choice after the pattern matched nothing", got.Asset, got.UnmatchedPattern)
+				}
+				if p := f.recorded()[0].AssetPattern; p != (platform.AssetPattern{Glob: "tool-*-linux-amd64"}) {
+					t.Errorf("recorded Asset pattern = %+v, want the one derived from the new Asset", p)
 				}
 			},
 		},
@@ -392,6 +482,20 @@ func TestUpgradeAll(t *testing.T) {
 				{label: "cli/last", kind: WouldUpgrade, from: "v1.0.0", to: "v2.0.0"},
 			},
 			wantRecorded: []string{"v1.0.0", "v1.0.0", "v2.0.0", "v3.0.0", "v1.0.0", "v1.0.0", "v1.0.0"},
+		},
+		{
+			name: "Asset pattern given for one Package that matches nothing",
+			seeds: []seed{
+				{owner: "cli", repo: "first", tag: "v1.0.0"},
+				{owner: "cli", repo: "musl", tag: "v1.0.0", pattern: platform.AssetPattern{Glob: "*-musl", Given: true}},
+				{owner: "cli", repo: "last", tag: "v1.0.0"},
+			},
+			want: []want{
+				{label: "cli/first", kind: Upgraded, from: "v1.0.0", to: "v2.0.0"},
+				{label: "cli/musl", kind: Failed, from: "v1.0.0", to: "v2.0.0", err: `no matching assets for --asset "*-musl" in release v2.0.0; available: musl_linux_amd64`},
+				{label: "cli/last", kind: Upgraded, from: "v1.0.0", to: "v2.0.0"},
+			},
+			wantRecorded: []string{"v2.0.0", "v1.0.0", "v2.0.0"},
 		},
 		{
 			name: "empty History",

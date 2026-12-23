@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 // historyFile is the top-level JSON structure.
@@ -210,6 +211,9 @@ type Install struct {
 	Repo  string
 	Tag   string
 	Asset AssetInfo
+	// AssetPattern is the Asset pattern of the Package from now on. It
+	// replaces the one recorded before.
+	AssetPattern platform.AssetPattern
 	// Binaries are the Binaries this install put on disk. They replace the
 	// ones recorded before.
 	Binaries []Binary
@@ -243,17 +247,18 @@ func (h *History) RecordInstall(in Install) (Recorded, error) {
 	}
 	now := h.now()
 	p := Package{
-		ID:          GenerateID(),
-		Owner:       in.Owner,
-		Repo:        in.Repo,
-		Host:        host,
-		Tag:         in.Tag,
-		Asset:       in.Asset,
-		Binaries:    slices.Clone(in.Binaries),
-		OS:          in.OS,
-		Arch:        in.Arch,
-		InstalledAt: now,
-		UpdatedAt:   now,
+		ID:           GenerateID(),
+		Owner:        in.Owner,
+		Repo:         in.Repo,
+		Host:         host,
+		Tag:          in.Tag,
+		Asset:        in.Asset,
+		AssetPattern: in.AssetPattern,
+		Binaries:     slices.Clone(in.Binaries),
+		OS:           in.OS,
+		Arch:         in.Arch,
+		InstalledAt:  now,
+		UpdatedAt:    now,
 	}
 
 	var previous *Package

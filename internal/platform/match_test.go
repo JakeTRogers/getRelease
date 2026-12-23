@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"cmp"
 	"slices"
 	"testing"
 
@@ -89,6 +90,8 @@ func TestContainsKeyword(t *testing.T) {
 		// "win" does NOT match "Windows" at word boundary (followed by 'd');
 		// in practice, OSKeywords sends both "windows" and "win"
 		{"win does not match windows", "k9s_Windows_amd64.zip", []string{"win"}, false},
+		// A keyword inside a word does not hide a delimited one after it.
+		{"delimited match after one inside a word", "linuxkit-linux-amd64", []string{"linux"}, true},
 	}
 
 	for _, tt := range tests {
@@ -244,13 +247,22 @@ func TestChooseAsset(t *testing.T) {
 	t.Parallel()
 
 	linux := Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz", "zip"}}
+	muslLinux := Prefs{OS: "linux", Arch: "amd64", Libc: Musl, Formats: []string{"tar.gz", "zip"}}
+	appleSilicon := Prefs{OS: "darwin", Arch: "arm64", Formats: []string{"tar.gz", "zip"}}
+	appleSiliconWithRosetta := Prefs{OS: "darwin", Arch: "arm64", Rosetta: true, Formats: []string{"tar.gz", "zip"}}
 	tests := []struct {
-		name           string
-		assets         []string
-		prefs          Prefs
-		recorded       string
+		name   string
+		assets []string
+		prefs  Prefs
+		// tag is the Release's; empty means v2.0.0.
+		tag            string
+		pattern        AssetPattern
 		wantBest       string
 		wantCandidates []string
+		// wantByPattern is whether the Asset pattern chose wantBest.
+		wantByPattern bool
+		// wantRosetta is whether the Candidates run under Rosetta 2.
+		wantRosetta bool
 	}{
 		{
 			name:           "single match",
@@ -274,6 +286,39 @@ func TestChooseAsset(t *testing.T) {
 			wantCandidates: []string{"bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz", "bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz"},
 		},
 		{
+			name:           "musl build chosen over a glibc build on a musl system",
+			assets:         []string{"bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz", "bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz"},
+			prefs:          muslLinux,
+			wantBest:       "bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz",
+			wantCandidates: []string{"bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz"},
+		},
+		{
+			name:           "musl build ranks above one that names no C library on a musl system",
+			assets:         []string{"mise-v2026.1.0-linux-x64.tar.gz", "mise-v2026.1.0-linux-x64-musl.tar.gz"},
+			prefs:          muslLinux,
+			wantBest:       "mise-v2026.1.0-linux-x64-musl.tar.gz",
+			wantCandidates: []string{"mise-v2026.1.0-linux-x64-musl.tar.gz", "mise-v2026.1.0-linux-x64.tar.gz"},
+		},
+		{
+			name:           "build that names no C library qualifies on a musl system",
+			assets:         []string{"fzf-0.66.0-linux_amd64.tar.gz", "fzf-0.66.0-darwin_arm64.tar.gz"},
+			prefs:          muslLinux,
+			wantBest:       "fzf-0.66.0-linux_amd64.tar.gz",
+			wantCandidates: []string{"fzf-0.66.0-linux_amd64.tar.gz"},
+		},
+		{
+			name:   "only glibc builds match nothing on a musl system",
+			assets: []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-linux-glibc.tar.gz", "tool-aarch64-unknown-linux-musl.tar.gz"},
+			prefs:  muslLinux,
+		},
+		{
+			name:           "musl system takes a gnu build for another OS",
+			assets:         []string{"tool-x86_64-pc-windows-gnu.zip", "tool-x86_64-unknown-linux-musl.tar.gz"},
+			prefs:          Prefs{OS: "windows", Arch: "amd64", Libc: Musl, Formats: []string{"zip"}},
+			wantBest:       "tool-x86_64-pc-windows-gnu.zip",
+			wantCandidates: []string{"tool-x86_64-pc-windows-gnu.zip"},
+		},
+		{
 			name:           "equal scores are ambiguous",
 			assets:         []string{"app_linux_amd64.tar.gz", "tool_linux_amd64.tar.gz"},
 			prefs:          linux,
@@ -285,25 +330,231 @@ func TestChooseAsset(t *testing.T) {
 			prefs:  linux,
 		},
 		{
-			name:     "recorded Asset name wins over a preferred match",
-			assets:   []string{"tool_linux_amd64.tar.gz", "tool-custom-build"},
-			prefs:    linux,
-			recorded: "tool-custom-build",
-			wantBest: "tool-custom-build",
+			name:           "derived Asset pattern gives way to a preferred match",
+			assets:         []string{"tool_2.0.0_linux_amd64.tar.gz", "tool_2.0.0_linux_amd64.zip"},
+			prefs:          linux,
+			pattern:        AssetPattern{Glob: "tool_*_linux_amd64.zip"},
+			wantBest:       "tool_2.0.0_linux_amd64.tar.gz",
+			wantCandidates: []string{"tool_2.0.0_linux_amd64.tar.gz", "tool_2.0.0_linux_amd64.zip"},
 		},
 		{
-			name:           "recorded Asset name gone falls back to matching",
+			name: "derived Asset pattern settles a tie by the kind it was derived from among those it matches",
+			assets: []string{
+				"hugo_extended_withdeploy_0.140.0_linux-amd64.tar.gz",
+				"hugo_extended_0.140.0_linux-amd64.tar.gz",
+				"hugo_0.140.0_linux-amd64.tar.gz",
+			},
+			prefs:          linux,
+			tag:            "v0.140.0",
+			pattern:        AssetPattern{Glob: "hugo_*_linux-amd64.tar.gz"},
+			wantBest:       "hugo_0.140.0_linux-amd64.tar.gz",
+			wantCandidates: []string{"hugo_0.140.0_linux-amd64.tar.gz"},
+			wantByPattern:  true,
+		},
+		{
+			name:           "derived Asset pattern settles a tie by the one Asset it matches",
+			assets:         []string{"tool_2.0.0_linux_amd64.tar.gz", "tool-extended_2.0.0_linux_amd64.tar.gz"},
+			prefs:          linux,
+			pattern:        AssetPattern{Glob: "tool-extended_*_linux_amd64*"},
+			wantBest:       "tool-extended_2.0.0_linux_amd64.tar.gz",
+			wantCandidates: []string{"tool-extended_2.0.0_linux_amd64.tar.gz"},
+			wantByPattern:  true,
+		},
+		{
+			name:           "derived Asset pattern without its kind leaves the Assets it matches to choose among",
+			assets:         []string{"hugo_extended_withdeploy_0.140.0_linux-amd64.tar.gz", "hugo_extended_0.140.0_linux-amd64.tar.gz", "other_0.140.0_linux-amd64.tar.gz"},
+			prefs:          linux,
+			tag:            "v0.140.0",
+			pattern:        AssetPattern{Glob: "hugo_*_linux-amd64.tar.gz"},
+			wantCandidates: []string{"hugo_extended_withdeploy_0.140.0_linux-amd64.tar.gz", "hugo_extended_0.140.0_linux-amd64.tar.gz"},
+		},
+		{
+			name:           "derived Asset pattern that matches none of the Assets that tie leaves the tie",
+			assets:         []string{"app_2.0.0_linux_amd64.tar.gz", "tool_2.0.0_linux_amd64.tar.gz", "tool_2.0.0_linux_amd64.zip"},
+			prefs:          linux,
+			pattern:        AssetPattern{Glob: "tool_*_linux_amd64.zip"},
+			wantCandidates: []string{"app_2.0.0_linux_amd64.tar.gz", "tool_2.0.0_linux_amd64.tar.gz", "tool_2.0.0_linux_amd64.zip"},
+		},
+		{
+			name:           "derived Asset pattern that matches nothing leaves the ranking alone",
 			assets:         []string{"tool_linux_amd64.zip", "tool_linux_amd64.tar.gz"},
 			prefs:          linux,
-			recorded:       "tool_v1_linux_amd64.tar.gz",
+			pattern:        AssetPattern{Glob: "tool_v1_linux_amd64.tar.gz"},
 			wantBest:       "tool_linux_amd64.tar.gz",
 			wantCandidates: []string{"tool_linux_amd64.tar.gz", "tool_linux_amd64.zip"},
+		},
+		{
+			name:           "derived Asset pattern never takes an Asset for another platform",
+			assets:         []string{"tool-2.0.0-linux-arm64.tar.gz", "tool-2.0.0-linux-amd64.tar.gz"},
+			prefs:          linux,
+			pattern:        AssetPattern{Glob: "tool-*-linux-arm64.tar.gz"},
+			wantBest:       "tool-2.0.0-linux-amd64.tar.gz",
+			wantCandidates: []string{"tool-2.0.0-linux-amd64.tar.gz"},
+		},
+		{
+			name:           "derived Asset pattern of a glibc build gives way on a musl system",
+			assets:         []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-unknown-linux-musl.tar.gz"},
+			prefs:          muslLinux,
+			pattern:        AssetPattern{Glob: "tool-x86_64-unknown-linux-gnu.tar.gz"},
+			wantBest:       "tool-x86_64-unknown-linux-musl.tar.gz",
+			wantCandidates: []string{"tool-x86_64-unknown-linux-musl.tar.gz"},
+		},
+		{
+			name:           "given Asset pattern stands in for the platform match",
+			assets:         []string{"tool_linux_amd64.tar.gz", "tool-custom-build"},
+			prefs:          linux,
+			pattern:        AssetPattern{Glob: "tool-custom-*", Given: true},
+			wantBest:       "tool-custom-build",
+			wantCandidates: []string{"tool-custom-build"},
+			wantByPattern:  true,
+		},
+		{
+			name:           "given Asset pattern of a glibc build stands on a musl system",
+			assets:         []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-unknown-linux-musl.tar.gz"},
+			prefs:          muslLinux,
+			pattern:        AssetPattern{Glob: "*-gnu.tar.gz", Given: true},
+			wantBest:       "tool-x86_64-unknown-linux-gnu.tar.gz",
+			wantCandidates: []string{"tool-x86_64-unknown-linux-gnu.tar.gz"},
+			wantByPattern:  true,
+		},
+		{
+			name:           "given Asset pattern leaves out checksums",
+			assets:         []string{"tool-1.0.tar.gz.sha256", "tool-1.0"},
+			prefs:          linux,
+			pattern:        AssetPattern{Glob: "tool-1.0*", Given: true},
+			wantBest:       "tool-1.0",
+			wantCandidates: []string{"tool-1.0"},
+			wantByPattern:  true,
+		},
+		{
+			name:           "given Asset pattern takes an Asset an exclude pattern names",
+			assets:         []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-unknown-linux-musl.tar.gz"},
+			prefs:          Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz"}, ExcludePatterns: []string{"*musl*"}},
+			pattern:        AssetPattern{Glob: "*-musl.tar.gz", Given: true},
+			wantBest:       "tool-x86_64-unknown-linux-musl.tar.gz",
+			wantCandidates: []string{"tool-x86_64-unknown-linux-musl.tar.gz"},
+			wantByPattern:  true,
+		},
+		{
+			name:           "given Asset pattern ranks by format",
+			assets:         []string{"tool_linux_amd64.zip", "tool_linux_amd64.tar.gz"},
+			prefs:          linux,
+			pattern:        AssetPattern{Glob: "TOOL_LINUX_*", Given: true},
+			wantBest:       "tool_linux_amd64.tar.gz",
+			wantCandidates: []string{"tool_linux_amd64.tar.gz", "tool_linux_amd64.zip"},
+		},
+		{
+			name:           "given Asset pattern ranks by format alone, so a C library does not break a tie",
+			assets:         []string{"tool-x86_64-unknown-linux-musl.tar.gz", "tool-x86_64-unknown-linux-gnu.tar.gz"},
+			prefs:          linux,
+			pattern:        AssetPattern{Glob: "tool-x86_64-*", Given: true},
+			wantCandidates: []string{"tool-x86_64-unknown-linux-musl.tar.gz", "tool-x86_64-unknown-linux-gnu.tar.gz"},
+		},
+		{
+			name:    "given Asset pattern that matches nothing",
+			assets:  []string{"tool-x86_64-unknown-linux-gnu.tar.gz"},
+			prefs:   linux,
+			pattern: AssetPattern{Glob: "*-musl.tar.gz", Given: true},
 		},
 		{
 			name:     "excluded pattern removes a match",
 			assets:   []string{"tool_linux_amd64.tar.gz", "tool-debug_linux_amd64.tar.gz"},
 			prefs:    Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz"}, ExcludePatterns: []string{"*debug*"}},
 			wantBest: "tool_linux_amd64.tar.gz", wantCandidates: []string{"tool_linux_amd64.tar.gz"},
+		},
+		{
+			name:           "universal Asset for macOS matches Apple silicon",
+			assets:         []string{"tool_darwin_all.tar.gz", "tool_linux_arm64.tar.gz"},
+			prefs:          appleSilicon,
+			wantBest:       "tool_darwin_all.tar.gz",
+			wantCandidates: []string{"tool_darwin_all.tar.gz"},
+		},
+		{
+			name:           "universal Asset of a project whose name holds all",
+			assets:         []string{"firewall_darwin_all.tar.gz"},
+			prefs:          appleSilicon,
+			wantBest:       "firewall_darwin_all.tar.gz",
+			wantCandidates: []string{"firewall_darwin_all.tar.gz"},
+		},
+		{
+			name:           "Asset for Apple silicon ranks above a universal one in a preferred format",
+			assets:         []string{"tool_darwin_all.tar.gz", "tool_darwin_arm64.zip"},
+			prefs:          appleSilicon,
+			wantBest:       "tool_darwin_arm64.zip",
+			wantCandidates: []string{"tool_darwin_arm64.zip", "tool_darwin_all.tar.gz"},
+		},
+		{
+			name:           "Asset for an Intel Mac ranks above a universal one",
+			assets:         []string{"tool-macos-universal2.tar.gz", "tool_darwin_arm64.zip", "tool-macos-x86_64.zip"},
+			prefs:          Prefs{OS: "darwin", Arch: "amd64", Formats: []string{"tar.gz", "zip"}},
+			wantBest:       "tool-macos-x86_64.zip",
+			wantCandidates: []string{"tool-macos-x86_64.zip", "tool-macos-universal2.tar.gz"},
+		},
+		{
+			name:   "Asset that names amd64 is not universal, and not taken without Rosetta 2",
+			assets: []string{"all-tools_darwin_amd64.tar.gz"},
+			prefs:  appleSilicon,
+		},
+		{
+			name:           "Asset built for amd64 under Rosetta 2 when nothing runs on Apple silicon",
+			assets:         []string{"tool_darwin_amd64.zip", "tool_linux_arm64.tar.gz", "tool_darwin_amd64.tar.gz"},
+			prefs:          appleSiliconWithRosetta,
+			wantBest:       "tool_darwin_amd64.tar.gz",
+			wantCandidates: []string{"tool_darwin_amd64.tar.gz", "tool_darwin_amd64.zip"},
+			wantRosetta:    true,
+		},
+		{
+			name:           "universal Asset ranks above one built for amd64 under Rosetta 2",
+			assets:         []string{"tool_darwin_amd64.tar.gz", "tool_darwin_all.zip"},
+			prefs:          appleSiliconWithRosetta,
+			wantBest:       "tool_darwin_all.zip",
+			wantCandidates: []string{"tool_darwin_all.zip"},
+		},
+		{
+			name:           "derived Asset pattern of an amd64 build gives way to one for Apple silicon",
+			assets:         []string{"tool_darwin_amd64.tar.gz", "tool_darwin_arm64.zip"},
+			prefs:          appleSiliconWithRosetta,
+			pattern:        AssetPattern{Glob: "tool_darwin_amd64.tar.gz"},
+			wantBest:       "tool_darwin_arm64.zip",
+			wantCandidates: []string{"tool_darwin_arm64.zip"},
+		},
+		{
+			name:           "derived Asset pattern of an amd64 build gives way to a universal one",
+			assets:         []string{"tool_2.0.0_darwin_amd64.tar.gz", "tool_2.0.0_darwin_all.tar.gz"},
+			prefs:          appleSiliconWithRosetta,
+			pattern:        AssetPattern{Glob: "tool_*_darwin_amd64.tar.gz"},
+			wantBest:       "tool_2.0.0_darwin_all.tar.gz",
+			wantCandidates: []string{"tool_2.0.0_darwin_all.tar.gz"},
+		},
+		{
+			name:           "derived Asset pattern settles a tie among Assets built for amd64 under Rosetta 2",
+			assets:         []string{"tool_darwin_amd64.tar.gz", "tool-extra_darwin_amd64.tar.gz"},
+			prefs:          appleSiliconWithRosetta,
+			pattern:        AssetPattern{Glob: "tool-extra_darwin_amd64.tar.gz"},
+			wantBest:       "tool-extra_darwin_amd64.tar.gz",
+			wantCandidates: []string{"tool-extra_darwin_amd64.tar.gz"},
+			wantByPattern:  true,
+			wantRosetta:    true,
+		},
+		{
+			name:    "derived Asset pattern of an amd64 build is not taken without Rosetta 2",
+			assets:  []string{"tool_darwin_amd64.tar.gz"},
+			prefs:   appleSilicon,
+			pattern: AssetPattern{Glob: "tool_darwin_amd64.tar.gz"},
+		},
+		{
+			name:           "given Asset pattern of an amd64 build stands on Apple silicon without Rosetta 2",
+			assets:         []string{"tool_darwin_amd64.tar.gz", "tool_darwin_arm64.tar.gz"},
+			prefs:          appleSilicon,
+			pattern:        AssetPattern{Glob: "*_darwin_amd64.tar.gz", Given: true},
+			wantBest:       "tool_darwin_amd64.tar.gz",
+			wantCandidates: []string{"tool_darwin_amd64.tar.gz"},
+			wantByPattern:  true,
+		},
+		{
+			name:   "universal names count only for macOS",
+			assets: []string{"tool_linux_all.tar.gz", "tool_windows_universal.zip"},
+			prefs:  linux,
 		},
 	}
 	for _, tt := range tests {
@@ -314,20 +565,52 @@ func TestChooseAsset(t *testing.T) {
 			for i, name := range tt.assets {
 				assets[i] = github.Asset{Name: name}
 			}
-			best, candidates := ChooseAsset(assets, tt.prefs, tt.recorded)
+			prefs := tt.prefs
+			prefs.Pattern = tt.pattern
+			got := ChooseAsset(assets, cmp.Or(tt.tag, "v2.0.0"), prefs)
 			gotBest := ""
-			if best != nil {
-				gotBest = best.Name
+			if got.Best != nil {
+				gotBest = got.Best.Name
 			}
 			if gotBest != tt.wantBest {
-				t.Errorf("ChooseAsset() best = %q, want %q", gotBest, tt.wantBest)
+				t.Errorf("ChooseAsset() Best = %q, want %q", gotBest, tt.wantBest)
 			}
 			var gotCandidates []string
-			for _, a := range candidates {
+			for _, a := range got.Candidates {
 				gotCandidates = append(gotCandidates, a.Name)
 			}
 			if !slices.Equal(gotCandidates, tt.wantCandidates) {
-				t.Errorf("ChooseAsset() candidates = %v, want %v", gotCandidates, tt.wantCandidates)
+				t.Errorf("ChooseAsset() Candidates = %v, want %v", gotCandidates, tt.wantCandidates)
+			}
+			if got.ByPattern != tt.wantByPattern {
+				t.Errorf("ChooseAsset() ByPattern = %v, want %v", got.ByPattern, tt.wantByPattern)
+			}
+			if got.Rosetta != tt.wantRosetta {
+				t.Errorf("ChooseAsset() Rosetta = %v, want %v", got.Rosetta, tt.wantRosetta)
+			}
+		})
+	}
+}
+
+func TestPrefsPlatform(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		prefs Prefs
+		want  string
+	}{
+		{prefs: Prefs{OS: "linux", Arch: "amd64"}, want: "linux/amd64"},
+		{prefs: Prefs{OS: "linux", Arch: "arm64", Libc: Musl}, want: "linux/arm64 (musl)"},
+		{prefs: Prefs{OS: "windows", Arch: "amd64", Libc: Musl}, want: "windows/amd64"},
+		{prefs: Prefs{OS: "darwin", Arch: "arm64"}, want: "darwin/arm64 (without Rosetta 2)"},
+		{prefs: Prefs{OS: "darwin", Arch: "arm64", Rosetta: true}, want: "darwin/arm64"},
+		{prefs: Prefs{OS: "darwin", Arch: "amd64"}, want: "darwin/amd64"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.prefs.Platform(); got != tt.want {
+				t.Errorf("%+v.Platform() = %q, want %q", tt.prefs, got, tt.want)
 			}
 		})
 	}

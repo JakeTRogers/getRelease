@@ -12,6 +12,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 // TestJSONOutputUnchanged pins the --format json output of list, history
@@ -22,7 +23,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		TagName: "v2.0.0",
 		Name:    "Tool <2.0.0>",
 		HTMLURL: "https://github.com/cli/tool/releases/tag/v2.0.0",
-		Assets:  []github.Asset{{Name: "tool_linux_amd64.tar.gz", Size: 4096}},
+		Assets:  []github.Asset{{Name: "tool_linux_amd64.tar.gz", Size: 4096, Digest: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}},
 	}
 	tests := []struct {
 		name string
@@ -52,6 +53,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
         "url": "",
         "size": 4096,
         "content_type": "",
+        "digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
         "download_count": 0,
         "created_at": "0001-01-01T00:00:00Z",
         "updated_at": "0001-01-01T00:00:00Z"
@@ -86,6 +88,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 				resetHistoryListFlags(t)
 				rec := newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", "/opt/bin/tool")
 				rec.PinLevel = history.PinMinor
+				rec.Asset.Digest = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 				writeHistoryRecords(t, []history.Package{rec})
 				setCommandFlag(t, historyListCmd, "format", "json")
 				historyListCmd.SetOut(out)
@@ -100,11 +103,53 @@ func TestJSONOutputUnchanged(t *testing.T) {
     "pinLevel": "minor",
     "asset": {
       "name": "tool",
-      "url": "https://example.invalid/download"
+      "url": "https://example.invalid/download",
+      "digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
     },
     "binaries": [
       {
         "name": "tool",
+        "installedAs": "tool",
+        "installPath": "/opt/bin/tool"
+      }
+    ],
+    "os": "linux",
+    "arch": "amd64",
+    "installedAt": "2026-03-01T00:00:00Z",
+    "updatedAt": "0001-01-01T00:00:00Z"
+  }
+]
+`,
+		},
+		{
+			name: "history list, with an Asset pattern given",
+			run: func(t *testing.T, out *bytes.Buffer) error {
+				t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+				resetHistoryListFlags(t)
+				rec := newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool-1.0.0-musl", "tool", "/opt/bin/tool")
+				rec.AssetPattern = platform.AssetPattern{Glob: "tool-*-musl", Given: true}
+				writeHistoryRecords(t, []history.Package{rec})
+				setCommandFlag(t, historyListCmd, "format", "json")
+				historyListCmd.SetOut(out)
+				return historyListCmd.RunE(historyListCmd, nil)
+			},
+			want: `[
+  {
+    "id": "rec1",
+    "owner": "cli",
+    "repo": "tool",
+    "tag": "v1.0.0",
+    "asset": {
+      "name": "tool-1.0.0-musl",
+      "url": "https://example.invalid/download"
+    },
+    "assetPattern": {
+      "glob": "tool-*-musl",
+      "given": true
+    },
+    "binaries": [
+      {
+        "name": "tool-1.0.0-musl",
         "installedAs": "tool",
         "installPath": "/opt/bin/tool"
       }

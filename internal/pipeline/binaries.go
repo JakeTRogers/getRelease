@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
@@ -21,11 +22,19 @@ type placement struct {
 }
 
 // chooseNew decides which of found, the Binaries in a new install's payload,
-// to install and under which Install-as names. One Binary is installed
-// without asking; for several, the chooser decides.
+// to install and under which Install-as names. The request's Binary globs
+// choose without asking; otherwise one Binary is installed without asking,
+// and for several, the chooser decides.
 func (p Pipeline) chooseNew(req Request, asset github.Asset, s staged, found []string) ([]placement, error) {
 	chosen := found
-	if len(found) > 1 {
+	switch {
+	case len(req.BinaryGlobs) > 0:
+		var err error
+		chosen, err = matchBinaries(req.BinaryGlobs, asset.Name, found)
+		if err != nil {
+			return nil, err
+		}
+	case len(found) > 1:
 		var err error
 		chosen, err = p.Chooser.Binaries(found)
 		if err != nil {
@@ -57,6 +66,52 @@ func (p Pipeline) chooseNew(req Request, asset github.Asset, s staged, found []s
 		}})
 	}
 	return placements, nil
+}
+
+// checkBinaryGlobs refuses a Binary glob that can match no file name: an
+// empty or a malformed one.
+func checkBinaryGlobs(globs []string) error {
+	for _, glob := range globs {
+		if glob == "" {
+			return fmt.Errorf("%w %q: empty", ErrInvalidBinaryGlob, glob)
+		}
+		if err := platform.CheckGlob(glob); err != nil {
+			return fmt.Errorf("%w %q: %w", ErrInvalidBinaryGlob, glob, err)
+		}
+	}
+	return nil
+}
+
+// matchBinaries returns the Binaries of found, in the Asset named assetName,
+// whose file name one of globs matches, ignoring case, in the order found. It
+// fails, naming the file name of each Binary found, when a glob matches none
+// of them.
+func matchBinaries(globs []string, assetName string, found []string) ([]string, error) {
+	var chosen []string
+	matched := make([]bool, len(globs))
+	names := make([]string, len(found))
+	for i, bin := range found {
+		names[i] = filepath.Base(bin)
+		chose := false
+		for j, glob := range globs {
+			if platform.MatchesGlob(names[i], glob) {
+				matched[j], chose = true, true
+			}
+		}
+		if chose {
+			chosen = append(chosen, bin)
+		}
+	}
+	var unmatched []string
+	for j, glob := range globs {
+		if !matched[j] {
+			unmatched = append(unmatched, strconv.Quote(glob))
+		}
+	}
+	if len(unmatched) > 0 {
+		return nil, fmt.Errorf("%w for --binary %s in %s; found: %s", ErrNoMatchingBinary, strings.Join(unmatched, ", "), assetName, strings.Join(names, ", "))
+	}
+	return chosen, nil
 }
 
 // mapRecorded maps each Binary recorded for the Package being upgraded onto a

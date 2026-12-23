@@ -36,7 +36,7 @@ func stepsTo(release *github.Release, requestedTag string, skipped *packages.Ski
 		{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool", From: "v1.0.0", RequestedTag: requestedTag},
 		{Kind: packages.EventPinLevel, PinLevel: history.PinMajor, PinRange: "within v1.x"},
 		{Kind: packages.EventRelease, Host: "github.com", Owner: "cli", Repo: "tool", Release: release, RequestedTag: requestedTag, Skipped: skipped},
-		{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, AssetChoice: packages.Recorded},
+		{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, AssetChoice: packages.PatternMatch, AssetPattern: "tool-*.tar.gz"},
 	}
 }
 
@@ -57,27 +57,29 @@ func TestReporterWritesARunAsText(t *testing.T) {
 		}
 		return packages.Event{Kind: packages.EventFinished, Outcome: o}
 	}
+	asset := github.Asset{Name: "tool.tar.gz", Size: 2048, Digest: "sha256:ab12"}
 	downloaded := []packages.Event{
-		{Kind: packages.EventDownloading, Asset: github.Asset{Name: "tool.tar.gz"}},
-		{Kind: packages.EventDownloaded, Path: "/work/tool.tar.gz", Size: 2048},
+		{Kind: packages.EventDownloading, Asset: asset},
+		{Kind: packages.EventDownloaded, Asset: asset, Path: "/work/tool.tar.gz", Size: 2048},
 		{Kind: packages.EventExtracted, Path: "/work/extracted"},
 	}
 	installing := packages.Event{Kind: packages.EventInstalling, Binary: binary}
 	removed := packages.Event{Kind: packages.EventRemoved, Path: "/work"}
+	amd64Asset := github.Asset{Name: "tool_darwin_amd64", Size: 2048, Digest: "sha256:cd34", DownloadURL: "https://example.invalid/tool_darwin_amd64"}
 
 	tests := []struct {
-		name    string
-		opening openingLine
-		dryRun  bool
-		events  []packages.Event
-		want    string
+		name   string
+		words  wording
+		dryRun bool
+		events []packages.Event
+		want   string
 		// wantVerbose is what -v prints.
 		wantVerbose string
 		wantErr     string
 	}{
 		{
-			name:    "Install of a Fallback release",
-			opening: installOpening,
+			name:  "Install of a Fallback release",
+			words: installWording,
 			events: slices.Concat(stepsTo(release, "", skipped), downloaded, []packages.Event{installing, removed, outcome(packages.Installed, func(o *packages.Outcome) {
 				o.Binaries = []history.Binary{binary, {Name: "toolctl", InstalledAs: "toolctl", InstallPath: "/bin/toolctl"}}
 				o.Untracked = []string{"/bin/old"}
@@ -93,7 +95,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
   Pin level: major (within v1.x)
 ⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3
   Release: Tool 1.2.3 (v1.2.3)
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Downloading tool.tar.gz...
   Downloaded 2.0 KB
   Extracted to /work/extracted
@@ -105,9 +107,86 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			wantErr: "⚠️ Note: /bin/old from the previous cli/tool install (v1.0.0) is no longer tracked; it was left in place\n",
 		},
 		{
-			name:    "Upgrade to a Release named after its tag",
-			opening: upgradeOpening,
-			events:  slices.Concat(stepsTo(untitled, "", nil), downloaded, []packages.Event{installing, removed, outcome(packages.Upgraded, nil)}),
+			name:  "Install of an Asset GitHub reports no Digest for",
+			words: installWording,
+			events: []packages.Event{
+				stepsTo(release, "", nil)[2],
+				{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool", Size: 2048}, AssetChoice: packages.OnlyMatch},
+				{Kind: packages.EventDownloading, Asset: github.Asset{Name: "tool", Size: 2048}},
+				{Kind: packages.EventDownloaded, Asset: github.Asset{Name: "tool", Size: 2048}, Path: "/work/tool", Size: 2048, Unchecked: true},
+				installing, removed, outcome(packages.Installed, func(o *packages.Outcome) { o.Binaries = []history.Binary{binary} }),
+			},
+			want: `🔄 Installing cli/tool v1.2.3
+  Downloading tool...
+  Installing tool -> /bin/tool
+📦 Installed cli/tool v1.2.3 -> /bin/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔄 Installing cli/tool v1.2.3
+  Release: Tool 1.2.3 (v1.2.3)
+  -> tool (2.0 KB, auto-selected, single match)
+  Downloading tool...
+  Downloaded 2.0 KB
+  tool has no Digest, so the download was not checked
+  Installing tool -> /bin/tool
+  Removed download directory /work
+📦 Installed cli/tool v1.2.3 -> /bin/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+		},
+		{
+			name:  "Install of an Asset built for amd64 under Rosetta 2",
+			words: installWording,
+			events: []packages.Event{
+				stepsTo(release, "", nil)[2],
+				{Kind: packages.EventAsset, Asset: amd64Asset, AssetChoice: packages.OnlyMatch, Rosetta: true},
+				{Kind: packages.EventDownloading, Asset: amd64Asset},
+				{Kind: packages.EventDownloaded, Asset: amd64Asset, Path: "/work/tool_darwin_amd64", Size: 2048},
+				installing, removed, outcome(packages.Installed, func(o *packages.Outcome) { o.Binaries = []history.Binary{binary} }),
+			},
+			want: `🔄 Installing cli/tool v1.2.3
+⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64, built for amd64, to run under Rosetta 2
+  Downloading tool_darwin_amd64...
+  Installing tool -> /bin/tool
+📦 Installed cli/tool v1.2.3 -> /bin/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔄 Installing cli/tool v1.2.3
+  Release: Tool 1.2.3 (v1.2.3)
+  -> tool_darwin_amd64 (2.0 KB, auto-selected, single match)
+⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64, built for amd64, to run under Rosetta 2
+  Downloading tool_darwin_amd64...
+  Downloaded 2.0 KB
+  Installing tool -> /bin/tool
+  Removed download directory /work
+📦 Installed cli/tool v1.2.3 -> /bin/tool
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+		},
+		{
+			name:   "dry run to an Asset built for amd64 under Rosetta 2",
+			dryRun: true,
+			events: []packages.Event{
+				stepsTo(release, "", nil)[2],
+				{Kind: packages.EventAsset, Asset: amd64Asset, AssetChoice: packages.PatternMatch, AssetPattern: "tool_darwin_amd64", Rosetta: true},
+				outcome(packages.WouldUpgrade, func(o *packages.Outcome) { o.Asset = &amd64Asset }),
+			},
+			want: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
+⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64, built for amd64, to run under Rosetta 2
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
+  Release: Tool 1.2.3 (v1.2.3)
+  -> tool_darwin_amd64 (2.0 KB, matches the asset pattern tool_darwin_amd64)
+⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64, built for amd64, to run under Rosetta 2
+  Download URL: https://example.invalid/tool_darwin_amd64
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+		},
+		{
+			name:   "Upgrade to a Release named after its tag",
+			words:  upgradeWording,
+			events: slices.Concat(stepsTo(untitled, "", nil), downloaded, []packages.Event{installing, removed, outcome(packages.Upgraded, nil)}),
 			want: `🔄 Upgrading cli/tool to v1.2.3
   Downloading tool.tar.gz...
   Installing tool -> /bin/tool
@@ -117,7 +196,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			wantVerbose: `🔄 Upgrading cli/tool to v1.2.3
   Pin level: major (within v1.x)
   Release: v1.2.3
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Downloading tool.tar.gz...
   Downloaded 2.0 KB
   Extracted to /work/extracted
@@ -128,9 +207,37 @@ func TestReporterWritesARunAsText(t *testing.T) {
 `,
 		},
 		{
-			name:    "download of a tag found under another spelling",
-			opening: downloadOpening,
-			events:  slices.Concat(stepsTo(release, "1.2.3", nil), downloaded, []packages.Event{outcome(packages.Downloaded, func(o *packages.Outcome) { o.DownloadPath = "/work/tool.tar.gz" })}),
+			name:  "Upgrade whose Asset pattern matched nothing",
+			words: upgradeWording,
+			events: slices.Concat(stepsTo(untitled, "", nil)[:3], []packages.Event{
+				{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, AssetChoice: packages.OnlyMatch},
+			}, downloaded, []packages.Event{installing, removed, outcome(packages.Upgraded, func(o *packages.Outcome) {
+				o.Asset, o.UnmatchedPattern = &github.Asset{Name: "tool.tar.gz"}, "tool-*-x86_64-unknown-linux-gnu.tar.gz"
+			})}),
+			want: `🔄 Upgrading cli/tool to v1.2.3
+  Downloading tool.tar.gz...
+  Installing tool -> /bin/tool
+✅ Upgraded cli/tool from v1.0.0 to v1.2.3
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantVerbose: `🔄 Upgrading cli/tool to v1.2.3
+  Pin level: major (within v1.x)
+  Release: v1.2.3
+  -> tool.tar.gz (2.0 KB, auto-selected, single match)
+  Downloading tool.tar.gz...
+  Downloaded 2.0 KB
+  Extracted to /work/extracted
+  Installing tool -> /bin/tool
+  Removed download directory /work
+✅ Upgraded cli/tool from v1.0.0 to v1.2.3
+📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
+`,
+			wantErr: "⚠️ Note: the asset pattern tool-*-x86_64-unknown-linux-gnu.tar.gz no longer matches the asset picked from cli/tool v1.2.3: tool.tar.gz\n",
+		},
+		{
+			name:   "download of a tag found under another spelling",
+			words:  downloadWording,
+			events: slices.Concat(stepsTo(release, "1.2.3", nil), downloaded, []packages.Event{outcome(packages.Downloaded, func(o *packages.Outcome) { o.DownloadPath = "/work/tool.tar.gz" })}),
 			want: `🔄 Downloading cli/tool v1.2.3
   Downloading tool.tar.gz...
 📥 Downloaded to /work/tool.tar.gz
@@ -139,7 +246,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
   Pin level: major (within v1.x)
   tag 1.2.3 not found, using v1.2.3
   Release: Tool 1.2.3 (v1.2.3)
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Downloading tool.tar.gz...
   Downloaded 2.0 KB
   Extracted to /work/extracted
@@ -158,7 +265,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			wantVerbose: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
   Pin level: major (within v1.x)
   Release: Tool 1.2.3 (v1.2.3)
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Download URL: https://example.invalid/tool
 📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
 `,
@@ -177,14 +284,14 @@ func TestReporterWritesARunAsText(t *testing.T) {
   Pin level: major (within v1.x)
 ⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3
   Release: v1.2.3
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Download URL: https://example.invalid/tool
 📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
 `,
 		},
 		{
-			name:    "unchanged, with a Pin level",
-			opening: upgradeOpening,
+			name:  "unchanged, with a Pin level",
+			words: upgradeWording,
 			events: append(stepsTo(nil, "", nil)[:2], outcome(packages.Unchanged, func(o *packages.Outcome) {
 				o.Release, o.Reason = nil, packages.Pinned
 			})),
@@ -193,8 +300,8 @@ func TestReporterWritesARunAsText(t *testing.T) {
 		},
 		{
 			// The error itself is the command's, which Execute prints.
-			name:    "failed with the download left on disk",
-			opening: upgradeOpening,
+			name:  "failed with the download left on disk",
+			words: upgradeWording,
 			events: slices.Concat(stepsTo(untitled, "", nil)[2:], downloaded, []packages.Event{installing, outcome(packages.Failed, func(o *packages.Outcome) {
 				o.DownloadPath, o.Err = "/work/tool.tar.gz", errors.New("boom")
 			})}),
@@ -205,7 +312,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 `,
 			wantVerbose: `🔄 Upgrading cli/tool to v1.2.3
   Release: v1.2.3
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
   Downloading tool.tar.gz...
   Downloaded 2.0 KB
   Extracted to /work/extracted
@@ -214,8 +321,8 @@ func TestReporterWritesARunAsText(t *testing.T) {
 `,
 		},
 		{
-			name:    "failed while downloading",
-			opening: upgradeOpening,
+			name:  "failed while downloading",
+			words: upgradeWording,
 			events: append(stepsTo(untitled, "", nil)[2:3], downloaded[0], outcome(packages.Failed, func(o *packages.Outcome) {
 				o.Err = errors.New("boom")
 			})),
@@ -223,9 +330,9 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			wantVerbose: "🔄 Upgrading cli/tool to v1.2.3\n  Release: v1.2.3\n  Downloading tool.tar.gz...\n",
 		},
 		{
-			name:    "failed before a Release was chosen",
-			opening: upgradeOpening,
-			events:  append(stepsTo(nil, "", nil)[:2], outcome(packages.Failed, func(o *packages.Outcome) { o.Release, o.Err = nil, errors.New("boom") })),
+			name:   "failed before a Release was chosen",
+			words:  upgradeWording,
+			events: append(stepsTo(nil, "", nil)[:2], outcome(packages.Failed, func(o *packages.Outcome) { o.Release, o.Err = nil, errors.New("boom") })),
 		},
 		{
 			name:        "dry run that failed after a Fallback release was chosen",
@@ -245,7 +352,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 				t.Parallel()
 
 				var out, errOut bytes.Buffer
-				r := &reporter{out: &out, errOut: &errOut, opening: tt.opening, dryRun: tt.dryRun, verbose: verbose}
+				r := &reporter{out: &out, errOut: &errOut, words: tt.words, dryRun: tt.dryRun, verbose: verbose}
 				for _, e := range tt.events {
 					r.event(e)
 				}
@@ -317,7 +424,7 @@ func TestReporterSaysWhyAPackageIsUnchanged(t *testing.T) {
 			o := toolOutcome(packages.Unchanged)
 			tt.change(&o)
 			var out, errOut bytes.Buffer
-			r := &reporter{out: &out, errOut: &errOut, opening: upgradeOpening, all: true}
+			r := &reporter{out: &out, errOut: &errOut, words: upgradeWording, several: true}
 			for _, e := range finished(o) {
 				r.event(e)
 			}
@@ -343,7 +450,7 @@ func TestReporterSetsPackagesApart(t *testing.T) {
 
 	// One buffer for both streams, as on a terminal.
 	var out bytes.Buffer
-	r := &reporter{out: &out, errOut: &out, opening: upgradeOpening, all: true}
+	r := &reporter{out: &out, errOut: &out, words: upgradeWording, several: true}
 	for _, events := range [][]packages.Event{upgrade, upgrade, finished(unchanged), finished(failed), finished(unchanged), upgrade, finished(unchanged)} {
 		for _, e := range events {
 			r.event(e)
@@ -366,6 +473,38 @@ func TestReporterSetsPackagesApart(t *testing.T) {
 		"📊 Summary: 7 checked, 3 upgraded, 3 unchanged, 1 failed\n"
 	if out.String() != want {
 		t.Errorf("output =\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+// TestReporterSaysWhatFailedInARunOverSeveral checks that a run over several
+// Packages names a failure, as it happens and on stderr, by what the run does.
+func TestReporterSaysWhatFailedInARunOverSeveral(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		words wording
+		want  string
+	}{
+		{name: "upgrade --all", words: upgradeWording, want: "🔴 Failed upgrading cli/tool: boom\n"},
+		{name: "install of several", words: installWording, want: "🔴 Failed installing cli/tool: boom\n"},
+		{name: "download of several", words: downloadWording, want: "🔴 Failed downloading cli/tool: boom\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			failed := toolOutcome(packages.Failed)
+			failed.Err = errors.New("boom")
+			var out, errOut bytes.Buffer
+			r := &reporter{out: &out, errOut: &errOut, words: tt.words, several: true}
+			for _, e := range finished(failed) {
+				r.event(e)
+			}
+			if errOut.String() != tt.want || out.Len() != 0 {
+				t.Errorf("stderr = %q, stdout = %q; want %q and nothing", errOut.String(), out.String(), tt.want)
+			}
+		})
 	}
 }
 
@@ -409,7 +548,7 @@ func TestReporterSetsAFailureOverSeveralLinesApart(t *testing.T) {
 
 			// One buffer for both streams, as on a terminal.
 			var out bytes.Buffer
-			r := &reporter{out: &out, errOut: &out, opening: upgradeOpening, all: true}
+			r := &reporter{out: &out, errOut: &out, words: upgradeWording, several: true}
 			for _, e := range slices.Concat(finished(unchanged), finished(failed), finished(unchanged)) {
 				r.event(e)
 			}
@@ -460,11 +599,11 @@ func TestReporterPutsAFailedDryRunAboveItsDetails(t *testing.T) {
 			verbose: true,
 			want: unchangedText + "\n" + failedText + `  Pin level: major (within v1.x)
   Release: v1.2.3
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
 ` + "\n" + unchangedText,
 			wantOut: unchangedText + "\n" + `  Pin level: major (within v1.x)
   Release: v1.2.3
-  -> tool.tar.gz (2.0 KB, same asset as the installed release)
+  -> tool.tar.gz (2.0 KB, matches the asset pattern tool-*.tar.gz)
 ` + "\n" + unchangedText,
 		},
 	}
@@ -473,7 +612,7 @@ func TestReporterPutsAFailedDryRunAboveItsDetails(t *testing.T) {
 			t.Parallel()
 
 			var out, errOut, terminal bytes.Buffer
-			r := &reporter{out: io.MultiWriter(&out, &terminal), errOut: io.MultiWriter(&errOut, &terminal), dryRun: true, verbose: tt.verbose, all: true}
+			r := &reporter{out: io.MultiWriter(&out, &terminal), errOut: io.MultiWriter(&errOut, &terminal), dryRun: true, verbose: tt.verbose, words: upgradeWording, several: true}
 			failed := toolOutcome(packages.Failed)
 			failed.Release, failed.Skipped, failed.Err = release, tt.skipped, errors.New("boom")
 			failure := append(stepsTo(release, "", tt.skipped), packages.Event{Kind: packages.EventFinished, Outcome: failed})
@@ -503,7 +642,7 @@ func TestReporterNotesWhatKeepsBinariesFromBeingRunByName(t *testing.T) {
 		return packages.Event{Kind: packages.EventFinished, Outcome: o}
 	}
 	var out, errOut bytes.Buffer
-	r := &reporter{out: &out, errOut: &errOut, opening: upgradeOpening, all: true}
+	r := &reporter{out: &out, errOut: &errOut, words: upgradeWording, several: true}
 	r.event(upgraded(lookup.Findings{
 		Shadowed: []lookup.Shadowed{
 			{Name: "bat", InstallPath: "/root/.local/bin/bat", By: "/usr/bin/bat"},
@@ -543,13 +682,17 @@ func TestReporterFinish(t *testing.T) {
 	failed.Err = errors.New("boom")
 	failedToo := failed
 	failedToo.Repo, failedToo.Err = "other", errors.New("bang")
+	installed := toolOutcome(packages.Installed)
+	downloaded := toolOutcome(packages.Downloaded)
 
 	tests := []struct {
 		name     string
 		outcomes []packages.Outcome
-		all      bool
-		json     bool
-		wantOut  string
+		// words, with several, word a run over several Packages.
+		words   wording
+		several bool
+		json    bool
+		wantOut string
 		// wantErr is the message of the error the command ends with.
 		wantErr string
 	}{
@@ -558,18 +701,38 @@ func TestReporterFinish(t *testing.T) {
 		{
 			name:     "upgrade --all sums up",
 			outcomes: []packages.Outcome{upgraded, unchanged, missing, upgraded},
-			all:      true,
-			wantOut:  "\n📊 Summary: 4 checked, 2 upgraded, 2 unchanged, 0 failed (1 unchanged with no Binary on disk)\n",
+			words:    upgradeWording, several: true,
+			wantOut: "\n📊 Summary: 4 checked, 2 upgraded, 2 unchanged, 0 failed (1 unchanged with no Binary on disk)\n",
 		},
 		{
 			name:     "upgrade --all dry run names every failure",
 			outcomes: []packages.Outcome{wouldUpgrade, failed, unchanged, failedToo},
-			all:      true,
-			wantOut:  "\n📊 Summary: 4 checked, 1 would upgrade, 1 unchanged, 2 failed\n",
-			wantErr:  "upgrade --all completed with failures:\ncli/tool: boom\ncli/other: bang",
+			words:    upgradeWording, several: true,
+			wantOut: "\n📊 Summary: 4 checked, 1 would upgrade, 1 unchanged, 2 failed\n",
+			wantErr: "upgrade --all completed with failures:\ncli/tool: boom\ncli/other: bang",
 		},
-		{name: "upgrade --all with an empty History", all: true, wantOut: "⚪ No Packages in History.\n"},
-		{name: "JSON with an empty History", all: true, json: true, wantOut: "[]\n"},
+		{
+			name:     "install of several sums up and names every failure",
+			outcomes: []packages.Outcome{installed, failed, installed, failedToo},
+			words:    installWording, several: true,
+			wantOut: "\n📊 Summary: 4 repositories, 2 installed, 2 failed\n",
+			wantErr: "install completed with failures:\ncli/tool: boom\ncli/other: bang",
+		},
+		{
+			name:     "download of several",
+			outcomes: []packages.Outcome{downloaded, downloaded},
+			words:    downloadWording, several: true,
+			wantOut: "\n📊 Summary: 2 repositories, 2 downloaded, 0 failed\n",
+		},
+		{
+			name:     "download of several that failed",
+			outcomes: []packages.Outcome{failed, failedToo},
+			words:    downloadWording, several: true,
+			wantOut: "\n📊 Summary: 2 repositories, 0 downloaded, 2 failed\n",
+			wantErr: "download completed with failures:\ncli/tool: boom\ncli/other: bang",
+		},
+		{name: "upgrade --all with an empty History", words: upgradeWording, several: true, wantOut: "⚪ No Packages in History.\n"},
+		{name: "JSON with an empty History", words: upgradeWording, several: true, json: true, wantOut: "[]\n"},
 		{
 			name:     "JSON failure is rendered and is the command's error",
 			outcomes: []packages.Outcome{failed},
@@ -594,7 +757,7 @@ func TestReporterFinish(t *testing.T) {
 			t.Parallel()
 
 			var out, errOut bytes.Buffer
-			r := &reporter{out: &out, json: tt.json, errOut: &errOut, opening: upgradeOpening, all: tt.all}
+			r := &reporter{out: &out, json: tt.json, errOut: &errOut, words: tt.words, several: tt.several}
 			err := r.finish(tt.outcomes)
 			if (err == nil) != (tt.wantErr == "") || (err != nil && err.Error() != tt.wantErr) {
 				t.Errorf("finish() error = %v, want %q", err, tt.wantErr)
@@ -620,12 +783,14 @@ func TestReporterJSON(t *testing.T) {
 		Release:      &github.Release{TagName: "v1.5.0", Name: "Tool 1.5"},
 		RequestedTag: "1.5.0",
 		Skipped:      &packages.Skipped{Tag: "v2.0.0", AgeDays: 1, CooldownDays: 10},
-		Asset:        &github.Asset{Name: "tool_linux_amd64.tar.gz", DownloadURL: "https://example.invalid/tool.tar.gz", Size: 21},
-		DownloadPath: "/work/tool_linux_amd64.tar.gz",
-		DownloadSize: 21,
-		ExtractDir:   "/work/extracted",
-		Binaries:     []history.Binary{{Name: "tool", InstalledAs: "tool2", InstallPath: "/bin/tool2"}},
-		Untracked:    []string{"/bin/tool"},
+		Asset:        &github.Asset{Name: "tool_linux_amd64.tar.gz", DownloadURL: "https://example.invalid/tool.tar.gz", Size: 21, Digest: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"},
+		// A reinstall whose derived Asset pattern matched nothing.
+		UnmatchedPattern: "tool_*_linux_x86_64.tar.gz",
+		DownloadPath:     "/work/tool_linux_amd64.tar.gz",
+		DownloadSize:     21,
+		ExtractDir:       "/work/extracted",
+		Binaries:         []history.Binary{{Name: "tool", InstalledAs: "tool2", InstallPath: "/bin/tool2"}},
+		Untracked:        []string{"/bin/tool"},
 		Lookup: lookup.Findings{
 			Shadowed:  []lookup.Shadowed{{Name: "tool2", InstallPath: "/bin/tool2.exe", By: "/usr/bin/tool2.cmd"}},
 			NotOnPath: []string{"/bin/toolctl", "/bin/toold"},
@@ -638,11 +803,13 @@ func TestReporterJSON(t *testing.T) {
 	upgraded := packages.Outcome{
 		Kind: packages.Upgraded, Host: "github.com", Owner: "cli", Repo: "other", From: "v1.0.0",
 		Release:         &github.Release{TagName: "v2.0.0"},
+		Asset:           &github.Asset{Name: "other_darwin_amd64", Size: 34},
+		Rosetta:         true,
 		DownloadRemoved: true,
 	}
 
 	var out bytes.Buffer
-	r := &reporter{out: &out, json: true, errOut: &out, all: true, opening: upgradeOpening}
+	r := &reporter{out: &out, json: true, errOut: &out, words: upgradeWording, several: true}
 	// JSON is written once, at the end: events write nothing.
 	r.event(packages.Event{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool"})
 	r.event(packages.Event{Kind: packages.EventFinished, Outcome: installed})
@@ -675,10 +842,12 @@ func TestReporterJSON(t *testing.T) {
       "url": "",
       "size": 21,
       "content_type": "",
+      "digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "download_count": 0,
       "created_at": "0001-01-01T00:00:00Z",
       "updated_at": "0001-01-01T00:00:00Z"
     },
+    "unmatchedAssetPattern": "tool_*_linux_x86_64.tar.gz",
     "downloadPath": "/work/tool_linux_amd64.tar.gz",
     "downloadSize": 21,
     "extractDir": "/work/extracted",
@@ -722,6 +891,17 @@ func TestReporterJSON(t *testing.T) {
     "from": "v1.0.0",
     "to": "v2.0.0",
     "releaseName": "v2.0.0",
+    "asset": {
+      "name": "other_darwin_amd64",
+      "browser_download_url": "",
+      "url": "",
+      "size": 34,
+      "content_type": "",
+      "download_count": 0,
+      "created_at": "0001-01-01T00:00:00Z",
+      "updated_at": "0001-01-01T00:00:00Z"
+    },
+    "rosetta": true,
     "downloadRemoved": true
   }
 ]
@@ -739,7 +919,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk ful
 func TestReporterReturnsTheFirstWriteError(t *testing.T) {
 	t.Parallel()
 
-	r := &reporter{out: failingWriter{}, errOut: failingWriter{}, opening: upgradeOpening, all: true}
+	r := &reporter{out: failingWriter{}, errOut: failingWriter{}, words: upgradeWording, several: true}
 	r.event(packages.Event{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool"})
 	r.event(packages.Event{Kind: packages.EventFinished, Outcome: toolOutcome(packages.Unchanged)})
 	if err := r.finish(nil); err == nil || err.Error() != "writing output: disk full" {
@@ -787,7 +967,7 @@ func TestReporterNotesThatCannotBeWritten(t *testing.T) {
 			o := upgraded
 			tt.note(&o)
 			var out bytes.Buffer
-			r := &reporter{out: &out, errOut: failingWriter{}, opening: upgradeOpening, all: true}
+			r := &reporter{out: &out, errOut: failingWriter{}, words: upgradeWording, several: true}
 			r.event(packages.Event{Kind: packages.EventFinished, Outcome: o})
 			err := r.finish([]packages.Outcome{o})
 			if (err == nil) != (tt.wantErr == "") || (err != nil && err.Error() != tt.wantErr) {

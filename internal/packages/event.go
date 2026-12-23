@@ -22,11 +22,15 @@ const (
 	// install. RequestedTag is the tag an Install asked for, and Skipped is
 	// set when Release is a Fallback release.
 	EventRelease
-	// EventAsset: Asset is chosen, in the way AssetChoice says.
+	// EventAsset: Asset is chosen, in the way AssetChoice says. Rosetta is
+	// set when it is built for amd64 and runs under Rosetta 2 on a Mac with
+	// Apple silicon.
 	EventAsset
 	// EventDownloading: the download of Asset is about to start.
 	EventDownloading
-	// EventDownloaded: Asset is downloaded to Path, Size bytes.
+	// EventDownloaded: Asset is downloaded to Path, Size bytes. Unchecked is
+	// set when GitHub reports no Digest for Asset, so that the download is
+	// not checked against one.
 	EventDownloaded
 	// EventExtracted: Asset is extracted into Path.
 	EventExtracted
@@ -48,8 +52,9 @@ const (
 	OnlyMatch = AssetChoice(pipeline.OnlyMatch)
 	// Preferred: several matched and one ranked above the others.
 	Preferred = AssetChoice(pipeline.Preferred)
-	// Recorded: the Asset the Package was last installed from.
-	Recorded = AssetChoice(pipeline.Recorded)
+	// PatternMatch: the Asset pattern chose this Asset: a given one matched
+	// it alone, or a derived one settled a tie for it.
+	PatternMatch = AssetChoice(pipeline.PatternMatch)
 	// Prompted: the user picked among equally good matches.
 	Prompted = AssetChoice(pipeline.Prompted)
 )
@@ -71,10 +76,15 @@ type Event struct {
 	Skipped     *Skipped
 	Asset       github.Asset
 	AssetChoice AssetChoice
-	Path        string
-	Size        int64
-	Binary      history.Binary
-	Outcome     Outcome
+	Rosetta     bool
+	// AssetPattern is the glob of the Asset pattern that chose Asset, when
+	// AssetChoice is PatternMatch.
+	AssetPattern string
+	Unchecked    bool
+	Path         string
+	Size         int64
+	Binary       history.Binary
+	Outcome      Outcome
 }
 
 // Label names the repository an EventStarted or EventRelease is about, as
@@ -87,11 +97,11 @@ func (e Event) Label() string {
 func stepEvent(s pipeline.Step) (Event, bool) {
 	switch s.Kind {
 	case pipeline.StepAsset:
-		return Event{Kind: EventAsset, Asset: s.Asset, AssetChoice: AssetChoice(s.AssetChoice)}, true
+		return Event{Kind: EventAsset, Asset: s.Asset, AssetChoice: AssetChoice(s.AssetChoice), Rosetta: s.Rosetta, AssetPattern: s.AssetPattern}, true
 	case pipeline.StepDownloading:
 		return Event{Kind: EventDownloading, Asset: s.Asset}, true
 	case pipeline.StepDownloaded:
-		return Event{Kind: EventDownloaded, Asset: s.Asset, Path: s.Path, Size: s.Size}, true
+		return Event{Kind: EventDownloaded, Asset: s.Asset, Path: s.Path, Size: s.Size, Unchecked: s.Unchecked}, true
 	case pipeline.StepExtracted:
 		return Event{Kind: EventExtracted, Asset: s.Asset, Path: s.Path}, true
 	case pipeline.StepInstalling:

@@ -16,12 +16,20 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 )
 
 var testNow = time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
 
 const script = "#!/bin/sh\nexit 0\n"
+
+// scriptDigest is the Digest of script, and otherDigest one that no content
+// in these tests has.
+const (
+	scriptDigest = "sha256:306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb"
+	otherDigest  = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+)
 
 var errCancelled = errors.New("cancelled")
 
@@ -217,8 +225,10 @@ func TestRunInstallsAsset(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		asset         string
+		name  string
+		asset string
+		// digest is the Digest GitHub reports for the Asset; empty means none.
+		digest        string
 		content       func(t *testing.T) []byte
 		wantExtracted bool
 		wantBinaries  []history.Binary
@@ -226,6 +236,7 @@ func TestRunInstallsAsset(t *testing.T) {
 		{
 			name:         "raw Asset is the Binary",
 			asset:        "tool_linux_amd64",
+			digest:       scriptDigest,
 			content:      func(*testing.T) []byte { return []byte(script) },
 			wantBinaries: []history.Binary{{Name: "tool_linux_amd64", InstalledAs: "tool", InstallPath: "bin/tool"}},
 		},
@@ -251,7 +262,7 @@ func TestRunInstallsAsset(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t, map[string][]byte{tt.asset: tt.content(t)})
-			asset := github.Asset{Name: tt.asset, DownloadURL: "https://example.invalid/" + tt.asset}
+			asset := github.Asset{Name: tt.asset, DownloadURL: "https://example.invalid/" + tt.asset, Digest: tt.digest}
 			got, err := f.pipeline.Run(f.request(asset))
 			if err != nil {
 				t.Fatalf("Run() error: %v", err)
@@ -278,13 +289,14 @@ func TestRunInstallsAsset(t *testing.T) {
 			}
 
 			wantInstall := history.Install{
-				Owner:    "cli",
-				Repo:     "tool",
-				Tag:      "v2.0.0",
-				Asset:    history.AssetInfo{Name: tt.asset, URL: asset.DownloadURL},
-				Binaries: want,
-				OS:       "linux",
-				Arch:     "amd64",
+				Owner:        "cli",
+				Repo:         "tool",
+				Tag:          "v2.0.0",
+				Asset:        history.AssetInfo{Name: tt.asset, URL: asset.DownloadURL, Digest: tt.digest},
+				AssetPattern: platform.AssetPattern{Glob: tt.asset},
+				Binaries:     want,
+				OS:           "linux",
+				Arch:         "amd64",
 			}
 			if len(f.history.installs) != 1 || !installEqual(f.history.installs[0], wantInstall) {
 				t.Errorf("History told %+v, want %+v recorded once", f.history.installs, wantInstall)
@@ -301,7 +313,7 @@ func TestRunInstallsAsset(t *testing.T) {
 
 func installEqual(a, b history.Install) bool {
 	return a.Host == b.Host && a.Owner == b.Owner && a.Repo == b.Repo && a.Tag == b.Tag &&
-		a.Asset == b.Asset && slices.Equal(a.Binaries, b.Binaries) && a.OS == b.OS && a.Arch == b.Arch
+		a.Asset == b.Asset && a.AssetPattern == b.AssetPattern && slices.Equal(a.Binaries, b.Binaries) && a.OS == b.OS && a.Arch == b.Arch
 }
 
 func TestRunDownloadCleanup(t *testing.T) {
@@ -393,19 +405,131 @@ func TestRunKeepsDownloadWhenRecordingFails(t *testing.T) {
 	}
 }
 
+func TestRunChecksTheDownloadAgainstItsDigest(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		asset   github.Asset
+		content func(t *testing.T) []byte
+		until   Until
+		wantErr error
+		// wantInErr are what the refusal names.
+		wantInErr []string
+		// wantUnchecked is whether the download step says the download is
+		// not checked.
+		wantUnchecked bool
+	}{
+		{
+			name:    "matching Digest is installed",
+			asset:   github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+			content: rawScript,
+		},
+		{
+			name:          "Asset without a Digest is installed unchecked",
+			asset:         github.Asset{Name: "tool_linux_amd64"},
+			content:       rawScript,
+			wantUnchecked: true,
+		},
+		{
+			name:      "another Digest is refused",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: otherDigest},
+			content:   rawScript,
+			wantErr:   ErrDigestMismatch,
+			wantInErr: []string{"tool_linux_amd64", otherDigest, scriptDigest},
+		},
+		{
+			name:      "archive with another Digest is refused before it is extracted",
+			asset:     github.Asset{Name: "tool_linux_amd64.tar.gz", Digest: otherDigest},
+			content:   archiveWith("tool"),
+			wantErr:   ErrDigestMismatch,
+			wantInErr: []string{"tool_linux_amd64.tar.gz", otherDigest},
+		},
+		{
+			name:      "download only is refused too",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: otherDigest},
+			content:   rawScript,
+			until:     Downloaded,
+			wantErr:   ErrDigestMismatch,
+			wantInErr: []string{otherDigest, scriptDigest},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t, map[string][]byte{tt.asset.Name: tt.content(t)})
+			f.pipeline.AutoExtract = true
+			var downloaded []Step
+			f.pipeline.Progress = func(s Step) {
+				if s.Kind == StepDownloaded {
+					downloaded = append(downloaded, s)
+				}
+			}
+			req := f.request(tt.asset)
+			req.Until = tt.until
+
+			got, err := f.pipeline.Run(req)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Run() error = %v, want %v", err, tt.wantErr)
+			}
+			if len(downloaded) != 1 || downloaded[0].Unchecked != tt.wantUnchecked {
+				t.Errorf("Progress told of downloading %+v, want it once, unchecked: %v", downloaded, tt.wantUnchecked)
+			}
+			if tt.wantErr == nil {
+				if len(f.installer.targets) != 1 || len(f.history.installs) != 1 {
+					t.Errorf("installed %v, recorded %v; want the Asset installed and recorded", f.installer.targets, f.history.installs)
+				}
+				return
+			}
+			for _, want := range tt.wantInErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Run() error = %q, want it to name %s", err, want)
+				}
+			}
+			if got.DownloadRemoved || got.DownloadPath == "" || !exists(got.DownloadPath) {
+				t.Errorf("Run() DownloadPath = %q (removed %v), want the refused download kept", got.DownloadPath, got.DownloadRemoved)
+			}
+			if got.ExtractDir != "" || exists(filepath.Join(got.WorkDir, extractedDirName)) {
+				t.Errorf("Run() ExtractDir = %q, want the refused download left unextracted", got.ExtractDir)
+			}
+			if len(f.installer.targets) != 0 || len(f.history.installs) != 0 {
+				t.Errorf("installed %v, recorded %v; want nothing after the refusal", f.installer.targets, f.history.installs)
+			}
+		})
+	}
+}
+
 func TestRunChoosesAsset(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name         string
-		assets       []string
-		recorded     string
+		name   string
+		assets []string
+		// recorded, when set, makes the run an Upgrade of a Package last
+		// installed from the Asset of that name.
+		recorded string
+		// given is the Asset pattern given for the run.
+		given string
+		libc  platform.Libc
+		// appleSilicon makes the run for a Mac with Apple silicon, which has
+		// Rosetta 2 when rosetta is set.
+		appleSilicon bool
+		rosetta      bool
 		chooserPicks int
 		chooserErr   error
 		wantAsset    string
 		wantChoice   AssetChoice
-		wantPrompt   []string
-		wantErr      error
+		// wantPattern is the Asset pattern the Asset step reports.
+		wantPattern string
+		// wantUnmatched is the derived Asset pattern that does not match the
+		// Asset chosen.
+		wantUnmatched string
+		// wantRosetta is whether the Asset runs under Rosetta 2.
+		wantRosetta bool
+		wantPrompt  []string
+		wantErr     error
+		wantErrText string
 	}{
 		{
 			name:       "preferred format among several matches",
@@ -429,9 +553,134 @@ func TestRunChoosesAsset(t *testing.T) {
 			wantErr:    errCancelled,
 		},
 		{
-			name:    "no matching Asset names the available ones",
-			assets:  []string{"tool_darwin_arm64.zip", "checksums.txt"},
-			wantErr: ErrNoMatchingAsset,
+			name:        "no matching Asset names the available ones",
+			assets:      []string{"tool_darwin_arm64.zip", "checksums.txt"},
+			wantErr:     ErrNoMatchingAsset,
+			wantErrText: "no matching assets for linux/amd64 in release v2.0.0; available: tool_darwin_arm64.zip, checksums.txt",
+		},
+		{
+			name:       "musl system chooses the musl build",
+			libc:       platform.Musl,
+			assets:     []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-unknown-linux-musl.tar.gz"},
+			wantAsset:  "tool-x86_64-unknown-linux-musl.tar.gz",
+			wantChoice: OnlyMatch,
+		},
+		{
+			name:        "musl system with only glibc builds names the available ones",
+			libc:        platform.Musl,
+			assets:      []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "checksums.txt"},
+			wantErr:     ErrNoMatchingAsset,
+			wantErrText: "no matching assets for linux/amd64 (musl) in release v2.0.0; available: tool-x86_64-unknown-linux-gnu.tar.gz, checksums.txt",
+		},
+		{
+			name:          "musl system upgrades from a recorded glibc build to the musl build",
+			libc:          platform.Musl,
+			assets:        []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-unknown-linux-musl.tar.gz"},
+			recorded:      "tool-x86_64-unknown-linux-gnu.tar.gz",
+			wantAsset:     "tool-x86_64-unknown-linux-musl.tar.gz",
+			wantChoice:    OnlyMatch,
+			wantUnmatched: "tool-x86_64-unknown-linux-gnu.tar.gz",
+		},
+		{
+			name:        "Upgrade settles a tie by the Asset pattern derived from the recorded Asset",
+			assets:      []string{"tool-v2.0.0_linux_amd64.tar.gz", "tool-extended-v2.0.0_linux_amd64.tar.gz"},
+			recorded:    "tool-extended-v1.0.0_linux_amd64.tar.gz",
+			wantAsset:   "tool-extended-v2.0.0_linux_amd64.tar.gz",
+			wantChoice:  PatternMatch,
+			wantPattern: "tool-extended-*_linux_amd64.tar.gz",
+		},
+		{
+			name:          "Upgrade takes the Asset that ranks best over the kind of the recorded one",
+			assets:        []string{"tool-v2.0.0-x86_64-unknown-linux-gnu.tar.gz", "tool-v2.0.0-x86_64-unknown-linux-musl.tar.gz"},
+			recorded:      "tool-v1.0.0-x86_64-unknown-linux-musl.tar.gz",
+			wantAsset:     "tool-v2.0.0-x86_64-unknown-linux-gnu.tar.gz",
+			wantChoice:    Preferred,
+			wantUnmatched: "tool-*-x86_64-unknown-linux-musl.tar.gz",
+		},
+		{
+			name:          "Upgrade whose Asset pattern matches none of the Assets that tie asks",
+			assets:        []string{"tool-v2.0.0_linux_amd64.tar.gz", "tool-extended-v2.0.0_linux_amd64.tar.gz"},
+			recorded:      "tool-static-v1.0.0_linux_amd64.tar.gz",
+			chooserPicks:  1,
+			wantAsset:     "tool-extended-v2.0.0_linux_amd64.tar.gz",
+			wantChoice:    Prompted,
+			wantUnmatched: "tool-static-*_linux_amd64.tar.gz",
+			wantPrompt:    []string{"tool-v2.0.0_linux_amd64.tar.gz", "tool-extended-v2.0.0_linux_amd64.tar.gz"},
+		},
+		{
+			name:          "Upgrade whose Asset pattern matches nothing chooses by the platform",
+			assets:        []string{"tool-v2.0.0-x86_64-linux.zip", "tool-v2.0.0-x86_64-linux.tar.gz"},
+			recorded:      "tool-v1.0.0-x86_64-unknown-linux-gnu.tar.gz",
+			wantAsset:     "tool-v2.0.0-x86_64-linux.tar.gz",
+			wantChoice:    Preferred,
+			wantUnmatched: "tool-*-x86_64-unknown-linux-gnu.tar.gz",
+		},
+		{
+			name:        "given Asset pattern stands in for the platform match",
+			assets:      []string{"tool_linux_amd64.tar.gz", "tool-custom-build"},
+			given:       "tool-custom*",
+			wantAsset:   "tool-custom-build",
+			wantChoice:  PatternMatch,
+			wantPattern: "tool-custom*",
+		},
+		{
+			name:         "given Asset pattern that matches several equally well asks",
+			assets:       []string{"tool-a_linux_amd64.tar.gz", "tool-b_linux_amd64.tar.gz", "other_linux_amd64.tar.gz"},
+			given:        "tool-*",
+			chooserPicks: 1,
+			wantAsset:    "tool-b_linux_amd64.tar.gz",
+			wantChoice:   Prompted,
+			wantPrompt:   []string{"tool-a_linux_amd64.tar.gz", "tool-b_linux_amd64.tar.gz"},
+		},
+		{
+			name:        "given Asset pattern that matches nothing names the available ones",
+			assets:      []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "checksums.txt"},
+			given:       "*-musl*",
+			wantErr:     ErrNoMatchingAsset,
+			wantErrText: `no matching assets for --asset "*-musl*" in release v2.0.0; available: tool-x86_64-unknown-linux-gnu.tar.gz, checksums.txt`,
+		},
+		{
+			name:        "malformed Asset pattern refused",
+			assets:      []string{"tool_linux_amd64.tar.gz"},
+			given:       "tool[",
+			wantErr:     ErrInvalidAssetPattern,
+			wantErrText: `invalid --asset value "tool[": syntax error in pattern`,
+		},
+		{
+			name:         "Apple silicon takes an Asset built for amd64 under Rosetta 2",
+			appleSilicon: true,
+			rosetta:      true,
+			assets:       []string{"tool_darwin_amd64.tar.gz", "tool_linux_arm64.tar.gz"},
+			wantAsset:    "tool_darwin_amd64.tar.gz",
+			wantChoice:   OnlyMatch,
+			wantRosetta:  true,
+		},
+		{
+			name:         "Apple silicon without Rosetta 2 names the available ones",
+			appleSilicon: true,
+			assets:       []string{"tool_darwin_amd64.tar.gz", "checksums.txt"},
+			wantErr:      ErrNoMatchingAsset,
+			wantErrText:  "no matching assets for darwin/arm64 (without Rosetta 2) in release v2.0.0; available: tool_darwin_amd64.tar.gz, checksums.txt",
+		},
+		{
+			name:          "Apple silicon upgrades from a recorded amd64 Asset to a universal one",
+			appleSilicon:  true,
+			rosetta:       true,
+			assets:        []string{"tool_darwin_amd64.tar.gz", "tool_darwin_all.tar.gz"},
+			recorded:      "tool_darwin_amd64.tar.gz",
+			wantAsset:     "tool_darwin_all.tar.gz",
+			wantChoice:    OnlyMatch,
+			wantUnmatched: "tool_darwin_amd64.tar.gz",
+		},
+		{
+			name:         "given Asset pattern of an amd64 build is no last resort on Apple silicon",
+			appleSilicon: true,
+			rosetta:      true,
+			assets:       []string{"tool_darwin_amd64.tar.gz", "tool_darwin_arm64.tar.gz"},
+			given:        "*_darwin_amd64.tar.gz",
+			wantAsset:    "tool_darwin_amd64.tar.gz",
+			wantChoice:   PatternMatch,
+			wantPattern:  "*_darwin_amd64.tar.gz",
 		},
 	}
 	for _, tt := range tests {
@@ -439,20 +688,53 @@ func TestRunChoosesAsset(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t, nil)
+			f.pipeline.System = platform.System{Libc: tt.libc, Rosetta: tt.rosetta}
 			f.chooser.asset, f.chooser.assetErr = tt.chooserPicks, tt.chooserErr
+			var chosen []Step
+			f.pipeline.Progress = func(s Step) {
+				if s.Kind == StepAsset {
+					chosen = append(chosen, s)
+				}
+			}
 			var assets []github.Asset
 			for _, name := range tt.assets {
 				assets = append(assets, github.Asset{Name: name})
 			}
 			req := f.request(assets...)
-			req.Until = Chosen
+			if tt.recorded != "" {
+				pkg := recordedPackage(tt.recorded)
+				if tt.appleSilicon {
+					pkg.OS, pkg.Arch = "darwin", "arm64"
+				}
+				req = f.upgradeRequest(pkg, assets...)
+			}
+			if tt.appleSilicon {
+				req.OS, req.Arch = "darwin", "arm64"
+			}
+			req.AssetPattern, req.Until = tt.given, Chosen
 
 			got, err := f.pipeline.Run(req)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Run() error = %v, want %v", err, tt.wantErr)
 			}
+			if tt.wantErrText != "" && err.Error() != tt.wantErrText {
+				t.Errorf("Run() error = %q, want %q", err, tt.wantErrText)
+			}
 			if got.Asset.Name != tt.wantAsset || got.AssetChoice != tt.wantChoice {
 				t.Errorf("Run() Asset = %q (%v), want %q (%v)", got.Asset.Name, got.AssetChoice, tt.wantAsset, tt.wantChoice)
+			}
+			if got.Rosetta != tt.wantRosetta {
+				t.Errorf("Run() Rosetta = %v, want %v", got.Rosetta, tt.wantRosetta)
+			}
+			if tt.wantErr == nil && (len(chosen) != 1 || chosen[0].Asset.Name != tt.wantAsset || chosen[0].Rosetta != tt.wantRosetta) {
+				t.Errorf("Progress told of choosing %+v, want %s once, under Rosetta 2: %v", chosen, tt.wantAsset, tt.wantRosetta)
+			}
+			var pattern string
+			if len(chosen) > 0 {
+				pattern = chosen[0].AssetPattern
+			}
+			if pattern != tt.wantPattern || got.UnmatchedPattern != tt.wantUnmatched {
+				t.Errorf("Asset step pattern = %q, Run() UnmatchedPattern = %q; want %q and %q", pattern, got.UnmatchedPattern, tt.wantPattern, tt.wantUnmatched)
 			}
 			var prompted []string
 			if len(f.chooser.assetCalls) > 0 {
@@ -504,17 +786,205 @@ func TestRunRefusesAssetInsideCooldown(t *testing.T) {
 	}
 }
 
+func TestRunRefusesAnAssetReplacedSinceItWasInstalled(t *testing.T) {
+	t.Parallel()
+
+	uploaded := time.Date(2026, time.June, 30, 10, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name string
+		// recorded is the Package History has for cli/tool, installed from
+		// tool_linux_amd64 of v2.0.0, the Release requested, when it had
+		// otherDigest; nil means none.
+		recorded func(pkg *history.Package)
+		// asset is the one Asset of v2.0.0 that GitHub now reports, whose
+		// content has scriptDigest.
+		asset   github.Asset
+		trusted bool
+		until   Until
+		// wantInErr are what the refusal names; none means it installs.
+		wantInErr []string
+	}{
+		{
+			// The fixture's Cooldown is off, as --cooldown 0 leaves it.
+			name:      "another Digest for the Asset installed is refused",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, UpdatedAt: uploaded},
+			wantInErr: []string{"tool_linux_amd64", "v2.0.0", otherDigest, scriptDigest, "2026-06-30 10:00 UTC", "getRelease history remove cli/tool"},
+		},
+		{
+			name:      "the upload time falls back to when the Asset was created",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, CreatedAt: uploaded},
+			wantInErr: []string{"2026-06-30 10:00 UTC"},
+		},
+		{
+			name:      "an Asset GitHub now reports no Digest for is refused",
+			asset:     github.Asset{Name: "tool_linux_amd64"},
+			wantInErr: []string{otherDigest, "GitHub now reports none", "an unknown time"},
+		},
+		{
+			name:      "a Trusted owner is refused too",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, UpdatedAt: uploaded},
+			trusted:   true,
+			wantInErr: []string{otherDigest},
+		},
+		{
+			name:      "a download only is refused too",
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, UpdatedAt: uploaded},
+			until:     Downloaded,
+			wantInErr: []string{otherDigest},
+		},
+		{
+			name:     "the Digest recorded is installed",
+			recorded: func(pkg *history.Package) { pkg.Asset.Digest = scriptDigest },
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+		},
+		{
+			name:     "a Package recorded without a Digest compares nothing",
+			recorded: func(pkg *history.Package) { pkg.Asset.Digest = "" },
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+		},
+		{
+			name:     "a Package at another Release compares nothing",
+			recorded: func(pkg *history.Package) { pkg.Tag = "v1.0.0" },
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+		},
+		{
+			name:     "a Package installed from another Asset compares nothing",
+			recorded: func(pkg *history.Package) { pkg.Asset.Name = "tool-musl_linux_amd64" },
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t, map[string][]byte{"tool_linux_amd64": []byte(script)})
+			if tt.trusted {
+				f.pipeline.Cooldown.Days = 10
+				f.pipeline.Cooldown.TrustedOwners = []resolve.TrustedOwner{{Host: "github.com", Owner: "cli"}}
+			}
+			pkg := history.Package{
+				ID: "rec1", Owner: "cli", Repo: "tool", Tag: "v2.0.0",
+				Asset:    history.AssetInfo{Name: "tool_linux_amd64", Digest: otherDigest},
+				Binaries: []history.Binary{{Name: "tool_linux_amd64", InstalledAs: "tool", InstallPath: filepath.Join(f.dir, "bin", "tool")}},
+				OS:       "linux", Arch: "amd64",
+			}
+			if tt.recorded != nil {
+				tt.recorded(&pkg)
+			}
+			req := f.request(tt.asset)
+			req.Package, req.Until = &pkg, tt.until
+
+			_, err := f.pipeline.Run(req)
+			if len(tt.wantInErr) == 0 {
+				if err != nil || len(f.history.installs) != 1 {
+					t.Fatalf("Run() error = %v, recorded %v; want the Asset installed", err, f.history.installs)
+				}
+				return
+			}
+			if !errors.Is(err, ErrAssetReplaced) {
+				t.Fatalf("Run() error = %v, want %v", err, ErrAssetReplaced)
+			}
+			for _, want := range tt.wantInErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("Run() error = %q, want it to name %s", err, want)
+				}
+			}
+			if len(f.client.downloads) != 0 || len(f.installer.targets) != 0 || len(f.history.installs) != 0 {
+				t.Errorf("downloaded %v, installed %v, recorded %v; want nothing after the refusal", f.client.downloads, f.installer.targets, f.history.installs)
+			}
+		})
+	}
+}
+
 // upgradeRequest asks to upgrade pkg, recorded at v1.0.0, to a v2.0.0
 // Release with the given Assets.
 func (f *fixture) upgradeRequest(pkg history.Package, assets ...github.Asset) Request {
 	req := f.request(assets...)
-	req.Upgrade = &pkg
+	req.Package, req.Upgrade = &pkg, true
 	req.OS, req.Arch = pkg.OS, pkg.Arch
 	return req
 }
 
+// givenPattern returns pkg with glob as the Asset pattern the user gave for it.
+func givenPattern(pkg history.Package, glob string) history.Package {
+	pkg.AssetPattern = platform.AssetPattern{Glob: glob, Given: true}
+	return pkg
+}
+
 func recordedPackage(asset string, binaries ...history.Binary) history.Package {
 	return history.Package{Owner: "cli", Repo: "tool", Tag: "v1.0.0", Asset: history.AssetInfo{Name: asset}, Binaries: binaries, OS: "linux", Arch: "amd64"}
+}
+
+func TestRunRecordsTheAssetPattern(t *testing.T) {
+	t.Parallel()
+
+	const asset = "tool-v2.0.0-linux-amd64"
+	tests := []struct {
+		name string
+		// pkg is the repository's Package; the zero Package stands for none.
+		pkg history.Package
+		// upgrade makes the run an Upgrade of pkg.
+		upgrade bool
+		given   string
+		want    platform.AssetPattern
+	}{
+		{
+			name: "new install records the pattern derived from its Asset",
+			want: platform.AssetPattern{Glob: "tool-*-linux-amd64"},
+		},
+		{
+			name:  "install records the Asset pattern given for it",
+			given: "TOOL-*-linux-*",
+			want:  platform.AssetPattern{Glob: "TOOL-*-linux-*", Given: true},
+		},
+		{
+			name: "reinstall keeps the Asset pattern given for the Package",
+			pkg:  givenPattern(recordedPackage("tool-v1.0.0-linux-amd64"), "tool-*"),
+			want: platform.AssetPattern{Glob: "tool-*", Given: true},
+		},
+		{
+			name:  "Asset pattern given for the run replaces the Package's",
+			pkg:   givenPattern(recordedPackage("tool-v1.0.0-linux-amd64"), "other-*"),
+			given: "tool-*",
+			want:  platform.AssetPattern{Glob: "tool-*", Given: true},
+		},
+		{
+			name:    "Upgrade records the pattern derived from the new Asset",
+			pkg:     recordedPackage("tool-v1.0.0-linux-amd64"),
+			upgrade: true,
+			want:    platform.AssetPattern{Glob: "tool-*-linux-amd64"},
+		},
+		{
+			name:    "Upgrade whose Asset pattern matched nothing records the one derived from the Asset chosen",
+			pkg:     recordedPackage("tool-v1.0.0-linux-x86_64-gnu"),
+			upgrade: true,
+			want:    platform.AssetPattern{Glob: "tool-*-linux-amd64"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t, map[string][]byte{asset: []byte(script)})
+			req := f.request(github.Asset{Name: asset})
+			if tt.pkg.Repo != "" {
+				pkg := tt.pkg
+				pkg.Binaries = []history.Binary{{Name: pkg.Asset.Name, InstalledAs: "tool", InstallPath: filepath.Join(f.dir, "bin", "tool")}}
+				req.Package = &pkg
+				if tt.upgrade {
+					req = f.upgradeRequest(pkg, github.Asset{Name: asset})
+				}
+			}
+			req.AssetPattern = tt.given
+
+			if _, err := f.pipeline.Run(req); err != nil {
+				t.Fatalf("Run() error: %v", err)
+			}
+			if len(f.history.installs) != 1 || f.history.installs[0].AssetPattern != tt.want {
+				t.Errorf("History told %+v, want the Asset pattern %+v", f.history.installs, tt.want)
+			}
+		})
+	}
 }
 
 func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
@@ -530,11 +1000,11 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 		wantErr      error
 	}{
 		{
-			name:         "recorded Asset name wins over a preferred match",
-			recorded:     recordedPackage("tool-custom", history.Binary{Name: "tool-custom", InstalledAs: "tool", InstallPath: "/opt/tool"}),
+			name:         "Asset pattern given for the Package wins over a preferred match",
+			recorded:     givenPattern(recordedPackage("tool-custom", history.Binary{Name: "tool-custom", InstalledAs: "tool", InstallPath: "/opt/tool"}), "tool-custom"),
 			assets:       map[string]func(*testing.T) []byte{"tool-custom": rawScript, "tool_linux_amd64.tar.gz": archiveWith("tool")},
 			wantAsset:    "tool-custom",
-			wantChoice:   Recorded,
+			wantChoice:   PatternMatch,
 			wantBinaries: []history.Binary{{Name: "tool-custom", InstalledAs: "tool", InstallPath: "/opt/tool"}},
 		},
 		{
@@ -565,7 +1035,7 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 				history.Binary{Name: "gone", InstalledAs: "gone", InstallPath: "/opt/gone"}),
 			assets:     map[string]func(*testing.T) []byte{"tool_linux_amd64.tar.gz": archiveWith("tool")},
 			wantAsset:  "tool_linux_amd64.tar.gz",
-			wantChoice: Recorded,
+			wantChoice: OnlyMatch,
 			wantErr:    ErrRecordedBinaryMissing,
 		},
 	}
@@ -676,12 +1146,15 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 	tests := []struct {
 		name         string
 		archive      []string
+		globs        []string
 		installAs    string
 		choose       func(found []string) []string
 		wantAsked    []string
 		wantBinaries []history.Binary
 		wantErr      error
-		wantNoFetch  bool
+		// wantErrText is part of the error's message.
+		wantErrText string
+		wantNoFetch bool
 	}{
 		{
 			name:         "every Binary when the chooser takes all",
@@ -716,6 +1189,72 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 			wantErr:     ErrInvalidInstallAs,
 			wantNoFetch: true,
 		},
+		{
+			name:         "Binary a glob names, without asking",
+			archive:      []string{"tool", "toolctl"},
+			globs:        []string{"toolctl"},
+			wantBinaries: []history.Binary{{Name: "toolctl", InstalledAs: "toolctl", InstallPath: "bin/toolctl"}},
+		},
+		{
+			name:         "every Binary for the glob *",
+			archive:      []string{"tool", "toolctl"},
+			globs:        []string{"*"},
+			wantBinaries: []history.Binary{{Name: "tool", InstalledAs: "tool", InstallPath: "bin/tool"}, {Name: "toolctl", InstalledAs: "toolctl", InstallPath: "bin/toolctl"}},
+		},
+		{
+			name:         "Binaries several globs name, each once",
+			archive:      []string{"tool", "toolctl", "other"},
+			globs:        []string{"tool", "tool*"},
+			wantBinaries: []history.Binary{{Name: "tool", InstalledAs: "tool", InstallPath: "bin/tool"}, {Name: "toolctl", InstalledAs: "toolctl", InstallPath: "bin/toolctl"}},
+		},
+		{
+			name:         "glob ignores case",
+			archive:      []string{"tool", "ToolCtl"},
+			globs:        []string{"toolctl"},
+			wantBinaries: []history.Binary{{Name: "ToolCtl", InstalledAs: "ToolCtl", InstallPath: "bin/ToolCtl"}},
+		},
+		{
+			name:         "glob matches the file name, whatever its directory",
+			archive:      []string{"tool-v2/tool", "tool-v2/toolctl"},
+			globs:        []string{"tool"},
+			wantBinaries: []history.Binary{{Name: "tool-v2/tool", InstalledAs: "tool", InstallPath: "bin/tool"}},
+		},
+		{
+			name:         "Install-as name for the one Binary a glob names",
+			archive:      []string{"tool", "toolctl"},
+			globs:        []string{"toolctl"},
+			installAs:    "ctl",
+			wantBinaries: []history.Binary{{Name: "toolctl", InstalledAs: "ctl", InstallPath: "bin/ctl"}},
+		},
+		{
+			name:      "Install-as name needs a glob that names exactly one Binary",
+			archive:   []string{"tool", "toolctl"},
+			globs:     []string{"tool*"},
+			installAs: "ctl",
+			wantErr:   ErrInstallAsNeedsOneBinary,
+		},
+		{
+			name:        "malformed glob refused before downloading",
+			archive:     []string{"tool"},
+			globs:       []string{"tool", "tool["},
+			wantErr:     ErrInvalidBinaryGlob,
+			wantErrText: `"tool["`,
+			wantNoFetch: true,
+		},
+		{
+			name:        "empty glob refused before downloading",
+			archive:     []string{"tool"},
+			globs:       []string{""},
+			wantErr:     ErrInvalidBinaryGlob,
+			wantNoFetch: true,
+		},
+		{
+			name:        "glob that matches no Binary fails, naming the Binaries found",
+			archive:     []string{"tool-v2/tool", "tool-v2/toolctl"},
+			globs:       []string{"tool", "toolx"},
+			wantErr:     ErrNoMatchingBinary,
+			wantErrText: `--binary "toolx" in tool_linux_amd64.tar.gz; found: tool, toolctl`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -725,6 +1264,7 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 			f.chooser.binaries = tt.choose
 			req := f.request(github.Asset{Name: "tool_linux_amd64.tar.gz"})
 			req.InstallAs = tt.installAs
+			req.BinaryGlobs = tt.globs
 
 			got, err := f.pipeline.Run(req)
 			var asked []string
@@ -735,8 +1275,8 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 				t.Errorf("chooser asked about %v, want %v", asked, tt.wantAsked)
 			}
 			if tt.wantErr != nil {
-				if !errors.Is(err, tt.wantErr) {
-					t.Fatalf("Run() error = %v, want %v", err, tt.wantErr)
+				if !errors.Is(err, tt.wantErr) || !strings.Contains(err.Error(), tt.wantErrText) {
+					t.Fatalf("Run() error = %v, want %v saying %q", err, tt.wantErr, tt.wantErrText)
 				}
 				if len(f.installer.targets) != 0 || (tt.wantNoFetch && len(f.client.downloads) != 0) {
 					t.Errorf("downloaded %v, installed %v; want nothing installed (downloaded: %v)", f.client.downloads, f.installer.targets, !tt.wantNoFetch)
@@ -757,6 +1297,42 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 	}
 }
 
+// TestRunMatchesBinaryGlobsAgainstARawAsset checks that a raw Asset, which is
+// its own one Binary, is chosen by a glob only when the glob matches its name.
+func TestRunMatchesBinaryGlobsAgainstARawAsset(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		globs   []string
+		wantErr error
+	}{
+		{name: "glob that matches the Asset's name", globs: []string{"tool*"}},
+		{name: "glob that matches another name", globs: []string{"tool"}, wantErr: ErrNoMatchingBinary},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t, map[string][]byte{"tool_linux_amd64": []byte(script)})
+			req := f.request(github.Asset{Name: "tool_linux_amd64"})
+			req.BinaryGlobs = tt.globs
+
+			got, err := f.pipeline.Run(req)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Run() error = %v, want %v", err, tt.wantErr)
+			}
+			want := []string{filepath.Join(f.dir, "bin", "tool")}
+			if tt.wantErr != nil {
+				want = nil
+			}
+			if !slices.Equal(f.installer.targets, want) || !slices.Equal(binaryPaths(got.Binaries), want) {
+				t.Errorf("installed %v, Run() Binaries %+v; want %v", f.installer.targets, got.Binaries, want)
+			}
+		})
+	}
+}
+
 func binaryPaths(bins []history.Binary) []string {
 	var paths []string
 	for _, b := range bins {
@@ -768,10 +1344,10 @@ func binaryPaths(bins []history.Binary) []string {
 func TestRunRefusesNonExecutableRawAsset(t *testing.T) {
 	t.Parallel()
 
-	zstd := string([]byte{0x28, 0xb5, 0x2f, 0xfd, 0, 0})
-	f := newFixture(t, map[string][]byte{"tool_linux_amd64.zst": []byte(zstd)})
+	sevenZip := []byte{'7', 'z', 0xbc, 0xaf, 0x27, 0x1c, 0, 4}
+	f := newFixture(t, map[string][]byte{"tool_linux_amd64.7z": sevenZip})
 
-	got, err := f.pipeline.Run(f.request(github.Asset{Name: "tool_linux_amd64.zst"}))
+	got, err := f.pipeline.Run(f.request(github.Asset{Name: "tool_linux_amd64.7z"}))
 	if !errors.Is(err, ErrNotExecutable) {
 		t.Fatalf("Run() error = %v, want the not-executable refusal", err)
 	}

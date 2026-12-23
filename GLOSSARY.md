@@ -14,6 +14,10 @@ _Avoid_: Version, build
 One downloadable file attached to a Release: either an archive or a bare binary.
 _Avoid_: Download, payload, artifact
 
+**Asset pattern**:
+A glob that names the kind of **Asset** a **Package** installs from, such as `bat-*-x86_64-unknown-linux-gnu.tar.gz`. The user gives it, or getRelease derives it from the Asset it chose by replacing the version with a wildcard.
+_Avoid_: Asset filter, asset template, selector
+
 **Release resolution**:
 Choosing which Release of a repository to install: the latest, a requested tag, or the newest one the Pin level allows, after the Cooldown has had its say (which may substitute a Fallback release).
 _Avoid_: Release selection, version resolution
@@ -31,6 +35,10 @@ _Avoid_: Previous release, older release
 **Trusted owner**:
 A GitHub owner on a specific Host whose Releases skip the Cooldown.
 _Avoid_: Allowlisted owner, exempt owner
+
+**Digest**:
+The SHA-256 of an **Asset**'s bytes, as GitHub reports it for that Asset. **History** keeps the Digest of the Asset each **Package** was installed from.
+_Avoid_: Checksum (a value read from a file in the Release), hash, fingerprint
 
 ### Installed software
 

@@ -11,6 +11,8 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/pipeline"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
@@ -69,7 +71,7 @@ func TestInstall(t *testing.T) {
 				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{archive}})
 			},
 			ref:     toolRef,
-			opts:    InstallOptions{DownloadOnly: true, InstallAs: "ignored when nothing is installed/"},
+			opts:    InstallOptions{DownloadOnly: true, InstallAs: "ignored when nothing is installed/", BinaryGlobs: []string{"ignored when nothing is installed["}},
 			want:    Downloaded,
 			wantTag: "v2.0.0",
 			check: func(t *testing.T, f *fixture, got Outcome) {
@@ -118,6 +120,47 @@ func TestInstall(t *testing.T) {
 				}
 				if got.DownloadRemoved || !exists(got.DownloadPath) || !exists(got.ExtractDir) {
 					t.Errorf("Outcome download removed %v, want %q and %q kept", got.DownloadRemoved, got.DownloadPath, got.ExtractDir)
+				}
+			},
+		},
+		{
+			name: "Binaries a glob names installed without asking",
+			setup: func(f *fixture) {
+				f.github.content[archive.Name] = tarGz(f.t, "tool-v2/tool", "tool-v2/toolctl")
+				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{archive}})
+			},
+			ref:          toolRef,
+			opts:         InstallOptions{BinaryGlobs: []string{"*ctl"}},
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				want := []history.Binary{{Name: "tool-v2/toolctl", InstalledAs: "toolctl", InstallPath: filepath.Join(f.binDir, "toolctl")}}
+				if !slices.Equal(got.Binaries, want) || len(f.prompts.asked) != 0 {
+					t.Errorf("Outcome Binaries = %+v after prompts %v, want %+v without asking", got.Binaries, f.prompts.asked, want)
+				}
+			},
+		},
+		{
+			name: "Mac with Apple silicon takes an Asset built for amd64 under Rosetta 2",
+			setup: func(f *fixture) {
+				f.cfg.OS, f.cfg.Arch, f.rosetta = "darwin", "arm64", true
+				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_darwin_amd64"}}})
+			},
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				if e, _ := f.event(EventAsset); !got.Rosetta || !e.Rosetta {
+					t.Errorf("Outcome Rosetta = %v, Asset event Rosetta = %v; want both to say the Asset runs under Rosetta 2", got.Rosetta, e.Rosetta)
+				}
+				want := []history.Binary{{Name: "tool_darwin_amd64", InstalledAs: "tool", InstallPath: filepath.Join(f.binDir, "tool")}}
+				if !slices.Equal(got.Binaries, want) {
+					t.Errorf("Outcome Binaries = %+v, want %+v", got.Binaries, want)
+				}
+				if pkg := f.recorded()[0]; pkg.OS != "darwin" || pkg.Arch != "arm64" {
+					t.Errorf("recorded platform %s/%s, want the Mac's own, darwin/arm64", pkg.OS, pkg.Arch)
 				}
 			},
 		},
@@ -328,6 +371,48 @@ func TestInstall(t *testing.T) {
 			},
 		},
 		{
+			name: "reinstall of the Release recorded, whose Asset GitHub now reports another Digest for, fails",
+			setup: func(f *fixture) {
+				f.installed(seed{owner: "cli", repo: "tool", tag: "v2.0.0", digest: otherDigest})
+				rel := release("tool", "v2.0.0", 30)
+				rel.Assets[0].Digest = scriptDigest
+				f.serve("cli/tool", rel)
+			},
+			ref:          toolRef,
+			want:         Failed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				if !errors.Is(got.Err, pipeline.ErrAssetReplaced) || got.Asset == nil {
+					t.Errorf("Outcome Err = %v (Asset %+v), want the chosen Asset refused as replaced", got.Err, got.Asset)
+				}
+				if slices.Contains(f.github.calls, "download tool_linux_amd64") {
+					t.Errorf("GitHub calls = %v, want nothing downloaded", f.github.calls)
+				}
+				if pkg := f.recorded()[0]; pkg.Asset.Digest != otherDigest || !pkg.UpdatedAt.Equal(firstInstall) {
+					t.Errorf("recorded Package = %+v, want it left as the Install recorded it", pkg)
+				}
+			},
+		},
+		{
+			name: "reinstall of the Release recorded, with the Digest recorded",
+			setup: func(f *fixture) {
+				f.installed(seed{owner: "cli", repo: "tool", tag: "v2.0.0", digest: scriptDigest})
+				rel := release("tool", "v2.0.0", 30)
+				rel.Assets[0].Digest = scriptDigest
+				f.serve("cli/tool", rel)
+			},
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, _ Outcome) {
+				if pkg := f.recorded()[0]; pkg.Asset.Digest != scriptDigest || !pkg.UpdatedAt.Equal(testNow) {
+					t.Errorf("recorded Package = %+v, want it installed again with its Digest", pkg)
+				}
+			},
+		},
+		{
 			name: "GitHub failure",
 			setup: func(f *fixture) {
 				f.github.failing["cli/tool"] = errors.New("boom")
@@ -347,6 +432,71 @@ func TestInstall(t *testing.T) {
 			check: func(t *testing.T, f *fixture, got Outcome) {
 				if got.Err == nil || !strings.Contains(got.Err.Error(), "unsupported GitHub host") || len(f.github.calls) != 0 {
 					t.Errorf("Outcome Err = %v after calls %v, want the Host refused before any request", got.Err, f.github.calls)
+				}
+			},
+		},
+		{
+			name: "given Asset pattern picks an Asset that names no platform",
+			setup: func(f *fixture) {
+				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_linux_amd64"}, {Name: "tool-static"}}})
+			},
+			ref:          toolRef,
+			opts:         InstallOptions{AssetPattern: "tool-STATIC"},
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				want := platform.AssetPattern{Glob: "tool-STATIC", Given: true}
+				if got.Asset == nil || got.Asset.Name != "tool-static" || f.recorded()[0].AssetPattern != want {
+					t.Errorf("Outcome Asset = %+v, recorded Asset pattern %+v; want tool-static and %+v", got.Asset, f.recorded()[0].AssetPattern, want)
+				}
+			},
+		},
+		{
+			name: "reinstall chooses by the Asset pattern given for the Package",
+			setup: func(f *fixture) {
+				f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0", asset: "tool-v1-static", pattern: platform.AssetPattern{Glob: "tool-*-static", Given: true}})
+				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_linux_amd64"}, {Name: "tool-v2-static"}}})
+			},
+			ref:          toolRef,
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				want := platform.AssetPattern{Glob: "tool-*-static", Given: true}
+				if got.Asset == nil || got.Asset.Name != "tool-v2-static" || f.recorded()[0].AssetPattern != want {
+					t.Errorf("Outcome Asset = %+v, recorded Asset pattern %+v; want tool-v2-static and %+v kept", got.Asset, f.recorded()[0].AssetPattern, want)
+				}
+			},
+		},
+		{
+			name: "Asset pattern given for a reinstall replaces the Package's",
+			setup: func(f *fixture) {
+				f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0", asset: "tool-v1-static", pattern: platform.AssetPattern{Glob: "tool-*-static", Given: true}})
+				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_linux_amd64"}, {Name: "tool-v2-static"}}})
+			},
+			ref:          toolRef,
+			opts:         InstallOptions{AssetPattern: "tool_linux_*"},
+			want:         Installed,
+			wantTag:      "v2.0.0",
+			wantRecorded: []string{"v2.0.0"},
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				want := platform.AssetPattern{Glob: "tool_linux_*", Given: true}
+				if got.Asset == nil || got.Asset.Name != "tool_linux_amd64" || f.recorded()[0].AssetPattern != want {
+					t.Errorf("Outcome Asset = %+v, recorded Asset pattern %+v; want tool_linux_amd64 and %+v", got.Asset, f.recorded()[0].AssetPattern, want)
+				}
+			},
+		},
+		{
+			name:    "given Asset pattern that matches nothing fails",
+			ref:     toolRef,
+			opts:    InstallOptions{AssetPattern: "*-musl"},
+			want:    Failed,
+			wantTag: "v2.0.0",
+			check: func(t *testing.T, f *fixture, got Outcome) {
+				want := `no matching assets for --asset "*-musl" in release v2.0.0; available: tool_linux_amd64`
+				if got.Err == nil || got.Err.Error() != want || exists(f.cfg.DownloadDir) {
+					t.Errorf("Outcome Err = %v, want %q before downloading", got.Err, want)
 				}
 			},
 		},
@@ -696,6 +846,107 @@ func TestInstallStopsOnACancelledPrompt(t *testing.T) {
 	}
 }
 
+func TestInstallAll(t *testing.T) {
+	t.Parallel()
+
+	// want is one expected Outcome.
+	type want struct {
+		label string
+		kind  Kind
+		to    string
+		err   string
+	}
+	f := newFixture(t)
+	f.serve("cli/tool", release("tool", "v2.0.0", 30), release("tool", "v1.0.0", 90))
+	f.serve("cli/other", release("other", "v3.0.0", 30))
+	f.github.failing["cli/failing"] = errors.New("boom")
+
+	outcomes, err := f.manager().InstallAll([]github.RepoRef{
+		{Host: "github.com", Owner: "cli", Repo: "tool", Tag: "v1.0.0"},
+		{Host: "github.com", Owner: "cli", Repo: "failing"},
+		{Host: "github.com", Owner: "cli", Repo: "other"},
+	}, InstallOptions{})
+	if err != nil {
+		t.Fatalf("InstallAll() error: %v", err)
+	}
+
+	var got []want
+	for _, o := range outcomes {
+		w := want{label: o.Label(), kind: o.Kind, to: tagOf(o.Release)}
+		if o.Err != nil {
+			w.err = o.Err.Error()
+		}
+		got = append(got, w)
+	}
+	wantOutcomes := []want{
+		{label: "cli/tool", kind: Installed, to: "v1.0.0"},
+		{label: "cli/failing", kind: Failed, err: "boom"},
+		{label: "cli/other", kind: Installed, to: "v3.0.0"},
+	}
+	if !slices.Equal(got, wantOutcomes) {
+		t.Fatalf("InstallAll() Outcomes =\n%+v\nwant\n%+v", got, wantOutcomes)
+	}
+	var recorded []string
+	for _, pkg := range f.recorded() {
+		recorded = append(recorded, pkg.Label()+"@"+pkg.Tag)
+	}
+	if want := []string{"cli/tool@v1.0.0", "cli/other@v3.0.0"}; !slices.Equal(recorded, want) {
+		t.Errorf("History holds %v, want %v", recorded, want)
+	}
+
+	// Each repository is announced and finished before the next starts.
+	var reported []string
+	for _, e := range f.events {
+		switch e.Kind {
+		case EventStarted:
+			reported = append(reported, "started "+e.Label())
+		case EventFinished:
+			reported = append(reported, fmt.Sprintf("finished %s %s", e.Outcome.Label(), e.Outcome.Kind))
+		}
+	}
+	wantReported := []string{
+		"started cli/tool", "finished cli/tool installed",
+		"started cli/failing", "finished cli/failing failed",
+		"started cli/other", "finished cli/other installed",
+	}
+	if !slices.Equal(reported, wantReported) {
+		t.Errorf("events =\n%v\nwant\n%v", reported, wantReported)
+	}
+}
+
+func TestInstallAllStopsOnACancelledPrompt(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	f.serve("cli/first", release("first", "v2.0.0", 30))
+	for _, repo := range []string{"second", "third"} {
+		// Two equally good Assets force a prompt.
+		f.serve("cli/"+repo, github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{
+			{Name: repo + "_linux_amd64.tar.gz"},
+			{Name: repo + "-extended_linux_amd64.tar.gz"},
+		}})
+	}
+	f.prompts.err = selector.ErrCancelled
+
+	var refs []github.RepoRef
+	for _, repo := range []string{"first", "second", "third"} {
+		refs = append(refs, github.RepoRef{Host: "github.com", Owner: "cli", Repo: repo})
+	}
+	outcomes, err := f.manager().InstallAll(refs, InstallOptions{})
+	if !errors.Is(err, selector.ErrCancelled) {
+		t.Fatalf("InstallAll() error = %v, want selector.ErrCancelled", err)
+	}
+	if len(outcomes) != 1 || outcomes[0].Label() != "cli/first" || outcomes[0].Kind != Installed {
+		t.Errorf("InstallAll() Outcomes = %+v, want only cli/first, installed before the prompt", outcomes)
+	}
+	if want := []string{"latest cli/first", "download first_linux_amd64", "latest cli/second"}; !slices.Equal(f.github.calls, want) {
+		t.Errorf("GitHub calls = %v, want %v: nothing after the cancelled prompt", f.github.calls, want)
+	}
+	if recorded := f.recorded(); len(recorded) != 1 || recorded[0].Label() != "cli/first" {
+		t.Errorf("History = %+v, want only cli/first", recorded)
+	}
+}
+
 func TestInstallReportsEachStepAsItHappens(t *testing.T) {
 	t.Parallel()
 
@@ -728,7 +979,9 @@ func TestInstallReportsEachStepAsItHappens(t *testing.T) {
 			return e.Asset.Name == archive.Name && e.Asset.Size == 2048 && e.AssetChoice == OnlyMatch
 		}},
 		{EventDownloading, func(e Event) bool { return e.Asset.Name == archive.Name }},
-		{EventDownloaded, func(e Event) bool { return e.Path == got.DownloadPath && e.Size == got.DownloadSize && e.Size > 0 }},
+		{EventDownloaded, func(e Event) bool {
+			return e.Asset == archive && e.Path == got.DownloadPath && e.Size == got.DownloadSize && e.Size > 0
+		}},
 		{EventExtracted, func(e Event) bool { return e.Path == filepath.Join(workDir, "extracted") }},
 		{EventInstalling, func(e Event) bool {
 			return e.Binary == history.Binary{Name: "tool", InstalledAs: "tool", InstallPath: filepath.Join(f.binDir, "tool")}

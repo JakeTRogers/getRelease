@@ -3,6 +3,7 @@ package packages
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"errors"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 // testNow is what the one injected clock reads in every test.
@@ -25,6 +27,13 @@ var testNow = time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
 var firstInstall = time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)
 
 const script = "#!/bin/sh\nexit 0\n"
+
+// scriptDigest is the Digest of script, and otherDigest one that no content
+// in these tests has.
+const (
+	scriptDigest = "sha256:306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb"
+	otherDigest  = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+)
 
 func clock() time.Time { return testNow }
 
@@ -166,9 +175,10 @@ type fixture struct {
 	prompts     *fakePrompts
 	history     *history.History
 	historyPath string
-	// cfg is the Config the Manager is built with; change it before the
-	// first call to manager.
-	cfg Config
+	// cfg is the Config the Manager is built with, and rosetta whether
+	// Rosetta 2 is installed; change them before the first call to manager.
+	cfg     Config
+	rosetta bool
 	// binDir is the Install directory.
 	binDir string
 	// path holds the directories on PATH, first to last: the Install
@@ -211,6 +221,7 @@ func (f *fixture) manager() *Manager {
 		Prompts:   f.prompts,
 		Installer: copyInstaller{},
 		Path:      lookuptest.Path(f.path...),
+		System:    platform.System{Rosetta: f.rosetta},
 		History:   f.history,
 		Now:       clock,
 		Config:    f.cfg,
@@ -241,11 +252,18 @@ type seed struct {
 	missing bool
 	// installPath overrides where the Binary is recorded.
 	installPath string
+	// digest is the Digest recorded for the Asset; empty means none.
+	digest string
+	// asset names the raw Asset the Package was installed from; empty names
+	// it after its repo.
+	asset string
+	// pattern is the Asset pattern recorded for the Package; the zero value
+	// records none, as History did before Asset patterns.
+	pattern platform.AssetPattern
 }
 
-// installed records s in History as installed from the raw Asset named after
-// its repo, with its Binary on disk in the Install directory, and returns
-// the Package.
+// installed records s in History as installed from its raw Asset, with its
+// Binary on disk in the Install directory, and returns the Package.
 func (f *fixture) installed(s seed) history.Package {
 	f.t.Helper()
 	path := s.installPath
@@ -266,16 +284,17 @@ func (f *fixture) installed(s seed) history.Package {
 	if err != nil {
 		f.t.Fatalf("open History: %v", err)
 	}
-	asset := s.repo + "_linux_amd64"
+	asset := cmp.Or(s.asset, s.repo+"_linux_amd64")
 	recorded, err := h.RecordInstall(history.Install{
-		Host:     s.host,
-		Owner:    s.owner,
-		Repo:     s.repo,
-		Tag:      s.tag,
-		Asset:    history.AssetInfo{Name: asset, URL: "https://example.invalid/" + s.tag + "/" + asset},
-		Binaries: []history.Binary{{Name: asset, InstalledAs: s.repo, InstallPath: path}},
-		OS:       "linux",
-		Arch:     "amd64",
+		Host:         s.host,
+		Owner:        s.owner,
+		Repo:         s.repo,
+		Tag:          s.tag,
+		Asset:        history.AssetInfo{Name: asset, URL: "https://example.invalid/" + s.tag + "/" + asset, Digest: s.digest},
+		AssetPattern: s.pattern,
+		Binaries:     []history.Binary{{Name: asset, InstalledAs: s.repo, InstallPath: path}},
+		OS:           "linux",
+		Arch:         "amd64",
 	})
 	if err != nil {
 		f.t.Fatalf("seed History: %v", err)

@@ -12,6 +12,18 @@ type Info struct {
 	Arch string
 }
 
+// System is what getRelease finds out about the machine it runs on, besides
+// the operating system and architecture, which config may override and an
+// Upgrade takes from its Package.
+type System struct {
+	// Libc is the C library that Binaries run with. On Linux with musl, an
+	// Asset built for glibc is never chosen.
+	Libc Libc
+	// Rosetta is set when Rosetta 2 is installed, so that a Mac with Apple
+	// silicon takes an Asset built for amd64 when no other Asset matches it.
+	Rosetta bool
+}
+
 // Detect returns the current platform's OS and architecture.
 func Detect() Info {
 	return Info{
@@ -74,6 +86,10 @@ func OSKeywords(os string) []string {
 		return []string{os}
 	}
 }
+
+// universalKeywords name a universal Asset for macOS, built for every
+// architecture: goreleaser says "all", others "universal" or "universal2".
+var universalKeywords = []string{"all", "universal", "universal2"}
 
 // ArchKeywords returns the set of asset-name keywords that match the given
 // architecture, which may be any name NormalizeArch accepts.

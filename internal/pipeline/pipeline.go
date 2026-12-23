@@ -1,11 +1,13 @@
 // Package pipeline is the install pipeline that install and upgrade share.
-// Run chooses the Asset, checks it against the Cooldown, downloads it into a
-// work directory, extracts it, finds its Binaries, installs them, records
-// the install in History and removes the download. Install and upgrade
-// differ only in how the Binaries are chosen: a new install asks, or uses
-// the Install-as name it was given; an upgrade replaces the Binaries recorded
-// for its Package. Run writes no output: it reports each step to Progress as
-// it happens, and returns a Result.
+// Run chooses the Asset, checks it against the Digest History recorded for it
+// and against the Cooldown, downloads it into a work directory, checks the
+// download against the Asset's Digest, extracts it, finds its Binaries,
+// installs them, records the install in History and removes the download.
+// Install and upgrade differ only in how the Binaries are chosen: a new
+// install takes those its globs match, or asks, and uses the Install-as name
+// it was given; an upgrade replaces the Binaries recorded for its Package.
+// Run writes no output: it reports each step to Progress as it happens, and
+// returns a Result.
 package pipeline
 
 import (
@@ -36,12 +38,27 @@ var (
 	// ErrInvalidInstallAs: the requested Install-as name is not a safe
 	// basename.
 	ErrInvalidInstallAs = errors.New("invalid --install-as value")
+	// ErrInvalidAssetPattern: the given Asset pattern is not a well-formed
+	// glob.
+	ErrInvalidAssetPattern = errors.New("invalid --asset value")
 	// ErrInstallAsNeedsOneBinary: an Install-as name was given but more
 	// than one Binary was chosen.
 	ErrInstallAsNeedsOneBinary = errors.New("--install-as requires exactly one binary to install")
+	// ErrInvalidBinaryGlob: a Binary glob is empty or malformed.
+	ErrInvalidBinaryGlob = errors.New("invalid --binary glob")
+	// ErrNoMatchingBinary: a Binary glob matches no Binary in the Asset.
+	ErrNoMatchingBinary = errors.New("no matching binaries")
 	// ErrRecordedBinaryMissing: the new Release has no file for a Binary
 	// recorded for the Package being upgraded.
 	ErrRecordedBinaryMissing = errors.New("missing recorded binaries")
+	// ErrDigestMismatch: the download does not have the Digest GitHub
+	// reports for its Asset. The download is kept.
+	ErrDigestMismatch = errors.New("does not match its Digest")
+	// ErrAssetReplaced: GitHub no longer reports the Digest History recorded
+	// for the Asset the Package was installed from, so the file was replaced
+	// after the Install. Unlike the Cooldown, neither a Cooldown of 0 nor a
+	// Trusted owner skips it.
+	ErrAssetReplaced = errors.New("was replaced after it was installed")
 )
 
 // Client downloads Assets from the Package's Host.
@@ -84,8 +101,11 @@ type Pipeline struct {
 	InstallDir string
 	// Formats are the archive formats to prefer, most preferred first.
 	Formats []string
-	// ExcludePatterns are glob patterns of Asset names never to choose.
+	// ExcludePatterns are glob patterns of Asset names never to choose, unless
+	// the user gives an Asset pattern that names one.
 	ExcludePatterns []string
+	// System is what is known of the machine the Binaries run on.
+	System platform.System
 	// KeepDownloads keeps the work directory after a successful install.
 	KeepDownloads bool
 	// AutoExtract extracts an archive Asset when Until is Downloaded.
@@ -101,11 +121,12 @@ type Pipeline struct {
 type StepKind int
 
 const (
-	// StepAsset: the Asset is chosen (Asset, AssetChoice).
+	// StepAsset: the Asset is chosen (Asset, AssetChoice, Rosetta).
 	StepAsset StepKind = iota + 1
 	// StepDownloading: the download of Asset is about to start.
 	StepDownloading
-	// StepDownloaded: the Asset is downloaded to Path, Size bytes.
+	// StepDownloaded: the Asset is downloaded to Path, Size bytes, and is
+	// checked against its Digest next, unless Unchecked.
 	StepDownloaded
 	// StepExtracted: the Asset is extracted into Path.
 	StepExtracted
@@ -120,9 +141,18 @@ type Step struct {
 	Kind        StepKind
 	Asset       github.Asset
 	AssetChoice AssetChoice
-	Path        string
-	Size        int64
-	Binary      history.Binary
+	// Rosetta is set when Asset is built for amd64 and runs under Rosetta 2
+	// on a Mac with Apple silicon.
+	Rosetta bool
+	// AssetPattern is the glob of the Asset pattern that chose Asset, when
+	// AssetChoice is PatternMatch.
+	AssetPattern string
+	// Unchecked is set when GitHub reports no Digest for Asset, so that its
+	// download is not checked against one.
+	Unchecked bool
+	Path      string
+	Size      int64
+	Binary    history.Binary
 }
 
 // Until is the last step Run takes.
@@ -151,15 +181,32 @@ type Request struct {
 	// OS and Arch are the platform the Asset must match.
 	OS   string
 	Arch string
-	// Upgrade is the Package being upgraded, or nil for a new install. Its
-	// recorded Asset name is chosen first when the Release still has it, and
-	// its recorded Binaries are replaced in place.
-	Upgrade *history.Package
+	// Package is the repository's Package in History, or nil when it has
+	// none. Its Asset pattern settles a tie among the Assets that match the
+	// platform best, unless AssetPattern is given. When Release is the one it
+	// is at and the Asset chosen has the name it recorded, GitHub must still
+	// report the Digest it recorded.
+	Package *history.Package
+	// Upgrade makes the run an Upgrade of Package, whose recorded Binaries
+	// are replaced in place, rather than a new install. It needs Package.
+	Upgrade bool
+	// AssetPattern is a glob the user gave to name the Asset. It stands in
+	// for the platform match, and the Package records it as its Asset
+	// pattern. Empty chooses by the platform and the Asset pattern of
+	// Package; a Package without a given one then records the pattern
+	// derived from the Asset chosen.
+	AssetPattern string
 	// InstallAs is the Install-as name for the one Binary a new install
 	// puts on disk; empty derives each name from its Binary. It is ignored
 	// unless Until is Installed.
 	InstallAs string
-	Until     Until
+	// BinaryGlobs choose, without asking, which Binaries a new install puts
+	// on disk: those whose file name in the Asset one of the globs matches,
+	// ignoring case. Run fails when a glob matches none. Empty asks the
+	// Chooser when there are several. It is ignored unless Until is
+	// Installed.
+	BinaryGlobs []string
+	Until       Until
 }
 
 // AssetChoice says how Run chose the Asset.
@@ -170,8 +217,9 @@ const (
 	OnlyMatch AssetChoice = iota + 1
 	// Preferred: several matched and one ranked above the others.
 	Preferred
-	// Recorded: the Asset the Package was last installed from.
-	Recorded
+	// PatternMatch: the Asset pattern chose this Asset: a given one matched
+	// it alone, or a derived one settled a tie for it.
+	PatternMatch
 	// Prompted: the Chooser picked among equally good matches.
 	Prompted
 )
@@ -181,6 +229,13 @@ const (
 type Result struct {
 	Asset       github.Asset
 	AssetChoice AssetChoice
+	// Rosetta reports that Asset is built for amd64 and runs under Rosetta 2
+	// on a Mac with Apple silicon, which had no other Asset to take.
+	Rosetta bool
+	// UnmatchedPattern is the glob of the Package's derived Asset pattern
+	// when it does not match Asset; empty otherwise. An Install records the
+	// pattern derived from Asset in its place.
+	UnmatchedPattern string
 	// WorkDir is the directory the Asset was downloaded into.
 	WorkDir      string
 	DownloadPath string
@@ -198,9 +253,9 @@ type Result struct {
 // Run installs req's Package from req.Release, stopping after req.Until.
 func (p Pipeline) Run(req Request) (Result, error) {
 	var result Result
-	if req.Upgrade != nil {
+	if req.Upgrade {
 		// History is a plain file, so what it records is not trusted.
-		for _, bin := range req.Upgrade.Binaries {
+		for _, bin := range req.Package.Binaries {
 			if err := bin.CheckInstallPath(); err != nil {
 				return result, err
 			}
@@ -213,13 +268,31 @@ func (p Pipeline) Run(req Request) (Result, error) {
 		}
 		req.InstallAs = name
 	}
+	if req.Until == Installed {
+		if err := checkBinaryGlobs(req.BinaryGlobs); err != nil {
+			return result, err
+		}
+	}
+	pattern := req.assetPattern()
+	if pattern.Given {
+		if err := platform.CheckGlob(pattern.Glob); err != nil {
+			return result, fmt.Errorf("%w %q: %w", ErrInvalidAssetPattern, pattern.Glob, err)
+		}
+	}
 
-	asset, choice, err := p.chooseAsset(req)
+	c, err := p.chooseAsset(req, pattern)
 	if err != nil {
 		return result, err
 	}
-	result.Asset, result.AssetChoice = asset, choice
-	p.report(Step{Kind: StepAsset, Asset: asset, AssetChoice: choice})
+	asset := c.asset
+	result.Asset, result.AssetChoice, result.Rosetta = asset, c.choice, c.rosetta
+	if !pattern.Given && pattern.Glob != "" && !platform.MatchesGlob(asset.Name, pattern.Glob) {
+		result.UnmatchedPattern = pattern.Glob
+	}
+	p.report(Step{Kind: StepAsset, Asset: asset, AssetChoice: c.choice, AssetPattern: c.pattern, Rosetta: result.Rosetta})
+	if err := checkRecordedDigest(req.Package, req.Release, asset); err != nil {
+		return result, err
+	}
 	if err := p.Cooldown.CheckAsset(req.Host, req.Owner, req.Release, asset); err != nil {
 		return result, err
 	}
@@ -241,8 +314,8 @@ func (p Pipeline) Run(req Request) (Result, error) {
 		return result, err
 	}
 	var placements []placement
-	if req.Upgrade != nil {
-		placements, err = mapRecorded(*req.Upgrade, req.Release, asset, s, found)
+	if req.Upgrade {
+		placements, err = mapRecorded(*req.Package, req.Release, asset, s, found)
 	} else {
 		placements, err = p.chooseNew(req, asset, s, found)
 	}
@@ -251,7 +324,7 @@ func (p Pipeline) Run(req Request) (Result, error) {
 	}
 
 	installer := p.Installer
-	if req.Upgrade != nil {
+	if req.Upgrade {
 		installer = install.ForInstalled(installer)
 	}
 	for _, pl := range placements {
@@ -262,7 +335,7 @@ func (p Pipeline) Run(req Request) (Result, error) {
 		result.Binaries = append(result.Binaries, pl.binary)
 	}
 
-	if err := p.record(req, asset, &result); err != nil {
+	if err := p.record(req, pattern, asset, &result); err != nil {
 		return result, err
 	}
 	if !p.KeepDownloads {
@@ -289,51 +362,111 @@ func (p Pipeline) now() time.Time {
 	return p.Now()
 }
 
-// chooseAsset chooses the Asset to download from req.Release, asking the
-// Chooser when several match equally well.
-func (p Pipeline) chooseAsset(req Request) (github.Asset, AssetChoice, error) {
-	var recordedName string
-	if req.Upgrade != nil {
-		recordedName = req.Upgrade.Asset.Name
-	}
-	prefs := platform.Prefs{OS: req.OS, Arch: req.Arch, Formats: p.Formats, ExcludePatterns: p.ExcludePatterns}
-	best, candidates := platform.ChooseAsset(req.Release.Assets, prefs, recordedName)
+// assetPattern returns the Asset pattern of req: the glob the user gave, or
+// else that of the Package. A Package recorded before Asset
+// patterns derives its own from the Asset and tag History recorded. Without
+// either there is none.
+func (req Request) assetPattern() platform.AssetPattern {
+	pkg := req.Package
 	switch {
-	case best != nil && candidates == nil:
-		return *best, Recorded, nil
-	case best != nil && len(candidates) == 1:
-		return *best, OnlyMatch, nil
-	case best != nil:
-		return *best, Preferred, nil
-	case len(candidates) == 0:
-		names := make([]string, len(req.Release.Assets))
-		for i, a := range req.Release.Assets {
-			names[i] = a.Name
-		}
-		return github.Asset{}, 0, fmt.Errorf("%w for %s/%s in release %s; available: %s", ErrNoMatchingAsset, req.OS, req.Arch, req.Release.TagName, strings.Join(names, ", "))
+	case req.AssetPattern != "":
+		return platform.AssetPattern{Glob: req.AssetPattern, Given: true}
+	case pkg == nil:
+		return platform.AssetPattern{}
+	case pkg.AssetPattern.Glob != "":
+		return pkg.AssetPattern
+	case pkg.Asset.Name != "":
+		return platform.AssetPattern{Glob: platform.DeriveAssetPattern(pkg.Asset.Name, pkg.Tag)}
+	default:
+		return platform.AssetPattern{}
 	}
-	i, err := p.Chooser.Asset(history.PackageLabel(req.Host, req.Owner, req.Repo), candidates)
-	if err != nil {
-		return github.Asset{}, 0, fmt.Errorf("choosing asset: %w", err)
-	}
-	if i < 0 || i >= len(candidates) {
-		return github.Asset{}, 0, fmt.Errorf("choosing asset: choice %d out of range", i)
-	}
-	return candidates[i], Prompted, nil
 }
 
-// record records the Install in History. A failure leaves the work
-// directory in place, since the installed Binaries are not tracked.
-func (p Pipeline) record(req Request, asset github.Asset, result *Result) error {
+// chosen is the Asset chooseAsset chose, and how.
+type chosen struct {
+	asset  github.Asset
+	choice AssetChoice
+	// pattern is the glob of the Asset pattern that chose the Asset, when
+	// choice is PatternMatch.
+	pattern string
+	// rosetta reports that the Asset is built for amd64, the last resort of a
+	// Mac with Apple silicon, which runs it under Rosetta 2. An Asset that a
+	// given Asset pattern names is the user's choice, not a last resort,
+	// whatever it is built for.
+	rosetta bool
+}
+
+// chooseAsset chooses the Asset to download from req.Release by the platform
+// and pattern, the Asset pattern of req, asking the Chooser when several
+// match equally well.
+func (p Pipeline) chooseAsset(req Request, pattern platform.AssetPattern) (chosen, error) {
+	prefs := platform.Prefs{
+		OS:              req.OS,
+		Arch:            req.Arch,
+		System:          p.System,
+		Formats:         p.Formats,
+		ExcludePatterns: p.ExcludePatterns,
+		Pattern:         pattern,
+	}
+	choice := platform.ChooseAsset(req.Release.Assets, req.Release.TagName, prefs)
+	c := chosen{rosetta: choice.Rosetta}
+	switch candidates := choice.Candidates; {
+	case choice.Best != nil && choice.ByPattern:
+		c.asset, c.choice, c.pattern = *choice.Best, PatternMatch, pattern.Glob
+		return c, nil
+	case choice.Best != nil && len(candidates) == 1:
+		c.asset, c.choice = *choice.Best, OnlyMatch
+		return c, nil
+	case choice.Best != nil:
+		c.asset, c.choice = *choice.Best, Preferred
+		return c, nil
+	case len(candidates) == 0:
+		return chosen{}, noMatchingAsset(req, pattern, prefs)
+	}
+	i, err := p.Chooser.Asset(history.PackageLabel(req.Host, req.Owner, req.Repo), choice.Candidates)
+	if err != nil {
+		return chosen{}, fmt.Errorf("choosing asset: %w", err)
+	}
+	if i < 0 || i >= len(choice.Candidates) {
+		return chosen{}, fmt.Errorf("choosing asset: choice %d out of range", i)
+	}
+	c.asset, c.choice = choice.Candidates[i], Prompted
+	return c, nil
+}
+
+// noMatchingAsset returns the error for a Release with no Asset to choose
+// for req: none that the given Asset pattern matches, or none for the
+// platform prefs name.
+func noMatchingAsset(req Request, pattern platform.AssetPattern, prefs platform.Prefs) error {
+	names := make([]string, len(req.Release.Assets))
+	for i, a := range req.Release.Assets {
+		names[i] = a.Name
+	}
+	available := strings.Join(names, ", ")
+	if pattern.Given {
+		return fmt.Errorf("%w for --asset %q in release %s; available: %s", ErrNoMatchingAsset, pattern.Glob, req.Release.TagName, available)
+	}
+	return fmt.Errorf("%w for %s in release %s; available: %s", ErrNoMatchingAsset, prefs.Platform(), req.Release.TagName, available)
+}
+
+// record records the Install in History, with pattern, the Asset pattern of
+// req, when it is a given one, or else the one derived from asset. A failure
+// leaves the work directory in place, since the installed Binaries are not
+// tracked.
+func (p Pipeline) record(req Request, pattern platform.AssetPattern, asset github.Asset, result *Result) error {
+	if !pattern.Given {
+		pattern = platform.AssetPattern{Glob: platform.DeriveAssetPattern(asset.Name, req.Release.TagName)}
+	}
 	in := history.Install{
-		Host:     req.Host,
-		Owner:    req.Owner,
-		Repo:     req.Repo,
-		Tag:      req.Release.TagName,
-		Asset:    history.AssetInfo{Name: asset.Name, URL: asset.DownloadURL},
-		Binaries: result.Binaries,
-		OS:       req.OS,
-		Arch:     req.Arch,
+		Host:         req.Host,
+		Owner:        req.Owner,
+		Repo:         req.Repo,
+		Tag:          req.Release.TagName,
+		Asset:        history.AssetInfo{Name: asset.Name, URL: asset.DownloadURL, Digest: asset.Digest},
+		AssetPattern: pattern,
+		Binaries:     result.Binaries,
+		OS:           req.OS,
+		Arch:         req.Arch,
 	}
 	recorded, err := p.History.RecordInstall(in)
 	if err != nil {

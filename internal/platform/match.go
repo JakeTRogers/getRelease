@@ -1,8 +1,10 @@
 package platform
 
 import (
+	"cmp"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -55,31 +57,32 @@ func ShouldSkipAsset(name string) bool {
 
 // MatchesExcludePattern returns true if the asset name matches any of the provided glob patterns.
 func MatchesExcludePattern(name string, patterns []string) bool {
-	lower := strings.ToLower(name)
-	for _, pattern := range patterns {
-		if matched, _ := filepath.Match(strings.ToLower(pattern), lower); matched {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(patterns, func(pattern string) bool { return MatchesGlob(name, pattern) })
 }
 
 // ContainsKeyword checks if the asset name (lowered) contains any of the keywords.
 // Keywords are matched as delimited substrings: they must be bounded by
 // start/end of string or a non-alphanumeric character to avoid false matches
-// (e.g. "win" should not match "darwin").
+// (e.g. "win" should not match "darwin"). Every occurrence counts, so the
+// "linux" that starts "linuxkit" does not hide the one in
+// "linuxkit-linux-amd64".
 func ContainsKeyword(name string, keywords []string) bool {
 	lower := strings.ToLower(name)
 	for _, kw := range keywords {
-		idx := strings.Index(lower, strings.ToLower(kw))
-		if idx < 0 {
-			continue
-		}
-		// Check that the match is at a word boundary
-		before := idx == 0 || !isAlphaNum(lower[idx-1])
-		after := idx+len(kw) >= len(lower) || !isAlphaNum(lower[idx+len(kw)])
-		if before && after {
-			return true
+		kw = strings.ToLower(kw)
+		for offset := 0; offset <= len(lower); {
+			idx := strings.Index(lower[offset:], kw)
+			if idx < 0 {
+				break
+			}
+			start, end := offset+idx, offset+idx+len(kw)
+			// Check that the match is at a word boundary
+			before := start == 0 || !isAlphaNum(lower[start-1])
+			after := end == len(lower) || !isAlphaNum(lower[end])
+			if before && after {
+				return true
+			}
+			offset = start + 1
 		}
 	}
 	return false
@@ -102,13 +105,16 @@ func FormatScore(name string, formats []string) int {
 	return 0
 }
 
+// glibcKeywords are the words in the name of an Asset built for glibc.
+var glibcKeywords = []string{"gnu", "glibc"}
+
 func libcScore(name, osName string) int {
 	if NormalizeOS(osName) != "linux" {
 		return 0
 	}
 
 	switch {
-	case ContainsKeyword(name, []string{"gnu", "glibc"}):
+	case ContainsKeyword(name, glibcKeywords):
 		return 2
 	case ContainsKeyword(name, []string{"musl"}):
 		return 1
@@ -117,12 +123,40 @@ func libcScore(name, osName string) int {
 	}
 }
 
+// isUniversal reports whether name is that of a universal Asset for osName,
+// one built for every architecture. Only macOS has them. A name that also
+// names an architecture is that architecture's, so "all" in a project's name,
+// as in all-tools_darwin_amd64, does not make its Asset universal.
+func isUniversal(name, osName string) bool {
+	return NormalizeOS(osName) == "darwin" && ContainsKeyword(name, universalKeywords) &&
+		!ContainsKeyword(name, ArchKeywords("amd64")) && !ContainsKeyword(name, ArchKeywords("arm64"))
+}
+
 func assetScore(name, osName string, formats []string) int {
 	return FormatScore(name, formats)*10 + libcScore(name, osName)
 }
 
+// compareAssets ranks the Assets named a and b against each other as
+// candidates for osName and arch: positive when a ranks above b. One built for
+// arch ranks above a universal one whatever their formats, and then the
+// preferred format and, on Linux, the libc decide.
+func compareAssets(a, b, osName, arch string, formats []string) int {
+	return cmp.Or(
+		cmp.Compare(archScore(a, arch), archScore(b, arch)),
+		cmp.Compare(assetScore(a, osName, formats), assetScore(b, osName, formats)),
+	)
+}
+
+// archScore is 1 for a candidate built for arch, and 0 for a universal one.
+func archScore(name, arch string) int {
+	if ContainsKeyword(name, ArchKeywords(arch)) {
+		return 1
+	}
+	return 0
+}
+
 // MatchAssets filters and ranks release assets based on OS, arch, and format preferences.
-// It returns matching assets sorted by format score (highest first).
+// It returns matching assets best first, as compareAssets ranks them.
 func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePatterns []string) []github.Asset {
 	osKw := OSKeywords(osName)
 	archKw := ArchKeywords(arch)
@@ -153,7 +187,7 @@ func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePat
 		}
 
 		// Step 4: must match arch keyword
-		if len(archKw) > 0 && !ContainsKeyword(name, archKw) {
+		if len(archKw) > 0 && !ContainsKeyword(name, archKw) && !isUniversal(name, osName) {
 			slog.Debug("skipping asset (arch mismatch)", "name", name)
 			continue
 		}
@@ -163,7 +197,7 @@ func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePat
 
 	// Step 5: sort by overall preference score (highest first)
 	sort.SliceStable(candidates, func(i, j int) bool {
-		return assetScore(candidates[i].Name, osName, formats) > assetScore(candidates[j].Name, osName, formats)
+		return compareAssets(candidates[i].Name, candidates[j].Name, osName, arch, formats) > 0
 	})
 
 	slog.Debug("matched assets", "count", len(candidates))
@@ -171,62 +205,216 @@ func MatchAssets(assets []github.Asset, osName, arch string, formats, excludePat
 }
 
 // Prefs are the preferences an Asset is chosen by: the platform it must
-// match, the archive formats in order of preference, and glob patterns of
-// Asset names never to choose.
+// match, the archive formats in order of preference, glob patterns of Asset
+// names never to choose but by a given Asset pattern, and the Package's Asset
+// pattern.
 type Prefs struct {
-	OS              string
-	Arch            string
+	OS   string
+	Arch string
+	// System is what is known of the machine the Asset is for.
+	System
 	Formats         []string
 	ExcludePatterns []string
+	// Pattern is the Asset pattern: a given one decides, and a derived one
+	// settles a tie. The zero AssetPattern has none.
+	Pattern AssetPattern
 }
 
-// ChooseAsset chooses the Asset to download from a Release's assets. An
-// Asset named exactly recordedName, the one a Package was last installed
-// from, wins outright. Otherwise the Assets matching prefs are ranked into
-// candidates, and best is the top one when it ranks strictly above the
-// rest. best is nil when nothing matches or when the top candidates tie,
-// leaving the choice among candidates to the caller.
-func ChooseAsset(assets []github.Asset, prefs Prefs, recordedName string) (best *github.Asset, candidates []github.Asset) {
-	if recordedName != "" {
-		for i := range assets {
-			if assets[i].Name == recordedName {
-				return &assets[i], nil
-			}
-		}
+// Platform names the platform an Asset must match, as os/arch, followed by
+// "(musl)" on Linux with musl and by "(without Rosetta 2)" on a Mac with
+// Apple silicon that cannot run an Asset built for amd64.
+func (p Prefs) Platform() string {
+	name := p.OS + "/" + p.Arch
+	switch {
+	case p.musl():
+		name += " (musl)"
+	case isAppleSilicon(p.OS, p.Arch) && !p.Rosetta:
+		name += " (without Rosetta 2)"
 	}
-	candidates = MatchAssets(assets, prefs.OS, prefs.Arch, prefs.Formats, prefs.ExcludePatterns)
-	if len(candidates) == 0 {
-		return nil, nil
-	}
-	top, unique := bestAsset(candidates, prefs.OS, prefs.Formats)
-	if !unique {
-		return nil, candidates
-	}
-	return &top, candidates
+	return name
 }
 
-// bestAsset returns the highest-ranked asset and whether that choice is unambiguous.
-func bestAsset(assets []github.Asset, osName string, formats []string) (github.Asset, bool) {
-	if len(assets) == 0 {
-		return github.Asset{}, false
+// musl reports whether the system is Linux with musl.
+func (p Prefs) musl() bool {
+	return p.Libc == Musl && NormalizeOS(p.OS) == "linux"
+}
+
+// wrongLibc reports whether the Asset named name is built for glibc while
+// the system is Linux with musl.
+func (p Prefs) wrongLibc(name string) bool {
+	return p.musl() && ContainsKeyword(name, glibcKeywords)
+}
+
+// isAppleSilicon reports whether osName and arch are those of a Mac with
+// Apple silicon.
+func isAppleSilicon(osName, arch string) bool {
+	return NormalizeOS(osName) == "darwin" && NormalizeArch(arch) == "arm64"
+}
+
+// AssetPattern is a Package's Asset pattern: a glob that names the kind of
+// Asset it installs from, matched against Asset names ignoring case. History
+// records it with the Package, as JSON.
+type AssetPattern struct {
+	Glob string `json:"glob"`
+	// Given reports that the user gave Glob with --asset. Otherwise getRelease
+	// derived it from the Asset it chose, with DeriveAssetPattern.
+	Given bool `json:"given"`
+}
+
+// Choice is the Asset ChooseAsset found, or the Assets to choose among.
+type Choice struct {
+	// Best is the Asset to take: the top Candidate when it ranks strictly
+	// above the rest, or the one the Asset pattern chose. It is nil when there
+	// is no Candidate or when the top ones tie, leaving the choice among
+	// Candidates to the caller.
+	Best *github.Asset
+	// Candidates are the Assets to choose among, best first.
+	Candidates []github.Asset
+	// ByPattern reports that the Asset pattern chose Best: a given one matched
+	// it alone, or a derived one settled a tie for it.
+	ByPattern bool
+	// Rosetta reports that the Candidates are built for amd64, the last
+	// resort of a Mac with Apple silicon, which runs them under Rosetta 2.
+	Rosetta bool
+}
+
+// ChooseAsset chooses the Asset to download among the assets of the Release
+// tagged tag.
+//
+// The Candidates are the Assets that match the platform, ranked as
+// MatchAssets ranks them. On Linux with musl, an Asset built for glibc doesn't
+// match the platform. A Mac with Apple silicon takes an Asset built for amd64
+// only as a last resort: when no other Asset matches it, and Rosetta 2 is
+// installed. When one Candidate ranks above the rest, it is Best, whatever a
+// derived Pattern says.
+//
+// A derived Pattern only settles a tie among the Candidates that rank best:
+// of those it matches, it takes the one of the kind it was derived from, the
+// one whose own pattern, derived with tag, is the same, or else the one it
+// matches. When it matches several of either, they remain to choose among,
+// and when it matches none, the tie stands.
+//
+// A given Pattern stands in for the platform match, the C library and Rosetta
+// 2 included: the Candidates are the Assets it matches, but for the files
+// ShouldSkipAsset leaves out, ranked by format alone.
+func ChooseAsset(assets []github.Asset, tag string, prefs Prefs) Choice {
+	if prefs.Pattern.Given {
+		choice := choose(matchGivenPattern(assets, prefs.Pattern.Glob), prefs.byFormat)
+		choice.ByPattern = choice.Best != nil && len(choice.Candidates) == 1
+		return choice
 	}
+	candidates, rosetta := prefs.platformCandidates(assets)
+	arch := prefs.Arch
+	if rosetta {
+		arch = "amd64"
+	}
+	compare := prefs.byRank(arch)
+	choice := choose(candidates, compare)
+	if choice.Best == nil && len(candidates) > 0 && prefs.Pattern.Glob != "" {
+		choice = settleTie(choice, tied(candidates, compare), tag, prefs.Pattern.Glob)
+	}
+	choice.Rosetta = rosetta
+	return choice
+}
 
-	best := assets[0]
-	bestScore := assetScore(best.Name, osName, formats)
-	unique := true
-
-	for _, asset := range assets[1:] {
-		score := assetScore(asset.Name, osName, formats)
-		if score > bestScore {
-			best = asset
-			bestScore = score
-			unique = true
+// settleTie settles the tie of choice among tied, its Candidates that rank
+// best, by the derived Asset pattern glob of the Release tagged tag, as
+// ChooseAsset describes.
+func settleTie(choice Choice, tied []github.Asset, tag, glob string) Choice {
+	var matched, sameKind []github.Asset
+	for _, a := range tied {
+		if !MatchesGlob(a.Name, glob) {
 			continue
 		}
-		if score == bestScore {
-			unique = false
+		matched = append(matched, a)
+		if strings.EqualFold(DeriveAssetPattern(a.Name, tag), glob) {
+			sameKind = append(sameKind, a)
 		}
 	}
+	settled := sameKind
+	if len(settled) == 0 {
+		settled = matched
+	}
+	switch len(settled) {
+	case 0:
+		slog.Debug("asset pattern matched none of the assets that tie", "pattern", glob, "tag", tag)
+		return choice
+	case 1:
+		top := settled[0]
+		return Choice{Best: &top, Candidates: settled, ByPattern: true}
+	default:
+		return Choice{Candidates: settled}
+	}
+}
 
-	return best, unique
+// platformCandidates returns the assets that match the platform of p, best
+// first. On Linux with musl, none is built for glibc. A Mac with Apple
+// silicon that no Asset matches falls back on the Assets built for amd64,
+// when Rosetta 2 is installed to run them, and then rosetta is set.
+func (p Prefs) platformCandidates(assets []github.Asset) (candidates []github.Asset, rosetta bool) {
+	candidates = MatchAssets(assets, p.OS, p.Arch, p.Formats, p.ExcludePatterns)
+	candidates = slices.DeleteFunc(candidates, func(a github.Asset) bool {
+		if !p.wrongLibc(a.Name) {
+			return false
+		}
+		slog.Debug("skipping asset (built for glibc, the system has musl)", "name", a.Name)
+		return true
+	})
+	if len(candidates) == 0 && p.Rosetta && isAppleSilicon(p.OS, p.Arch) {
+		// The last resort of a Mac with Apple silicon is an Asset built for
+		// amd64, which runs under Rosetta 2.
+		return MatchAssets(assets, p.OS, "amd64", p.Formats, p.ExcludePatterns), true
+	}
+	return candidates, false
+}
+
+// byRank compares the Assets named a and b as candidates built for arch, as
+// MatchAssets ranks them: positive when a ranks above b.
+func (p Prefs) byRank(arch string) func(a, b string) int {
+	return func(a, b string) int { return compareAssets(a, b, p.OS, arch, p.Formats) }
+}
+
+// byFormat compares the Assets named a and b by format alone: positive when a
+// is in the more preferred format.
+func (p Prefs) byFormat(a, b string) int {
+	return cmp.Compare(FormatScore(a, p.Formats), FormatScore(b, p.Formats))
+}
+
+// choose returns the Choice among candidates, which it sorts best first by
+// compare: the first is Best when it ranks above the second.
+func choose(candidates []github.Asset, compare func(a, b string) int) Choice {
+	if len(candidates) == 0 {
+		return Choice{}
+	}
+	slices.SortStableFunc(candidates, func(a, b github.Asset) int { return compare(b.Name, a.Name) })
+	if len(tied(candidates, compare)) > 1 {
+		return Choice{Candidates: candidates}
+	}
+	top := candidates[0]
+	return Choice{Best: &top, Candidates: candidates}
+}
+
+// tied returns the first of candidates, sorted best first by compare, with
+// those that rank the same.
+func tied(candidates []github.Asset, compare func(a, b string) int) []github.Asset {
+	n := 1
+	for n < len(candidates) && compare(candidates[n].Name, candidates[0].Name) == 0 {
+		n++
+	}
+	return candidates[:n]
+}
+
+// matchGivenPattern returns the assets that the given Asset pattern glob
+// matches, apart from those ShouldSkipAsset leaves out. An exclude pattern
+// does not apply: the glob is what the user asked for.
+func matchGivenPattern(assets []github.Asset, glob string) []github.Asset {
+	var matched []github.Asset
+	for _, a := range assets {
+		if ShouldSkipAsset(a.Name) || !MatchesGlob(a.Name, glob) {
+			continue
+		}
+		matched = append(matched, a)
+	}
+	slog.Debug("matched given asset pattern", "pattern", glob, "count", len(matched))
+	return matched
 }

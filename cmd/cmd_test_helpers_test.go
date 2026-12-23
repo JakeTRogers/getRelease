@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"io"
@@ -24,6 +27,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 type fakeReleaseClient struct {
@@ -78,9 +82,11 @@ func latestV2Client(t *testing.T) *fakeReleaseClient {
 // useTestCommandDeps swaps the seams of deps.go for the test: prompts that
 // take their default, client as the GitHub client when it is not nil, a config
 // file of the test's own with no environment over it, no sudo on PATH, an
-// empty PATH to look Binaries up on, and no stream that is a terminal. Use
-// useTestSudo for a test that is to have a sudo, usePath for one that is to
-// have directories on PATH, and useTerminals for one that is to have terminals.
+// empty PATH to look Binaries up on, glibc for the C library, no Rosetta 2,
+// and no stream that is a terminal. Use useTestSudo for a test that is to have
+// a sudo, usePath for one that is to have directories on PATH, and
+// useTerminals for one that is to have terminals. A test on a system with musl
+// sets systemLibc, and one on a Mac with Rosetta 2 sets systemRosetta.
 func useTestCommandDeps(t *testing.T, client releaseClient) {
 	t.Helper()
 
@@ -89,11 +95,13 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	oldConfirm := confirmAction
 	oldSudo := systemSudo
 	oldPath := systemPath
+	oldLibc := systemLibc
+	oldRosetta := systemRosetta
 	oldConfig := openConfig
 	oldTerminal := isTerminal
 
 	if client != nil {
-		newGitHubClient = func(string, string) (releaseClient, error) {
+		newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
 			return client, nil
 		}
 	}
@@ -112,6 +120,8 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		},
 	})
 	usePath()
+	systemLibc = func() platform.Libc { return platform.Glibc }
+	systemRosetta = func() bool { return false }
 	isTerminal = func(io.Writer) bool { return false }
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	openConfig = func() (*config.Store, error) {
@@ -124,6 +134,8 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		confirmAction = oldConfirm
 		systemSudo = oldSudo
 		systemPath = oldPath
+		systemLibc = oldLibc
+		systemRosetta = oldRosetta
 		openConfig = oldConfig
 		isTerminal = oldTerminal
 	})
@@ -385,6 +397,32 @@ func writeDownloadedBinary(t *testing.T, destPath string) int64 {
 		t.Fatalf("write downloaded binary: %v", err)
 	}
 	return int64(len(data))
+}
+
+// writeDownloadedArchive writes a .tar.gz to destPath that holds an executable
+// script at each of paths, and returns its size.
+func writeDownloadedArchive(t *testing.T, destPath string, paths ...string) int64 {
+	t.Helper()
+
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	script := []byte("#!/bin/sh\necho test\n")
+	for _, path := range paths {
+		if err := tw.WriteHeader(&tar.Header{Name: path, Mode: 0o755, Size: int64(len(script))}); err != nil {
+			t.Fatalf("write archive header: %v", err)
+		}
+		if _, err := tw.Write(script); err != nil {
+			t.Fatalf("write archive entry: %v", err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatalf("close archive: %v", err)
+	}
+	if err := os.WriteFile(destPath, buf.Bytes(), 0o644); err != nil {
+		t.Fatalf("write downloaded archive: %v", err)
+	}
+	return int64(buf.Len())
 }
 
 func historyPathForTest(t *testing.T) string {

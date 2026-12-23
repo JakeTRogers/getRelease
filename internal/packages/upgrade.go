@@ -29,23 +29,14 @@ func (m *Manager) Upgrade(pkg history.Package, opts UpgradeOptions) (Outcome, er
 // others. A Package with no Binary on disk is left Unchanged. When the user
 // cancels a prompt it stops, returning the Outcomes so far with the error.
 func (m *Manager) UpgradeAll(opts UpgradeOptions) ([]Outcome, error) {
-	var outcomes []Outcome
-	for _, pkg := range m.history.Packages() {
-		var o Outcome
-		var err error
+	return each(m.history.Packages(), func(pkg history.Package) (Outcome, error) {
 		if pkg.Installed() {
-			o, err = m.Upgrade(pkg, opts)
-		} else {
-			o = m.startUpgrade(pkg)
-			o.Kind, o.Reason = Unchanged, NoBinaryOnDisk
-			o, err = m.finish(o, nil)
+			return m.Upgrade(pkg, opts)
 		}
-		if err != nil {
-			return outcomes, err
-		}
-		outcomes = append(outcomes, o)
-	}
-	return outcomes, nil
+		o := m.startUpgrade(pkg)
+		o.Kind, o.Reason = Unchanged, NoBinaryOnDisk
+		return m.finish(o, nil)
+	})
 }
 
 // startUpgrade reports that the Upgrade of pkg begins and returns the
@@ -84,7 +75,8 @@ func (m *Manager) upgrade(o *Outcome, pkg history.Package, opts UpgradeOptions) 
 		Release: resolution.Release,
 		OS:      pkg.OS,
 		Arch:    pkg.Arch,
-		Upgrade: &pkg,
+		Package: &pkg,
+		Upgrade: true,
 	}
 	o.Kind = Upgraded
 	if opts.DryRun {

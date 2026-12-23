@@ -1,6 +1,6 @@
 # Authentication
 
-getRelease works without signing in. GitHub then allows 60 API requests an hour from your IP address. With a token you get 5,000, and you can install from private repositories the token can read.
+getRelease works without signing in. GitHub then allows 60 API requests an hour from your IP address. With a token you get 5,000, and you can install from private repositories the token can read. Downloads from public repositories on github.com don't count against either limit: getRelease makes them without the token, and uses it only to download from a private repository or a GitHub Enterprise Cloud host.
 
 If you use the [GitHub CLI](https://cli.github.com/) and you're signed in, there's nothing to set up.
 
@@ -16,6 +16,25 @@ getRelease uses the first of these it finds:
 If there's none, getRelease carries on without one and doesn't say so.
 
 An environment variable or the GitHub CLI is a better place for a token than `config.yaml`. Wherever it is, `config show`, `config get` and `config set` hide it.
+
+## Rate limits and retries
+
+getRelease tries a request or a download again, up to 3 times in all, when:
+
+- GitHub answers with a server error, such as `502 Bad Gateway` or `503 Service Unavailable`
+- the request times out, or a download gets no data for a minute
+- the connection drops
+
+It waits 1 second before the second try, and 2 before the third. A download that fails partway starts again from the beginning.
+
+If you send too many requests too quickly, GitHub may answer with a secondary rate limit and say how long to wait. When that's 60 seconds or less, getRelease waits it out and tries again, within the same 3 tries. When it's longer, getRelease stops with an error that says when to try again. getRelease never waits for the hourly limit to reset: it stops with an error that says when it resets.
+
+Each wait prints a line on stderr, so it stays out of `--format json` output:
+
+```text
+⏳ GitHub answered 503 Service Unavailable, trying again in 1s (attempt 2 of 3)
+⏳ GitHub API secondary rate limit exceeded, trying again in 45s (attempt 3 of 3)
+```
 
 ## GitHub Enterprise Cloud
 

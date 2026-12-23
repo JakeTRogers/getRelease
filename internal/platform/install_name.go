@@ -8,19 +8,6 @@ import (
 	"unicode"
 )
 
-var installNameExtensions = []string{
-	".tar.gz",
-	".tar.xz",
-	".tar.bz2",
-	".tgz",
-	".txz",
-	".tbz2",
-	".tar",
-	".zip",
-	".appimage",
-	".exe",
-}
-
 var installNameExtraKeywords = []string{
 	"gnu",
 	"glibc",
@@ -90,25 +77,25 @@ func SuggestInstallName(repo, assetName, binaryName, osName, arch, tag string) s
 	return trimmedStem + ext
 }
 
+// splitInstallName splits name into its stem and its extension, such as
+// ".exe" or ".zip", or both extensions of a compressed tar archive, as in
+// "tool.tar.zst".
 func splitInstallName(name string) (string, string) {
-	lower := strings.ToLower(name)
-	for _, ext := range installNameExtensions {
-		if strings.HasSuffix(lower, ext) {
-			return name[:len(name)-len(ext)], name[len(name)-len(ext):]
-		}
-	}
-
 	ext := filepath.Ext(name)
 	// A numeric "extension" is the tail of a version, as in "tool-1.2.3".
 	if strings.ContainsAny(ext, "-_") || isAllDigits(strings.TrimPrefix(ext, ".")) {
 		return name, ""
 	}
-	return strings.TrimSuffix(name, ext), ext
+	stem := strings.TrimSuffix(name, ext)
+	if tar := filepath.Ext(stem); strings.EqualFold(tar, ".tar") {
+		return strings.TrimSuffix(stem, tar), tar + ext
+	}
+	return stem, ext
 }
 
 func trimPlatformSuffixes(stem, osName, arch string) (string, bool) {
 	keywords := append([]string(nil), OSKeywords(osName)...)
-	keywords = append(keywords, ArchKeywords(arch)...)
+	keywords = append(keywords, nameArchKeywords(osName, arch)...)
 	keywords = append(keywords, installNameExtraKeywords...)
 	slices.SortFunc(keywords, func(a, b string) int {
 		return len(b) - len(a)
@@ -116,6 +103,9 @@ func trimPlatformSuffixes(stem, osName, arch string) (string, bool) {
 
 	trimmed := stem
 	removedPlatformSuffix := false
+	if rest, ok := trimUniversalSuffix(stem, osName); ok {
+		trimmed, removedPlatformSuffix = rest, true
+	}
 
 	for {
 		var (
@@ -150,6 +140,26 @@ func trimPlatformSuffixes(stem, osName, arch string) (string, bool) {
 	return trimmed, removedPlatformSuffix
 }
 
+// trimUniversalSuffix strips the "all" that names a universal Asset for macOS
+// where the architecture goes, right after the operating system, as in
+// goreleaser's tool_darwin_all. Anywhere else "all" is part of a name, as in
+// git-pull-all.
+func trimUniversalSuffix(stem, osName string) (string, bool) {
+	if NormalizeOS(osName) != "darwin" {
+		return "", false
+	}
+	rest, ok := trimDelimitedSuffix(stem, "all")
+	if !ok {
+		return "", false
+	}
+	for _, keyword := range OSKeywords(osName) {
+		if _, ok := trimDelimitedSuffix(rest, keyword); ok {
+			return rest, true
+		}
+	}
+	return "", false
+}
+
 func trimDelimitedSuffix(stem, suffix string) (string, bool) {
 	lower := strings.ToLower(stem)
 	lowerSuffix := strings.ToLower(suffix)
@@ -168,12 +178,23 @@ func isPlatformKeyword(keyword, osName, arch string) bool {
 			return true
 		}
 	}
-	for _, candidate := range ArchKeywords(arch) {
+	for _, candidate := range nameArchKeywords(osName, arch) {
 		if strings.EqualFold(candidate, keyword) {
 			return true
 		}
 	}
 	return false
+}
+
+// nameArchKeywords returns the keywords that name, at the end of a Binary's
+// name, an architecture that an Asset for osName and arch may be built for:
+// on a Mac with Apple silicon, amd64 too, which runs under Rosetta 2.
+func nameArchKeywords(osName, arch string) []string {
+	keywords := ArchKeywords(arch)
+	if isAppleSilicon(osName, arch) {
+		keywords = append(keywords, ArchKeywords("amd64")...)
+	}
+	return keywords
 }
 
 func maybeTrimVersionSuffix(stem, repo, assetName, osName, arch string) string {

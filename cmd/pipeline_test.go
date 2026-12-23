@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
@@ -39,6 +40,19 @@ func TestPromptChooser(t *testing.T) {
 				t.Fatalf("selection prompts = %v, want one only when not installing all", prompts)
 			}
 		})
+	}
+}
+
+// TestPromptChooserNamesTheBinaryFlagWithoutATerminal checks that when the
+// question which Binaries to install cannot be asked, the error says how to
+// choose them without it.
+func TestPromptChooserNamesTheBinaryFlagWithoutATerminal(t *testing.T) {
+	useTestCommandDeps(t, nil)
+	confirmAction = func(string, bool) (bool, error) { return false, selector.ErrNotInteractive }
+
+	_, err := promptChooser{}.Binaries([]string{"tool", "toolctl"})
+	if !errors.Is(err, selector.ErrNotInteractive) || !strings.Contains(err.Error(), "--binary") {
+		t.Fatalf("Binaries() error = %v, want %v naming --binary", err, selector.ErrNotInteractive)
 	}
 }
 

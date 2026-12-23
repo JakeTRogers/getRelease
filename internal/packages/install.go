@@ -17,6 +17,15 @@ type InstallOptions struct {
 	// InstallAs is the Install-as name for the one Binary installed; empty
 	// derives each name from its Binary.
 	InstallAs string
+	// BinaryGlobs choose which Binaries to install without asking: those
+	// whose file name in the Asset one of the globs matches, ignoring case.
+	// Each glob must match at least one. Empty asks when the Asset holds
+	// several Binaries.
+	BinaryGlobs []string
+	// AssetPattern is a glob the user gave to name the Asset to install. It
+	// stands in for the platform match and becomes the Package's Asset
+	// pattern, in place of the one it had. Empty keeps the Package's.
+	AssetPattern string
 }
 
 // Install installs the repository ref names and records it as a Package.
@@ -28,20 +37,31 @@ type InstallOptions struct {
 // installs, so a Package already at that Release gets it again, and the
 // Outcome is Installed rather than Unchanged. A requested tag is not limited
 // by the Pin level, which the Package keeps either way.
+//
+// The Asset is chosen as for an Upgrade, the Package's Asset pattern deciding
+// when given and settling a tie when derived, unless opts gives a pattern.
 func (m *Manager) Install(ref github.RepoRef, opts InstallOptions) (Outcome, error) {
 	o := Outcome{Host: history.EffectiveHost(ref.Host), Owner: ref.Owner, Repo: ref.Repo, RequestedTag: ref.Tag}
-	// The zero Package, which has no Pin level, stands for a repository with
-	// no Package in History.
-	pkg, _ := m.packageOf(o.Host, ref.Owner, ref.Repo)
-	o.From = pkg.Tag
+	pkg := m.packageOf(o.Host, ref.Owner, ref.Repo)
+	if pkg != nil {
+		o.From = pkg.Tag
+	}
 	m.emit(Event{Kind: EventStarted, Host: o.Host, Owner: o.Owner, Repo: o.Repo, From: o.From, RequestedTag: o.RequestedTag})
 	err := m.install(&o, ref, pkg, opts)
 	return m.finish(o, err)
 }
 
+// InstallAll installs each repository refs names, in turn and with the same
+// opts, and returns one Outcome for each. A repository that fails does not
+// stop the others. When the user cancels a prompt it stops, returning the
+// Outcomes so far with the error.
+func (m *Manager) InstallAll(refs []github.RepoRef, opts InstallOptions) ([]Outcome, error) {
+	return each(refs, func(ref github.RepoRef) (Outcome, error) { return m.Install(ref, opts) })
+}
+
 // install does the work of Install, filling in o as it goes. pkg is the
-// Package that ref's repository has in History, if any.
-func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg history.Package, opts InstallOptions) error {
+// Package that ref's repository has in History, or nil when it has none.
+func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg *history.Package, opts InstallOptions) error {
 	client, resolver, err := m.source(ref.Host)
 	if err != nil {
 		return err
@@ -50,8 +70,8 @@ func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg history.Package, o
 	switch {
 	case ref.Tag != "":
 		resolution, err = resolver.Tag(ref.Host, ref.Owner, ref.Repo, ref.Tag)
-	case pkg.PinLevel != history.PinNone:
-		resolution, err = m.withinPin(resolver, pkg)
+	case pkg != nil && pkg.PinLevel != history.PinNone:
+		resolution, err = m.withinPin(resolver, *pkg)
 	default:
 		resolution, err = resolver.Latest(ref.Host, ref.Owner, ref.Repo)
 	}
@@ -62,14 +82,17 @@ func (m *Manager) install(o *Outcome, ref github.RepoRef, pkg history.Package, o
 	m.reportRelease(o, resolution)
 
 	req := pipeline.Request{
-		Client:    client,
-		Host:      ref.Host,
-		Owner:     o.Owner,
-		Repo:      o.Repo,
-		Release:   resolution.Release,
-		OS:        m.os,
-		Arch:      m.arch,
-		InstallAs: opts.InstallAs,
+		Client:       client,
+		Host:         ref.Host,
+		Owner:        o.Owner,
+		Repo:         o.Repo,
+		Release:      resolution.Release,
+		OS:           m.os,
+		Arch:         m.arch,
+		Package:      pkg,
+		InstallAs:    opts.InstallAs,
+		BinaryGlobs:  opts.BinaryGlobs,
+		AssetPattern: opts.AssetPattern,
 	}
 	o.Kind = Installed
 	if opts.DownloadOnly {

@@ -21,7 +21,7 @@ import (
 
 // rootCmd represents the base command when called without any subcommands.
 var rootCmd = &cobra.Command{
-	Use:   "getRelease [owner/repo[@tag] | URL]",
+	Use:   "getRelease [owner/repo[@tag] | URL]...",
 	Short: "Download, extract, and install binary releases from GitHub",
 	Long: `getRelease downloads binary releases from GitHub repositories,
 extracts archives, and installs selected binaries to a configurable
@@ -29,10 +29,14 @@ target directory.
 
 Specify a repository as owner/repo, optionally followed by @tag, as
 host/owner/repo for a *.ghe.com host, as a repository URL, or with the
---owner and --repo or --url flags. By default, the latest release is
-installed, or for a pinned package the newest release its pin level
-allows. The asset matching the current OS and architecture is selected
-automatically, with a prompt when several match equally well.`,
+--owner and --repo or --url flags. Name several repositories to install
+each in turn: one that fails doesn't stop the others. By default, the
+latest release is installed, or for a pinned package the newest release
+its pin level allows. The asset matching the current OS and architecture
+is selected automatically, with a prompt when several match equally well,
+or --asset names it. When several match equally well for a package
+installed before, its upgrades take the kind of asset it was installed
+from.`,
 	Example: `  # Install the latest release
   getRelease sharkdp/bat
   getRelease --owner sharkdp --repo bat
@@ -41,6 +45,12 @@ automatically, with a prompt when several match equally well.`,
   # Install a specific release, or only download it
   getRelease junegunn/fzf@v0.66.0
   getRelease sharkdp/fd --download-only
+
+  # Install the asset you name, here one built for musl, and keep to it
+  getRelease BurntSushi/ripgrep --asset '*-x86_64-unknown-linux-musl.tar.gz'
+
+  # Install several repositories in one run
+  getRelease sharkdp/bat junegunn/fzf@v0.66.0 BurntSushi/ripgrep
 
   # Install from GitHub Enterprise Cloud
   getRelease acme.ghe.com/acme/tool
@@ -52,12 +62,20 @@ automatically, with a prompt when several match equally well.`,
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 		return initConfig(cmd)
 	},
-	Args: validateRepoArgs,
+	Args: validateInstallArgs,
 	RunE: runRoot,
 }
 
 // exitCancelled is the exit status when the user cancels an interactive prompt.
 const exitCancelled = 2
+
+// exitWouldUpgrade is the exit status of upgrade --dry-run --exit-code when a
+// Package would upgrade.
+const exitWouldUpgrade = 3
+
+// errWouldUpgrade ends upgrade --dry-run --exit-code when a Package would
+// upgrade. It is not a failure, so reportError prints nothing for it.
+var errWouldUpgrade = errors.New("a Package would upgrade")
 
 // Execute adds all child commands to the root command and sets flags appropriately.
 func Execute() {
@@ -67,11 +85,15 @@ func Execute() {
 }
 
 // reportError prints err for the user and returns the process exit status:
-// exitCancelled, printing nothing, when the user cancelled a prompt, and 1
-// otherwise. A rate limit error is printed without its wrapping context.
+// exitCancelled, printing nothing, when the user cancelled a prompt,
+// exitWouldUpgrade, printing nothing, for errWouldUpgrade, and 1 otherwise. A
+// rate limit error is printed without its wrapping context.
 func reportError(w io.Writer, err error) int {
 	if errors.Is(err, selector.ErrCancelled) {
 		return exitCancelled
+	}
+	if errors.Is(err, errWouldUpgrade) {
+		return exitWouldUpgrade
 	}
 	if rateLimitErr, ok := errors.AsType[*github.RateLimitError](err); ok {
 		err = rateLimitErr
@@ -92,14 +114,23 @@ func init() {
 	// presence without calling Execute(); InitDefaultCompletionCmd is a no-op
 	// if a completion command is already registered, so this is safe.
 	rootCmd.InitDefaultCompletionCmd()
-	rootCmd.ValidArgsFunction = completeRepoArg
+	rootCmd.ValidArgsFunction = completeRepoArgs
 }
 
-// addInstallFlags registers the install command's flags on cmd.
+// singleInstallFlags are the install flags that name a single repository or
+// describe a single Install, which an install of several repositories
+// refuses. Every other install flag applies to each repository.
+var singleInstallFlags = []string{"tag", "url", "owner", "repo", "install-as", "binary", "asset"}
+
+// addInstallFlags registers the install command's flags on cmd. A flag that
+// names a single repository or describes a single Install belongs in
+// singleInstallFlags too.
 func addInstallFlags(cmd *cobra.Command) {
 	addRepoFlags(cmd, "release tag (default: latest)")
 	cmd.Flags().BoolP("download-only", "d", false, "download without installing; archives are extracted unless autoExtract is false")
 	cmd.Flags().String("install-as", "", "override installed filename when exactly one binary is installed")
+	cmd.Flags().StringArray("binary", nil, "install, without a prompt, the binaries whose file name in the archive matches `glob`; repeat for more, '*' for all")
+	cmd.Flags().String("asset", "", "install the asset whose name matches `glob`, whatever its platform; upgrades keep to it")
 	addFormatFlag(cmd, outputFormats)
 	addCooldownFlag(cmd)
 }
@@ -119,19 +150,42 @@ func initConfig(cmd *cobra.Command) error {
 }
 
 // validateRepoArgs accepts at most one repository argument, as parsed by
-// github.ParseRepoRef in resolveRepo. On a command with subcommands, an
-// argument without a slash is more likely a mistyped subcommand than a
-// repository, so it is reported as Cobra reports unknown commands, with
-// suggestions.
+// github.ParseRepoRef in resolveRepo, once checkMistypedCommand has passed it.
 func validateRepoArgs(cmd *cobra.Command, args []string) error {
-	if len(args) == 0 {
-		return nil
-	}
-	if cmd.HasSubCommands() && !strings.Contains(args[0], "/") {
-		return unknownCommandError(cmd, args[0])
+	if err := checkMistypedCommand(cmd, args); err != nil {
+		return err
 	}
 	if len(args) > 1 {
 		return fmt.Errorf("accepts at most one repository argument, received %d", len(args))
+	}
+	return nil
+}
+
+// validateInstallArgs accepts any number of repository arguments, as parsed
+// by github.ParseRepoRef in resolveRepos, once checkMistypedCommand has passed
+// them. With more than one, it refuses singleInstallFlags.
+func validateInstallArgs(cmd *cobra.Command, args []string) error {
+	if err := checkMistypedCommand(cmd, args); err != nil {
+		return err
+	}
+	if len(args) < 2 {
+		return nil
+	}
+	for _, name := range singleInstallFlags {
+		if cmd.Flags().Changed(name) {
+			return fmt.Errorf("--%s cannot be used with more than one repository", name)
+		}
+	}
+	return nil
+}
+
+// checkMistypedCommand fails when the first argument is more likely a
+// mistyped subcommand than a repository: on a command with subcommands, one
+// without a slash. It is reported as Cobra reports unknown commands, with
+// suggestions.
+func checkMistypedCommand(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 && cmd.HasSubCommands() && !strings.Contains(args[0], "/") {
+		return unknownCommandError(cmd, args[0])
 	}
 	return nil
 }
@@ -153,6 +207,29 @@ func unknownCommandError(cmd *cobra.Command, arg string) error {
 		}
 	}
 	return fmt.Errorf("unknown command %q for %q%s", arg, cmd.CommandPath(), suggestions.String())
+}
+
+// resolveRepos determines the repositories to install, as resolveRepo does for
+// each repository argument, or for the flags when there is none. It resolves
+// them all before anything is installed, so an argument that is invalid stops
+// the run before anything is downloaded.
+func resolveRepos(cmd *cobra.Command, args []string, h *history.History) ([]github.RepoRef, error) {
+	if len(args) == 0 {
+		ref, err := resolveRepo(cmd, nil, h)
+		if err != nil {
+			return nil, err
+		}
+		return []github.RepoRef{ref}, nil
+	}
+	refs := make([]github.RepoRef, len(args))
+	for i := range args {
+		ref, err := resolveRepo(cmd, args[i:i+1], h)
+		if err != nil {
+			return nil, err
+		}
+		refs[i] = ref
+	}
+	return refs, nil
 }
 
 // resolveRepo determines the repository and requested tag from the
@@ -248,8 +325,9 @@ func anyFlagChanged(cmd *cobra.Command) bool {
 	return changed
 }
 
-// runRoot installs a repository: it reads the flags, names the repository
-// on its Host, hands it to the packages module and reports the Outcome.
+// runRoot installs each repository named: it reads the flags, names each
+// repository on its Host, hands them to the packages module and reports the
+// Outcomes.
 func runRoot(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 && !anyFlagChanged(cmd) {
 		// Bare invocation: show how to use the tool rather than an error.
@@ -259,6 +337,8 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	format, _ := cmd.Flags().GetString("format")
 	downloadOnly, _ := cmd.Flags().GetBool("download-only")
 	installAs, _ := cmd.Flags().GetString("install-as")
+	binaryGlobs, _ := cmd.Flags().GetStringArray("binary")
+	assetPattern, _ := cmd.Flags().GetString("asset")
 
 	// History is loaded before anything else, so a History that cannot be
 	// read stops the run before anything is downloaded.
@@ -266,25 +346,30 @@ func runRoot(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	ref, err := resolveRepo(cmd, args, h)
+	refs, err := resolveRepos(cmd, args, h)
 	if err != nil {
 		return err
 	}
-	slog.Debug("resolved repository", "owner", ref.Owner, "repo", ref.Repo, "host", ref.Host, "tag", ref.Tag)
+	for _, ref := range refs {
+		slog.Debug("resolved repository", "owner", ref.Owner, "repo", ref.Repo, "host", ref.Host, "tag", ref.Tag)
+	}
 
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
 
-	opening := installOpening
+	words := installWording
 	if downloadOnly {
-		opening = downloadOpening
+		words = downloadWording
 	}
-	report := newReporter(cmd, format, opening)
-	outcome, err := newManager(cmd, cfg, h, report.event).Install(ref, packages.InstallOptions{DownloadOnly: downloadOnly, InstallAs: installAs})
+	report := newReporter(cmd, format, words)
+	report.several = len(refs) > 1
+	opts := packages.InstallOptions{DownloadOnly: downloadOnly, InstallAs: installAs, BinaryGlobs: binaryGlobs, AssetPattern: assetPattern}
+	outcomes, err := newManager(cmd, cfg, h, report.event).InstallAll(refs, opts)
 	if err != nil {
+		// The user cancelled a prompt: nothing more is reported.
 		return err
 	}
-	return report.finish([]packages.Outcome{outcome})
+	return report.finish(outcomes)
 }

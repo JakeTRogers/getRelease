@@ -1,3 +1,32 @@
+## v2.4.0 (2026-12-22)
+
+### Feature
+
+- remember each Package's Asset pattern, and give one with --asset
+- **platform**: take universal macOS builds, and amd64 under Rosetta 2
+- **install**: install several repositories in one run
+- check each download against its Digest
+- **platform**: prefer musl builds on musl systems such as Alpine
+- **install**: add --binary to choose Binaries without a prompt
+- **archive**: unpack archives in Go and add zstd
+- **release**: ship a verified install script and bare binaries
+- **github**: retry transient GitHub failures
+- **upgrade**: add --exit-code for scripts that check for upgrades
+- **github**: download public assets without the token
+
+### Fix
+
+- **platform**: match a keyword wherever it stands alone in a name
+
+### Refactor
+
+- **pipeline**: name the Package an Upgrade replaces only once
+- **pipeline**: say when a download goes unchecked
+- **platform**: carry the C library and Rosetta 2 as one System
+- **platform**: have ChooseAsset say when an Asset needs Rosetta 2
+- **platform**: match every glob with one case-insensitive helper
+- **cmd**: word what each command does to a Package in one place
+
 ## v2.3.1 (2026-12-15)
 
 ### Fix

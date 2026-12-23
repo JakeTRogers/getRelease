@@ -7,13 +7,16 @@
 | `0` | It worked |
 | `1` | Something failed |
 | `2` | You cancelled a prompt, for example with Ctrl-C |
+| `3` | [`upgrade --dry-run --exit-code`](upgrades.md#check-for-upgrades-in-a-script) found a package it would upgrade |
+
+When more than one applies, `2` wins over `1`, and `1` over `3`.
 
 ## Prompts
 
 getRelease can only ask questions on a terminal. Without one, these fail instead:
 
-- An install where several assets suit your system equally well. Change [`assetPreferences`](configuration.md#all-settings) so that one wins.
-- An install of an archive with several binaries.
+- An install where several assets suit your system equally well. Name the one you want with [`--asset`](installing.md#pick-the-asset-yourself), or change [`assetPreferences`](configuration.md#all-settings) so that one wins. For a package installed before, its [asset pattern](upgrades.md#which-asset-an-upgrade-picks) settles such a tie, so an upgrade asks only when the pattern doesn't single one out.
+- An install of an archive with several binaries. Choose them with [`--binary`](installing.md#archives-with-several-binaries).
 - A binary name that several packages installed. Use `owner/repo`.
 - `history clear`, and `config reset` with no key. Add `--force`.
 
@@ -25,7 +28,7 @@ Text output is for people: it has emoji in it, in a pipe too, and its wording ca
 | --- | --- |
 | `getRelease owner/repo`, `getRelease upgrade` | An array of [outcomes](#outcomes) |
 | `getRelease list` | An array of releases, or of assets when you name a tag, with the fields GitHub gives them |
-| `getRelease history list` | An array of packages, as history records them |
+| `getRelease history list` | An array of packages, as history records them. Each one's `asset` has its [`digest`](installing.md#what-happens-to-the-download), unless history has none. Its `assetPattern` has the `glob` of its [asset pattern](installing.md#the-asset-pattern), and `given`, which is `true` when you gave it with `--asset`. A package that hasn't been upgraded or installed again since getRelease began keeping patterns has none yet |
 | `getRelease uninstall` | [What happened](#uninstall) to each binary and to the package |
 | `getRelease relocate` | [What happened](#relocation) to each binary |
 | `getRelease config show` | Every setting |
@@ -39,9 +42,9 @@ getRelease upgrade --all --format json |
 
 ## Outcomes
 
-An install or an upgrade prints one outcome for each package. For `getRelease owner/repo` and `upgrade <name>` that's an array of one. For `upgrade --all` it's every package in history, in the order they're recorded, including those with no binary left on disk. If history is empty, it's `[]`.
+An install or an upgrade prints one outcome for each package. For `getRelease owner/repo` and `upgrade <name>` that's an array of one. For [several repositories](installing.md#install-several-at-once) it's one for each, in the order you named them. For `upgrade --all` it's every package in history, in the order they're recorded, including those with no binary left on disk. If history is empty, it's `[]`.
 
-If an install or an upgrade fails, the array is still printed, with the failure in it, and the exit status is 1. No JSON is printed if you cancel a prompt, or if getRelease can't start, for example because a setting is wrong.
+If an install or an upgrade fails, the array is still printed, with the failure in it, and the exit status is 1, even when the others in the run worked. No JSON is printed if you cancel a prompt, even after others in the run were installed or upgraded, or if getRelease can't start, for example because a setting is wrong.
 
 `outcome`, `host`, `owner`, `repo` and `label` are always there. The rest appear only when they apply:
 
@@ -57,7 +60,9 @@ If an install or an upgrade fails, the array is still printed, with the failure 
 | `blockedByCooldown` | How many newer releases the cooldown kept out, when that's the reason |
 | `error` | What went wrong, when the outcome is `failed` |
 | `cooldown` | Set when a [fallback release](cooldown.md#when-the-latest-release-is-too-new) was used: the cooldown in `days`, the `skippedTag` that was too new, and its age in `skippedAgeDays` |
-| `asset` | The asset that was picked, with the fields GitHub gives it |
+| `asset` | The asset that was picked, with the fields GitHub gives it. Its [`digest`](installing.md#what-happens-to-the-download) is left out when GitHub reports none |
+| `rosetta` | `true` when the asset is built for `amd64` and runs [under Rosetta 2](installing.md#on-a-mac-with-apple-silicon), because a Mac with Apple silicon had no other to take |
+| `unmatchedAssetPattern` | The package's [asset pattern](upgrades.md#which-asset-an-upgrade-picks), when it no longer matches the asset that was picked |
 | `downloadPath`, `downloadSize`, `extractDir` | Where the asset was downloaded, its size in bytes, and where it was unpacked |
 | `downloadRemoved` | `true` once the download has been deleted after the install |
 | `binaries` | The `name`, `installedAs` and `installPath` of each binary that was installed or upgraded |
@@ -101,6 +106,7 @@ If an install or an upgrade fails, the array is still printed, with the failure 
       "url": "https://api.github.com/repos/JakeTRogers/timeBuddy/releases/assets/1",
       "size": 1048576,
       "content_type": "application/gzip",
+      "digest": "sha256:5b1c3e5ad6b8e2f0b8f7a43b4a2b0d8e1c9f7e6d5c4b3a29181716151413121f",
       "download_count": 42,
       "created_at": "2026-05-01T12:00:00Z",
       "updated_at": "2026-05-01T12:00:00Z"

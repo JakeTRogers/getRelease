@@ -2,11 +2,16 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/spf13/cobra"
+
+	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 )
 
@@ -66,6 +71,86 @@ func TestStatusLinesAreColoredOnlyInATerminal(t *testing.T) {
 			}
 			if got := placeholders.Replace(errOut.String()); got != tt.wantErr {
 				t.Errorf("stderr = %q, want %q", got, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestWaitsForGitHubArePrintedOnStderr checks that install, upgrade and list
+// print each Wait of the GitHub client as a status line on stderr, where it
+// stays out of the text or JSON on stdout.
+func TestWaitsForGitHubArePrintedOnStderr(t *testing.T) {
+	waits := []github.Wait{
+		{Reason: "GitHub answered 502 Bad Gateway", Duration: time.Second, Attempt: 2, Attempts: 3},
+		{Reason: "GitHub API secondary rate limit exceeded", Duration: time.Minute, Attempt: 3, Attempts: 3},
+	}
+	const wantErr = "⏳ GitHub answered 502 Bad Gateway, trying again in 1s (attempt 2 of 3)\n" +
+		"⏳ GitHub API secondary rate limit exceeded, trying again in 60s (attempt 3 of 3)\n"
+
+	tests := []struct {
+		name string
+		// run runs the command, and returns what it printed.
+		run      func(t *testing.T, binDir string) (stdout, stderr string, err error)
+		wantJSON bool
+	}{
+		{name: "install", run: func(t *testing.T, _ string) (string, string, error) {
+			return runCommand(t, false, []string{"cli/tool"}, nil)
+		}},
+		{name: "install as JSON", wantJSON: true, run: func(t *testing.T, _ string) (string, string, error) {
+			return runCommand(t, false, []string{"cli/tool"}, map[string]string{"format": "json"})
+		}},
+		{name: "upgrade", run: func(t *testing.T, binDir string) (string, string, error) {
+			path := filepath.Join(binDir, "tool")
+			writeExecutableFile(t, path)
+			writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "cli", "tool", "v1.0.0", "tool_linux_amd64", "tool", path)})
+			return runCommand(t, true, []string{"tool"}, nil)
+		}},
+		{name: "list", run: func(t *testing.T, _ string) (string, string, error) {
+			cmd := &cobra.Command{}
+			addListFlags(cmd)
+			var out, errOut bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&errOut)
+			err := runList(cmd, []string{"cli/tool"})
+			return out.String(), errOut.String(), err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+			useTestCommandDeps(t, nil)
+			newGitHubClient = func(_, _ string, reportWait func(github.Wait)) (releaseClient, error) {
+				client := latestV2Client(t)
+				latest := client.getLatestRelease
+				client.getLatestRelease = func(owner, repo string) (*github.Release, error) {
+					for _, wait := range waits {
+						reportWait(wait)
+					}
+					return latest(owner, repo)
+				}
+				client.listReleases = func(string, string, int) ([]github.Release, error) {
+					for _, wait := range waits {
+						reportWait(wait)
+					}
+					return nil, nil
+				}
+				return client, nil
+			}
+			binDir := filepath.Join(t.TempDir(), "bin")
+			setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)
+
+			out, errOut, err := tt.run(t, binDir)
+			if err != nil {
+				t.Fatalf("error: %v", err)
+			}
+			if errOut != wantErr {
+				t.Errorf("stderr = %q, want %q", errOut, wantErr)
+			}
+			if strings.Contains(out, "⏳") {
+				t.Errorf("stdout = %q, want no Wait in it", out)
+			}
+			if tt.wantJSON && !json.Valid([]byte(out)) {
+				t.Errorf("stdout = %q, want JSON", out)
 			}
 		})
 	}

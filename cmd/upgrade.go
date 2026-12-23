@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -29,11 +30,17 @@ func addUpgradeFlags(cmd *cobra.Command) {
 	addTargetFlags(cmd)
 	cmd.Flags().Bool("all", false, "upgrade all installed packages still present on disk")
 	cmd.Flags().Bool("dry-run", false, "show what would be upgraded")
+	cmd.Flags().Bool("exit-code", false, "with --dry-run, exit with status 3 if any package would be upgraded")
 	addCooldownFlag(cmd)
 	addFormatFlag(cmd, outputFormats)
 }
 
 func validateUpgradeArgs(cmd *cobra.Command, args []string) error {
+	dryRun, _ := cmd.Flags().GetBool("dry-run")
+	if exitCode, _ := cmd.Flags().GetBool("exit-code"); exitCode && !dryRun {
+		return errors.New("--exit-code must be used with --dry-run")
+	}
+
 	upgradeAll, _ := cmd.Flags().GetBool("all")
 	if !upgradeAll {
 		return validateTargetArgs(cmd, args)
@@ -55,6 +62,7 @@ func validateUpgradeArgs(cmd *cobra.Command, args []string) error {
 func runUpgrade(cmd *cobra.Command, args []string) error {
 	all, _ := cmd.Flags().GetBool("all")
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
+	exitCode, _ := cmd.Flags().GetBool("exit-code")
 	format, _ := cmd.Flags().GetString("format")
 	opts := packages.UpgradeOptions{DryRun: dryRun}
 
@@ -62,7 +70,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	report := newReporter(cmd, format, upgradeOpening)
+	report := newReporter(cmd, format, upgradeWording)
 	report.dryRun = dryRun
 
 	if all {
@@ -70,13 +78,13 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		report.all = true
+		report.several = true
 		outcomes, err := newManager(cmd, cfg, h, report.event).UpgradeAll(opts)
 		if err != nil {
 			// The user cancelled a prompt: nothing more is reported.
 			return err
 		}
-		return report.finish(outcomes)
+		return finishUpgrade(report, outcomes, exitCode)
 	}
 
 	h, pkg, err := openTargetPackage(cmd, args)
@@ -87,5 +95,18 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return report.finish([]packages.Outcome{outcome})
+	return finishUpgrade(report, []packages.Outcome{outcome}, exitCode)
+}
+
+// finishUpgrade ends the report of outcomes and returns the error the upgrade
+// ends with: the one report.finish returns, or else, with exitCode,
+// errWouldUpgrade when a Package would upgrade.
+func finishUpgrade(report *reporter, outcomes []packages.Outcome, exitCode bool) error {
+	if err := report.finish(outcomes); err != nil || !exitCode {
+		return err
+	}
+	if slices.ContainsFunc(outcomes, func(o packages.Outcome) bool { return o.Kind == packages.WouldUpgrade }) {
+		return errWouldUpgrade
+	}
+	return nil
 }
