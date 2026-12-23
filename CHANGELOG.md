@@ -1,3 +1,26 @@
+## v2.5.0 (2026-12-23)
+
+### Feature
+
+- **history**: derive a missing Asset pattern as History is read
+
+### Fix
+
+- **relocate**: refuse an empty directory argument
+- **relocate**: report the moves when the config can't be saved
+- **history**: keep a Package whose Binary can't be examined
+- **cmd**: refuse a flag with an empty value
+- **pipeline**: make a Binary executable with any installCommand
+- **history**: keep an Asset pattern given while another run upgrades
+
+### Refactor
+
+- **platform**: keep the helpers of the Asset choice private
+- **platform**: carry what an Asset is chosen by as one value
+- **platform**: finish the Asset choice and carry it as one value
+- **cmd**: find the History file through a seam
+- **history**: drop History.Path
+
 ## v2.4.0 (2026-12-22)
 
 ### Feature
