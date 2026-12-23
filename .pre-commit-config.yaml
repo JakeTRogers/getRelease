@@ -39,7 +39,7 @@ repos:
         entry: scripts/test-coverage.sh
         language: system
         pass_filenames: false
-        files: (\.go|^go\.(mod|sum)|^scripts/(mutate|test-coverage)\.sh)$
+        files: (\.go|^go\.(mod|sum)|^install\.sh|^scripts/(mutate|test-coverage)\.sh)$
         stages: [pre-commit]
   - repo: https://github.com/commitizen-tools/commitizen
     rev: fb3d172721d67324b2b85cce07abe9caa3cea492  # frozen: v4.20.1

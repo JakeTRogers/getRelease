@@ -31,11 +31,7 @@ func runMutate(t *testing.T, report string, args ...string) (out, given string, 
 			t.Skipf("scripts/mutate.sh needs %s", tool)
 		}
 	}
-	// Opening the script makes go test run again, not answer from its cache,
-	// once the script changes.
-	if _, err := os.ReadFile("scripts/mutate.sh"); err != nil {
-		t.Fatal(err)
-	}
+	rerunWhenChanged(t, "scripts/mutate.sh")
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "go"), fakeGremlins, 0o755)
 	log := filepath.Join(dir, "log")
