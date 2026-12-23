@@ -34,6 +34,8 @@ func TestCheckTTYAndPromptsRequireInteractiveStdin(t *testing.T) {
 }
 
 func TestMapErrTranslatesUserAbort(t *testing.T) {
+	t.Parallel()
+
 	if err := mapErr(huh.ErrUserAborted); !errors.Is(err, ErrCancelled) {
 		t.Fatalf("mapErr() error = %v, want %v", err, ErrCancelled)
 	}
