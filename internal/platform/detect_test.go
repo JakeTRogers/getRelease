@@ -1,9 +1,7 @@
 package platform
 
 import (
-	"reflect"
 	"runtime"
-	"slices"
 	"testing"
 )
 
@@ -15,60 +13,6 @@ func TestDetect(t *testing.T) {
 	}
 	if info.Arch != runtime.GOARCH {
 		t.Errorf("Detect().Arch = %q, want %q", info.Arch, runtime.GOARCH)
-	}
-}
-
-func TestOSKeywords(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		os       string
-		wantLen  int
-		contains string
-	}{
-		{os: "linux", wantLen: 1, contains: "linux"},
-		{os: "darwin", wantLen: 5, contains: "darwin"},
-		{os: "windows", wantLen: 2, contains: "windows"},
-		{os: "freebsd", wantLen: 1, contains: "freebsd"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.os, func(t *testing.T) {
-			t.Parallel()
-			kw := OSKeywords(tt.os)
-			if len(kw) != tt.wantLen {
-				t.Errorf("OSKeywords(%q) len = %d, want %d", tt.os, len(kw), tt.wantLen)
-			}
-			found := slices.Contains(kw, tt.contains)
-			if !found {
-				t.Errorf("OSKeywords(%q) = %v, want to contain %q", tt.os, kw, tt.contains)
-			}
-		})
-	}
-}
-
-func TestArchKeywords(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		arch     string
-		wantLen  int
-		contains string
-	}{
-		{arch: "amd64", wantLen: 3, contains: "x86_64"},
-		{arch: "arm64", wantLen: 2, contains: "aarch64"},
-		{arch: "386", wantLen: 3, contains: "i386"},
-		{arch: "mips", wantLen: 1, contains: "mips"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.arch, func(t *testing.T) {
-			t.Parallel()
-			kw := ArchKeywords(tt.arch)
-			if len(kw) != tt.wantLen {
-				t.Errorf("ArchKeywords(%q) len = %d, want %d", tt.arch, len(kw), tt.wantLen)
-			}
-			found := slices.Contains(kw, tt.contains)
-			if !found {
-				t.Errorf("ArchKeywords(%q) = %v, want to contain %q", tt.arch, kw, tt.contains)
-			}
-		})
 	}
 }
 
@@ -93,16 +37,5 @@ func TestNormalizeOSAndArch(t *testing.T) {
 		if got := NormalizeArch(in); got != want {
 			t.Errorf("NormalizeArch(%q) = %q, want %q", in, got, want)
 		}
-	}
-}
-
-func TestKeywordsAcceptAliases(t *testing.T) {
-	t.Parallel()
-
-	if got, want := OSKeywords("macOS"), OSKeywords("darwin"); !reflect.DeepEqual(got, want) {
-		t.Errorf("OSKeywords(macOS) = %v, want %v", got, want)
-	}
-	if got, want := ArchKeywords("X86_64"), ArchKeywords("amd64"); !reflect.DeepEqual(got, want) {
-		t.Errorf("ArchKeywords(X86_64) = %v, want %v", got, want)
 	}
 }

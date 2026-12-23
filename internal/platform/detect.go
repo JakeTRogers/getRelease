@@ -72,9 +72,9 @@ func NormalizeArch(arch string) string {
 	return lower
 }
 
-// OSKeywords returns the set of asset-name keywords that match the given OS,
+// osKeywords returns the set of asset-name keywords that match the given OS,
 // which may be any name NormalizeOS accepts.
-func OSKeywords(os string) []string {
+func osKeywords(os string) []string {
 	os = NormalizeOS(os)
 	switch os {
 	case "linux":
@@ -92,9 +92,9 @@ func OSKeywords(os string) []string {
 // architecture: goreleaser says "all", others "universal" or "universal2".
 var universalKeywords = []string{"all", "universal", "universal2"}
 
-// ArchKeywords returns the set of asset-name keywords that match the given
+// archKeywords returns the set of asset-name keywords that match the given
 // architecture, which may be any name NormalizeArch accepts.
-func ArchKeywords(arch string) []string {
+func archKeywords(arch string) []string {
 	arch = NormalizeArch(arch)
 	switch arch {
 	case "amd64":

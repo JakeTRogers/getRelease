@@ -94,7 +94,7 @@ func splitInstallName(name string) (string, string) {
 }
 
 func trimPlatformSuffixes(stem, osName, arch string) (string, bool) {
-	keywords := append([]string(nil), OSKeywords(osName)...)
+	keywords := append([]string(nil), osKeywords(osName)...)
 	keywords = append(keywords, nameArchKeywords(osName, arch)...)
 	keywords = append(keywords, installNameExtraKeywords...)
 	slices.SortFunc(keywords, func(a, b string) int {
@@ -152,7 +152,7 @@ func trimUniversalSuffix(stem, osName string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	for _, keyword := range OSKeywords(osName) {
+	for _, keyword := range osKeywords(osName) {
 		if _, ok := trimDelimitedSuffix(rest, keyword); ok {
 			return rest, true
 		}
@@ -173,7 +173,7 @@ func trimDelimitedSuffix(stem, suffix string) (string, bool) {
 }
 
 func isPlatformKeyword(keyword, osName, arch string) bool {
-	for _, candidate := range OSKeywords(osName) {
+	for _, candidate := range osKeywords(osName) {
 		if strings.EqualFold(candidate, keyword) {
 			return true
 		}
@@ -190,9 +190,9 @@ func isPlatformKeyword(keyword, osName, arch string) bool {
 // name, an architecture that an Asset for osName and arch may be built for:
 // on a Mac with Apple silicon, amd64 too, which runs under Rosetta 2.
 func nameArchKeywords(osName, arch string) []string {
-	keywords := ArchKeywords(arch)
+	keywords := archKeywords(arch)
 	if isAppleSilicon(osName, arch) {
-		keywords = append(keywords, ArchKeywords("amd64")...)
+		keywords = append(keywords, archKeywords("amd64")...)
 	}
 	return keywords
 }

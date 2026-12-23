@@ -9,241 +9,9 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
-func TestShouldSkipAsset(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		want bool
-	}{
-		{"checksums.sha256", true},
-		{"app.sha512", true},
-		{"signature.sig", true},
-		{"release.asc", true},
-		{"metadata.json", true},
-		{"notes.txt", true},
-		{"app.sbom", true},
-		{"kind-linux-amd64.sha256sum", true},
-		{"watchexec-2.7.4-x86_64-unknown-linux-gnu.tar.xz.b3", true},
-		{"zig-linux-x86_64.tar.xz.minisig", true},
-		{"nvim-linux-x86_64.appimage.zsync", true},
-		{"rust-analyzer-linux-x64.vsix", true},
-		{"deno-x86_64-unknown-linux-gnu.from-2.9.6.bsdiff", true},
-		{"nvim-linux-x86_64.appimage", false},
-		{"app_linux_amd64.tar.gz", false},
-		{"app_darwin_arm64.zip", false},
-		{"app_windows_amd64.exe", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := ShouldSkipAsset(tt.name); got != tt.want {
-				t.Errorf("ShouldSkipAsset(%q) = %v, want %v", tt.name, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestMatchesExcludePattern(t *testing.T) {
-	t.Parallel()
-
-	patterns := []string{"*.deb", "*.rpm", "*.msi"}
-
-	tests := []struct {
-		name string
-		want bool
-	}{
-		{"app_amd64.deb", true},
-		{"app_amd64.rpm", true},
-		{"app_amd64.msi", true},
-		{"app_linux_amd64.tar.gz", false},
-		{"app.zip", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := MatchesExcludePattern(tt.name, patterns); got != tt.want {
-				t.Errorf("MatchesExcludePattern(%q) = %v, want %v", tt.name, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestContainsKeyword(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		asset    string
-		keywords []string
-		want     bool
-	}{
-		{"linux match", "k9s_Linux_amd64.tar.gz", []string{"linux"}, true},
-		{"darwin match", "k9s_Darwin_arm64.tar.gz", []string{"darwin"}, true},
-		{"windows match", "k9s_Windows_amd64.zip", []string{"windows"}, true},
-		{"amd64 match", "k9s_Linux_amd64.tar.gz", []string{"amd64", "x86_64"}, true},
-		{"x86_64 match", "k9s_Linux_x86_64.tar.gz", []string{"amd64", "x86_64"}, true},
-		{"no match", "k9s_FreeBSD_amd64.tar.gz", []string{"linux"}, false},
-		// win should NOT match darwin (word boundary check)
-		{"win should not match darwin", "k9s_Darwin_arm64.tar.gz", []string{"win"}, false},
-		// "win" does NOT match "Windows" at word boundary (followed by 'd');
-		// in practice, OSKeywords sends both "windows" and "win"
-		{"win does not match windows", "k9s_Windows_amd64.zip", []string{"win"}, false},
-		// A keyword inside a word does not hide a delimited one after it.
-		{"delimited match after one inside a word", "linuxkit-linux-amd64", []string{"linux"}, true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := ContainsKeyword(tt.asset, tt.keywords); got != tt.want {
-				t.Errorf("ContainsKeyword(%q, %v) = %v, want %v", tt.asset, tt.keywords, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestFormatScore(t *testing.T) {
-	t.Parallel()
-
-	formats := []string{"tar.gz", "zip"}
-
-	tests := []struct {
-		name  string
-		asset string
-		want  int
-	}{
-		{"tar.gz gets highest", "app.tar.gz", 2},
-		{"zip gets second", "app.zip", 1},
-		{"unknown gets zero", "app.deb", 0},
-		{"raw binary gets zero", "app", 0},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := FormatScore(tt.asset, formats); got != tt.want {
-				t.Errorf("FormatScore(%q) = %d, want %d", tt.asset, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestMatchAssets(t *testing.T) {
-	t.Parallel()
-
-	allAssets := []github.Asset{
-		{Name: "app_linux_amd64.tar.gz", DownloadURL: "https://example.com/app_linux_amd64.tar.gz"},
-		{Name: "app_linux_amd64.zip", DownloadURL: "https://example.com/app_linux_amd64.zip"},
-		{Name: "app_linux_amd64.deb", DownloadURL: "https://example.com/app_linux_amd64.deb"},
-		{Name: "app_linux_arm64.tar.gz", DownloadURL: "https://example.com/app_linux_arm64.tar.gz"},
-		{Name: "app_darwin_arm64.tar.gz", DownloadURL: "https://example.com/app_darwin_arm64.tar.gz"},
-		{Name: "app_windows_amd64.zip", DownloadURL: "https://example.com/app_windows_amd64.zip"},
-		{Name: "checksums.sha256", DownloadURL: "https://example.com/checksums.sha256"},
-		{Name: "app_freebsd_amd64.tar.gz", DownloadURL: "https://example.com/app_freebsd_amd64.tar.gz"},
-	}
-
-	tests := []struct {
-		name            string
-		osName          string
-		arch            string
-		formats         []string
-		excludePatterns []string
-		wantCount       int
-		wantFirstName   string
-	}{
-		{
-			name:            "linux amd64 default formats",
-			osName:          "linux",
-			arch:            "amd64",
-			formats:         []string{"tar.gz", "zip"},
-			excludePatterns: []string{"*.deb"},
-			wantCount:       2,
-			wantFirstName:   "app_linux_amd64.tar.gz",
-		},
-		{
-			name:            "linux arm64",
-			osName:          "linux",
-			arch:            "arm64",
-			formats:         []string{"tar.gz"},
-			excludePatterns: nil,
-			wantCount:       1,
-			wantFirstName:   "app_linux_arm64.tar.gz",
-		},
-		{
-			name:            "darwin arm64",
-			osName:          "darwin",
-			arch:            "arm64",
-			formats:         []string{"tar.gz"},
-			excludePatterns: nil,
-			wantCount:       1,
-			wantFirstName:   "app_darwin_arm64.tar.gz",
-		},
-		{
-			name:            "linux amd64 no excludes",
-			osName:          "linux",
-			arch:            "amd64",
-			formats:         []string{"tar.gz", "zip"},
-			excludePatterns: nil,
-			wantCount:       3,
-			wantFirstName:   "app_linux_amd64.tar.gz",
-		},
-		{
-			name:            "no matches freebsd arm64",
-			osName:          "freebsd",
-			arch:            "arm64",
-			formats:         []string{"tar.gz"},
-			excludePatterns: nil,
-			wantCount:       0,
-		},
-		{
-			name:            "windows amd64",
-			osName:          "windows",
-			arch:            "amd64",
-			formats:         []string{"zip"},
-			excludePatterns: nil,
-			wantCount:       1,
-			wantFirstName:   "app_windows_amd64.zip",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got := MatchAssets(allAssets, tt.osName, tt.arch, tt.formats, tt.excludePatterns)
-			if len(got) != tt.wantCount {
-				names := make([]string, len(got))
-				for i, a := range got {
-					names[i] = a.Name
-				}
-				t.Fatalf("MatchAssets() returned %d assets %v, want %d", len(got), names, tt.wantCount)
-			}
-			if tt.wantCount > 0 && got[0].Name != tt.wantFirstName {
-				t.Errorf("MatchAssets() first asset = %q, want %q", got[0].Name, tt.wantFirstName)
-			}
-		})
-	}
-}
-
-func TestMatchAssets_PrefersGNUOverMusl(t *testing.T) {
-	t.Parallel()
-
-	assets := []github.Asset{
-		{Name: "bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz"},
-		{Name: "bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz"},
-	}
-
-	got := MatchAssets(assets, "linux", "amd64", []string{"tar.gz"}, nil)
-	if len(got) != 2 {
-		t.Fatalf("MatchAssets() returned %d assets, want 2", len(got))
-	}
-	if got[0].Name != "bat-v0.26.1-x86_64-unknown-linux-gnu.tar.gz" {
-		t.Fatalf("MatchAssets() first asset = %q, want GNU asset first", got[0].Name)
-	}
-}
-
+// TestChooseAsset checks the Asset choice from a Release: the Asset with all
+// that is said about the choice, what the user is asked, and the error when there
+// is none to choose.
 func TestChooseAsset(t *testing.T) {
 	t.Parallel()
 
@@ -560,10 +328,84 @@ func TestChooseAsset(t *testing.T) {
 			wantErrText: `invalid --asset value "tool[": syntax error in pattern`,
 		},
 		{
-			name:   "excluded pattern removes a match",
-			assets: []string{"tool_linux_amd64.tar.gz", "tool-debug_linux_amd64.tar.gz"},
-			prefs:  Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz"}, ExcludePatterns: []string{"*debug*"}},
+			name:   "Asset that one of the exclude patterns names is not chosen",
+			assets: []string{"tool_linux_amd64.tar.gz", "tool-debug_linux_amd64.tar.gz", "tool_linux_amd64.deb"},
+			prefs:  Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz"}, ExcludePatterns: []string{"*.deb", "*debug*"}},
 			want:   Choice{Asset: named("tool_linux_amd64.tar.gz"), How: OnlyMatch},
+		},
+		{
+			name: "file that cannot be installed is not chosen, whatever its type",
+			assets: []string{
+				"tool_linux_amd64",
+				"tool_linux_amd64.sha1", "tool_linux_amd64.sha256", "tool_linux_amd64.sha512", "tool_linux_amd64.md5",
+				"tool_linux_amd64.sha256sum", "tool_linux_amd64.sha512sum", "tool_linux_amd64.md5sum", "tool_linux_amd64.b3",
+				"tool_linux_amd64.sig", "tool_linux_amd64.asc", "tool_linux_amd64.minisig", "tool_linux_amd64.sigstore", "tool_linux_amd64.pem",
+				"tool_linux_amd64.sbom", "tool_linux_amd64.txt", "tool_linux_amd64.json",
+				"tool_linux_amd64.zsync", "tool_linux_amd64.bsdiff", "tool_linux_amd64.vsix", "tool_linux_amd64.flatpak", "tool_linux_amd64.snap", "tool_linux_amd64.dmg",
+				"tool_linux_amd64.tar.gz.SHA256",
+			},
+			prefs: linux,
+			want:  Choice{Asset: named("tool_linux_amd64"), How: OnlyMatch},
+		},
+		{
+			name:   "format nobody prefers is taken when there is no other",
+			assets: []string{"nvim-linux-x86_64.appimage", "nvim-linux-x86_64.appimage.zsync", "nvim-macos-x86_64.tar.gz"},
+			prefs:  linux,
+			want:   Choice{Asset: named("nvim-linux-x86_64.appimage"), How: OnlyMatch},
+		},
+		{
+			name:   "format nobody prefers ranks below the least preferred",
+			assets: []string{"tool_linux_amd64.appimage", "tool_linux_amd64.zip"},
+			prefs:  linux,
+			want:   Choice{Asset: named("tool_linux_amd64.zip"), How: Preferred},
+		},
+		{
+			name:      "format nobody prefers ranks the same as none",
+			assets:    []string{"tool_linux_amd64.appimage", "tool_linux_amd64", "tool_linux_amd64-zip"},
+			prefs:     linux,
+			pick:      1,
+			want:      Choice{Asset: named("tool_linux_amd64"), How: Prompted},
+			wantAsked: []string{"tool_linux_amd64.appimage", "tool_linux_amd64", "tool_linux_amd64-zip"},
+		},
+		{
+			name:   "name of the platform counts only as a word of its own",
+			assets: []string{"linuxkit-linux-amd64", "linuxkit-darwin-amd64", "linuxkit-linux-amd64v1"},
+			prefs:  linux,
+			want:   Choice{Asset: named("linuxkit-linux-amd64"), How: OnlyMatch},
+		},
+		{
+			name:      "macOS and arm64 go by any of their names, in Assets and in Prefs",
+			assets:    []string{"tool-darwin-arm64", "tool-macos-aarch64", "tool-mac-arm64", "tool-osx-aarch64", "tool-apple-arm64", "tool-linux-arm64", "tool-darwin-amd64"},
+			prefs:     Prefs{OS: "osx", Arch: "aarch64"},
+			want:      Choice{Asset: named("tool-darwin-arm64"), How: Prompted},
+			wantAsked: []string{"tool-darwin-arm64", "tool-macos-aarch64", "tool-mac-arm64", "tool-osx-aarch64", "tool-apple-arm64"},
+		},
+		{
+			name:      "Windows and amd64 go by any of their names, in Assets and in Prefs",
+			assets:    []string{"tool-windows-amd64.exe", "tool-win-x86_64.exe", "tool-win-x64.exe", "tool-darwin-amd64", "tool-windows-arm64.exe"},
+			prefs:     Prefs{OS: "win", Arch: "x64"},
+			want:      Choice{Asset: named("tool-windows-amd64.exe"), How: Prompted},
+			wantAsked: []string{"tool-windows-amd64.exe", "tool-win-x86_64.exe", "tool-win-x64.exe"},
+		},
+		{
+			name:      "32-bit x86 goes by any of its names but x86, which may be 64-bit",
+			assets:    []string{"tool-linux-386", "tool-linux-i386", "tool-linux-i686", "tool-linux-x86", "tool-linux-x86_64"},
+			prefs:     Prefs{OS: "Linux", Arch: "i686"},
+			want:      Choice{Asset: named("tool-linux-386"), How: Prompted},
+			wantAsked: []string{"tool-linux-386", "tool-linux-i386", "tool-linux-i686"},
+		},
+		{
+			name:      "universal Asset goes by any of its names",
+			assets:    []string{"tool-macos-all", "tool-macos-universal", "tool-macos-universal2"},
+			prefs:     Prefs{OS: "macOS", Arch: "x86_64"},
+			want:      Choice{Asset: named("tool-macos-all"), How: Prompted},
+			wantAsked: []string{"tool-macos-all", "tool-macos-universal", "tool-macos-universal2"},
+		},
+		{
+			name:   "system getRelease has no other names for goes by its own",
+			assets: []string{"tool_linux_riscv64.tar.gz", "tool_freebsd_amd64.tar.gz", "tool_FreeBSD_riscv64.tar.gz"},
+			prefs:  Prefs{OS: "freebsd", Arch: "riscv64"},
+			want:   Choice{Asset: named("tool_FreeBSD_riscv64.tar.gz"), How: OnlyMatch},
 		},
 		{
 			name:   "universal Asset for macOS matches Apple silicon",
@@ -582,6 +424,12 @@ func TestChooseAsset(t *testing.T) {
 			assets: []string{"tool_darwin_all.tar.gz", "tool_darwin_arm64.zip"},
 			prefs:  appleSilicon,
 			want:   Choice{Asset: named("tool_darwin_arm64.zip"), How: Preferred},
+		},
+		{
+			name:   "Asset for Apple silicon does not tie with a universal one in the same format",
+			assets: []string{"tool_darwin_all.tar.gz", "tool_darwin_arm64.tar.gz"},
+			prefs:  appleSilicon,
+			want:   Choice{Asset: named("tool_darwin_arm64.tar.gz"), How: Preferred},
 		},
 		{
 			name:   "Asset for an Intel Mac ranks above a universal one",
@@ -703,21 +551,3 @@ func TestChooseAsset(t *testing.T) {
 // named returns an Asset with nothing but a name, which is all an Asset choice
 // looks at.
 func named(name string) github.Asset { return github.Asset{Name: name} }
-
-func TestMatchAssetsAcceptsPlatformAliases(t *testing.T) {
-	t.Parallel()
-
-	assets := []github.Asset{
-		{Name: "tool_linux_amd64.tar.gz"},
-		{Name: "tool_linux_arm64.tar.gz"},
-		{Name: "tool_darwin_arm64.tar.gz"},
-	}
-	got := MatchAssets(assets, "Linux", "x86_64", []string{"tar.gz"}, nil)
-	if len(got) != 1 || got[0].Name != "tool_linux_amd64.tar.gz" {
-		t.Errorf("MatchAssets(Linux, x86_64) = %v, want the linux amd64 asset", got)
-	}
-	got = MatchAssets(assets, "macos", "aarch64", []string{"tar.gz"}, nil)
-	if len(got) != 1 || got[0].Name != "tool_darwin_arm64.tar.gz" {
-		t.Errorf("MatchAssets(macos, aarch64) = %v, want the darwin arm64 asset", got)
-	}
-}
