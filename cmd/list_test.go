@@ -149,6 +149,7 @@ func TestRunListRepositoryArgumentWithTagListsAssets(t *testing.T) {
 }
 
 func TestListRejectsInvalidRepositoryArgument(t *testing.T) {
+	useTestCommandDeps(t, nil)
 	cmd := &cobra.Command{}
 	addListFlags(cmd)
 	if err := validateRepoArgs(cmd, []string{"tool"}); err != nil {

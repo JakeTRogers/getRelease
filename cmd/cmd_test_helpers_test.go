@@ -79,6 +79,21 @@ func latestV2Client(t *testing.T) *fakeReleaseClient {
 	}
 }
 
+// TestMain keeps the tests away from the config and History of whoever runs
+// them. Until a test calls useTestCommandDeps, opening the config or finding
+// the History file panics. An error could go unnoticed: list and completion go
+// on without a History they cannot open, and a test that expects a command to
+// fail could take it for that failure.
+func TestMain(m *testing.M) {
+	openConfig = func() (*config.Store, error) {
+		panic("this test would open the real config: call useTestCommandDeps first")
+	}
+	historyFilePath = func() (string, error) {
+		panic("this test would use the real History file: call useTestCommandDeps first")
+	}
+	m.Run()
+}
+
 // useTestCommandDeps swaps the seams of deps.go for the test: prompts that
 // take their default, client as the GitHub client when it is not nil, a config
 // file of the test's own with no environment over it, a History file of the

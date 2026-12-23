@@ -20,9 +20,14 @@ import (
 // what the config commands add: opening the config, and rendering what the
 // config module returns.
 
+// realOpenConfig is the openConfig that the commands use, which TestMain takes
+// away from the tests.
+var realOpenConfig = openConfig
+
 // This is the one test of the openConfig seam itself, which every other test
-// swaps out through useTestCommandDeps. So it alone sets the config's real
-// location and GETRELEASE_* variables instead of using setConfig.
+// swaps out through useTestCommandDeps. So it alone calls the real one, and
+// sets the config's real location and GETRELEASE_* variables instead of using
+// setConfig.
 func TestOpenConfigReadsTheDefaultLocationUnderTheEnvironment(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("XDG_CONFIG_HOME names the config directory on Linux only")
@@ -41,13 +46,13 @@ func TestOpenConfigReadsTheDefaultLocationUnderTheEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	store, err := openConfig()
+	store, err := realOpenConfig()
 	if err != nil {
 		t.Fatalf("openConfig() error: %v", err)
 	}
-	cfg, err := loadConfig()
+	cfg, err := effectiveConfig(store)
 	if err != nil {
-		t.Fatalf("loadConfig() error: %v", err)
+		t.Fatalf("effectiveConfig() error: %v", err)
 	}
 
 	if store.Path() != cfgPath {

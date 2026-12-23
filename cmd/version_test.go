@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -94,14 +92,8 @@ func TestModulePathMatchesReportedMajorVersion(t *testing.T) {
 
 func TestRootVersionFlag(t *testing.T) {
 	// A malformed config file proves --version answers without loading config.
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	if err := os.MkdirAll(filepath.Join(cfgDir, "getRelease"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cfgDir, "getRelease", "config.yaml"), []byte("cooldown: [unclosed\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	useTestCommandDeps(t, nil)
+	writeConfigFile(t, "cooldown: [unclosed\n")
 
 	out, err := executeRoot(t, "--version")
 	if err != nil {
