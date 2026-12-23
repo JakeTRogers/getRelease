@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -99,10 +100,10 @@ func TestRelocateReportSumsUpAsText(t *testing.T) {
 	tests := []struct {
 		name    string
 		result  relocate.Result
-		updated bool
+		saveErr error
 		want    string
 	}{
-		{name: "installDir set", result: relocate.Result{InstallDir: "/new"}, updated: true, want: "🔧 Set installDir to /new\n"},
+		{name: "installDir set", result: relocate.Result{InstallDir: "/new"}, want: "🔧 Set installDir to /new\n"},
 		{name: "dry run", result: relocate.Result{InstallDir: "/new", DryRun: true}, want: "🔵 Would set installDir to /new\n"},
 		{
 			name:   "blocked",
@@ -110,12 +111,17 @@ func TestRelocateReportSumsUpAsText(t *testing.T) {
 			want:   "⚠️ installDir was not changed because some binaries could not be moved; fix them and run relocate again\n",
 		},
 		{
+			name:    "config not saved, with an old copy not removed",
+			result:  relocate.Result{InstallDir: "/new", Binaries: []relocate.BinaryResult{relocated(relocate.RemoveFailed)}},
+			saveErr: fs.ErrPermission,
+			want:    "⚠️ installDir was not changed because the config could not be saved; fix that and run relocate again\n",
+		},
+		{
 			name: "Binaries Shadowed and not on PATH",
 			result: relocate.Result{InstallDir: "/new", Lookup: lookup.Findings{
 				Shadowed:  []lookup.Shadowed{{Name: "bat", InstallPath: "/new/bat", By: "/usr/bin/bat"}, {Name: "fd", InstallPath: "/new/fd", By: "/opt/fd"}},
 				NotOnPath: []string{"/new/gh", "/new/jq"},
 			}},
-			updated: true,
 			want: `🔧 Set installDir to /new
 ⚠️ Note: bat on your PATH is /usr/bin/bat, not /new/bat
 ⚠️ Note: fd on your PATH is /opt/fd, not /new/fd
@@ -130,7 +136,7 @@ func TestRelocateReportSumsUpAsText(t *testing.T) {
 			// One buffer for both, as on a terminal.
 			r := &relocateReport{out: &out, errOut: &out}
 
-			if err := r.finish(tt.result, tt.updated); err != nil {
+			if err := r.finish(tt.result, tt.saveErr); err != nil {
 				t.Fatalf("finish() error = %v", err)
 			}
 			if got := out.String(); got != tt.want {
@@ -168,7 +174,7 @@ func TestRelocateReportWritesJSONOnceAtTheEnd(t *testing.T) {
 	if out.Len() != 0 {
 		t.Errorf("wrote %q before the Relocation was over, want JSON written once", out.String())
 	}
-	if err := r.finish(result, false); err != nil {
+	if err := r.finish(result, nil); err != nil {
 		t.Fatalf("finish() error = %v", err)
 	}
 
@@ -236,7 +242,7 @@ func TestRelocateReportReturnsTheFirstWriteError(t *testing.T) {
 
 	r.binary(relocated(relocate.Moved))
 
-	if err := r.finish(relocate.Result{InstallDir: "/new"}, true); err == nil || !strings.Contains(err.Error(), "writing output") {
+	if err := r.finish(relocate.Result{InstallDir: "/new"}, nil); err == nil || !strings.Contains(err.Error(), "writing output") {
 		t.Errorf("finish() error = %v, want the error writing the Binary's result", err)
 	}
 }
@@ -343,6 +349,101 @@ func TestRelocateLeavesTheModeOfTheOriginalAlone(t *testing.T) {
 	}
 	if after.Mode() != before.Mode() {
 		t.Errorf("mode of %s = %v, want it left at %v", oldPath, after.Mode(), before.Mode())
+	}
+}
+
+// TestRelocateReportsBinariesWhenConfigCannotBeSaved checks that a Relocation
+// whose config cannot be saved still reports the Binaries it moved, fails with
+// the config error, and is finished by relocate once the config can be written.
+func TestRelocateReportsBinariesWhenConfigCannotBeSaved(t *testing.T) {
+	tests := []struct {
+		format    string
+		want      string
+		wantAgain string
+	}{
+		{
+			format: "text",
+			want: `🚚 Moved acme/tool: {{OLD}}/tool -> {{NEW}}/tool
+⚠️ installDir was not changed because the config could not be saved; fix that and run relocate again
+`,
+			wantAgain: `✓  Already in place acme/tool: {{NEW}}/tool
+🔧 Set installDir to {{NEW}}
+`,
+		},
+		{
+			format: "json",
+			want: `{
+  "dryRun": false,
+  "installDir": "{{NEW}}",
+  "installDirUpdated": false,
+  "binaries": [
+    {
+      "package": "acme/tool",
+      "binary": "tool",
+      "from": "{{OLD}}/tool",
+      "to": "{{NEW}}/tool",
+      "status": "moved"
+    }
+  ]
+}
+`,
+			wantAgain: `{
+  "dryRun": false,
+  "installDir": "{{NEW}}",
+  "installDirUpdated": true,
+  "binaries": [
+    {
+      "package": "acme/tool",
+      "binary": "tool",
+      "from": "{{NEW}}/tool",
+      "to": "{{NEW}}/tool",
+      "status": "in-place"
+    }
+  ]
+}
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.format, func(t *testing.T) {
+			oldDir, newDir := setupRelocate(t)
+			usePath(newDir)
+			oldPath, newPath := filepath.Join(oldDir, "tool"), filepath.Join(newDir, "tool")
+			writeExecutableFile(t, oldPath)
+			writeHistoryRecords(t, []history.Package{newHistoryRecord("a1", "acme", "tool", "v1.0.0", "tool", "tool", oldPath)})
+			setCommandFlag(t, relocateCmd, "format", tt.format)
+			configDir := filepath.Dir(testConfigStore(t).Path())
+			makeReadOnly(t, configDir)
+			placeholders := strings.NewReplacer(oldDir, "{{OLD}}", newDir, "{{NEW}}")
+
+			out, _, err := execRelocate(t, newDir)
+			if err == nil || !strings.HasPrefix(err.Error(), "saving config: ") {
+				t.Errorf("relocate error = %v, want the error saving the config", err)
+			}
+			if got := placeholders.Replace(out); got != tt.want {
+				t.Errorf("output =\n%s\nwant\n%s", got, tt.want)
+			}
+			if got := loadHistoryRecords(t)[0].Binaries[0].InstallPath; got != newPath {
+				t.Errorf("recorded install path = %q, want %q", got, newPath)
+			}
+			if got := config.InstallDir.In(loadTestConfig(t)); got != oldDir {
+				t.Errorf("configured installDir = %q, want it left at %q", got, oldDir)
+			}
+
+			if err := os.Chmod(configDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			out, _, err = execRelocate(t, newDir)
+			if err != nil {
+				t.Errorf("relocate again error = %v, want it to succeed", err)
+			}
+			if got := placeholders.Replace(out); got != tt.wantAgain {
+				t.Errorf("output again =\n%s\nwant\n%s", got, tt.wantAgain)
+			}
+			if got := config.InstallDir.In(loadTestConfig(t)); got != newDir {
+				t.Errorf("configured installDir after running again = %q, want %q", got, newDir)
+			}
+		})
 	}
 }
 
@@ -590,6 +691,21 @@ func TestRelocateSucceedsWhenNotesCannotBeWritten(t *testing.T) {
 	}
 	if want := "🚚 Moved acme/tool: " + oldPath + " -> " + filepath.Join(newDir, "tool") + "\n🔧 Set installDir to " + newDir + "\n"; out.String() != want {
 		t.Errorf("stdout = %q, want %q", out.String(), want)
+	}
+}
+
+// When the config cannot be saved and the report cannot be written either,
+// relocate returns both errors, whether or not a Binary needs attention too.
+func TestRelocateReturnsBothConfigAndWriteErrors(t *testing.T) {
+	_, newDir := setupReadOnlyOldCopy(t)
+	makeReadOnly(t, filepath.Dir(testConfigStore(t).Path()))
+	relocateCmd.SetOut(failingWriter{})
+	relocateCmd.SetErr(io.Discard)
+
+	err := relocateCmd.RunE(relocateCmd, []string{newDir})
+
+	if err == nil || !strings.HasPrefix(err.Error(), "saving config: ") || !strings.HasSuffix(err.Error(), "\nwriting output: disk full") {
+		t.Errorf("relocate error = %v, want the errors saving the config and writing the report", err)
 	}
 }
 

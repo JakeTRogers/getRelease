@@ -175,3 +175,5 @@ If a binary is `failed`, the exit status is 1. No JSON is printed if the [whole 
 A file that several packages share is listed once in `shadowed` and `notOnPath`.
 
 `status` is `moved`, `would-move` (with `--dry-run`), `in-place`, `missing`, `conflict`, `invalid`, `failed` or `remove-failed`. [When something is in the way](upgrades.md#when-something-is-in-the-way) explains the last four.
+
+If the binaries were moved but `config.yaml` can't be saved, the object is still printed, with the result of every binary. `installDirUpdated` is `false`, and the exit status is 1. Once `config.yaml` can be saved, run `relocate` again: it finds the binaries `in-place` and sets `installDir`.

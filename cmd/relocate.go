@@ -64,13 +64,15 @@ func runRelocate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	updated := result.InstallDirMayChange()
-	if updated {
+	var saveErr error
+	if result.InstallDirMayChange() {
 		if _, err := store.Set(config.InstallDir.Name(), dir); err != nil {
-			return fmt.Errorf("saving config: %w", err)
+			saveErr = fmt.Errorf("saving config: %w", err)
 		}
 	}
-	if err := report.finish(result, updated); err != nil {
+	// The Binaries have moved by now, so they are reported even when the
+	// config could not be saved.
+	if err := errors.Join(saveErr, report.finish(result, saveErr)); err != nil {
 		return err
 	}
 	if result.NeedsAttention() {
@@ -116,18 +118,22 @@ func (r *relocateReport) binary(b relocate.BinaryResult) {
 
 // finish ends the report of the Relocation that produced result: it writes
 // the Result as JSON, or says as text what became of the configured Install
-// directory, which updated reports was set, and notes what keeps Binaries from
-// being run by name. It returns the first error writing any of the report but
-// those notes.
-func (r *relocateReport) finish(result relocate.Result, updated bool) error {
+// directory, and notes what keeps Binaries from being run by name. saveErr is
+// the error saving the config with the new Install directory, or nil when it
+// was saved or was not to change. finish returns the first error writing any of
+// the report but those notes.
+func (r *relocateReport) finish(result relocate.Result, saveErr error) error {
+	updated := result.InstallDirMayChange() && saveErr == nil
 	return r.liveReport.finish(newRelocationJSON(result, updated), func() {
 		switch {
 		case result.DryRun:
 			r.status(status.DryRun, "Would set installDir to %s", result.InstallDir)
-		case updated:
-			r.status(status.Configured, "Set installDir to %s", result.InstallDir)
-		default:
+		case !result.InstallDirMayChange():
 			r.status(status.Warning, "installDir was not changed because some binaries could not be moved; fix them and run relocate again")
+		case saveErr != nil:
+			r.status(status.Warning, "installDir was not changed because the config could not be saved; fix that and run relocate again")
+		default:
+			r.status(status.Configured, "Set installDir to %s", result.InstallDir)
 		}
 		var notes lookupNotes
 		notes.write(r.errOut, result.Lookup)
