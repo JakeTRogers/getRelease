@@ -189,11 +189,6 @@ func write(path string, pkgs []Package) error {
 	return nil
 }
 
-// Path returns the path of the History file.
-func (h *History) Path() string {
-	return h.path
-}
-
 // Packages returns every Package in History, in recorded order.
 func (h *History) Packages() []Package {
 	out := make([]Package, len(h.packages))
