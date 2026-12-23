@@ -7,6 +7,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/history/historytest"
 	"github.com/spf13/cobra"
 )
 
@@ -237,12 +238,15 @@ func TestInstalledTargetCommandCompletions(t *testing.T) {
 	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", presentPath),
 		newHistoryRecord("rec2", "cli", "missing", "v1.0.0", "missing", "missing", filepath.Join(t.TempDir(), "bin", "missing")),
+		// A Binary that cannot be examined may well be there.
+		newHistoryRecord("rec3", "cli", "locked", "v1.0.0", "locked", "locked", historytest.UnexaminablePath(t)),
 	})
 
 	for _, tt := range []struct {
 		name string
 		cmd  *cobra.Command
 	}{
+		{name: "upgrade", cmd: upgradeCmd},
 		{name: "pin", cmd: pinCmd},
 		{name: "unpin", cmd: unpinCmd},
 		{name: "uninstall", cmd: uninstallCmd},
@@ -253,7 +257,7 @@ func TestInstalledTargetCommandCompletions(t *testing.T) {
 				t.Fatalf("%s ValidArgsFunction directive = %v, want %v", tt.name, directive, cobra.ShellCompDirectiveNoFileComp)
 			}
 
-			want := []string{"tool\tcli/tool", "cli/tool\ttool"}
+			want := []string{"locked\tcli/locked", "tool\tcli/tool", "cli/locked\tlocked", "cli/tool\ttool"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s ValidArgsFunction = %v, want %v", tt.name, got, want)
 			}

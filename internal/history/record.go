@@ -61,9 +61,29 @@ func (p Package) BinaryNames() []string {
 	return names
 }
 
-// Installed reports whether any of the Package's Binaries is still on disk.
+// Installed reports whether any of the Package's Binaries counts as still
+// installed, as Binary.Installed says.
 func (p Package) Installed() bool {
-	return slices.ContainsFunc(p.Binaries, Binary.Installed)
+	installed, _ := p.examine()
+	return installed
+}
+
+// examine reports whether any of the Package's Binaries counts as still
+// installed and, when only ones that cannot be examined do, returns those. It
+// looks at each Binary once, so the two always agree.
+func (p Package) examine() (installed bool, unexamined []Unexamined) {
+	for _, b := range p.Binaries {
+		counts, err := b.examine()
+		if !counts {
+			continue
+		}
+		if err == nil {
+			return true, nil
+		}
+		installed = true
+		unexamined = append(unexamined, Unexamined{Package: p.clone(), Err: err})
+	}
+	return installed, unexamined
 }
 
 // is reports whether p is the Package owner/repo on host. GitHub compares

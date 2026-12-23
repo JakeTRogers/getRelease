@@ -443,6 +443,72 @@ func TestUpgradeAllEndToEnd(t *testing.T) {
 	}
 }
 
+// TestUpgradeAllTriesABinaryInADirectoryItMayNotEnter checks that upgrade --all
+// upgrades a Package whose Binary only sudo can reach, and reports it as failed
+// where there is no sudo.
+func TestUpgradeAllTriesABinaryInADirectoryItMayNotEnter(t *testing.T) {
+	tests := []struct {
+		name string
+		sudo bool
+		// wantErr, wantStdout and wantStderr are part of what each says; an
+		// empty wantErr means none.
+		wantErr, wantStdout, wantStderr string
+		// wantTag is the Release of cli/tool in History afterwards.
+		wantTag string
+	}{
+		{name: "with sudo", sudo: true, wantStdout: "1 checked, 1 upgraded, 0 unchanged, 0 failed\n", wantTag: "v2.0.0"},
+		{
+			name:       "without sudo",
+			wantErr:    "upgrade --all completed with failures:\ncli/tool: ",
+			wantStdout: "1 checked, 0 upgraded, 0 unchanged, 1 failed\n",
+			wantStderr: "🔴 Failed upgrading cli/tool: ",
+			wantTag:    "v1.0.0",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useTestCommandDeps(t, toolAtV2("tool_linux_amd64"))
+			binDir := t.TempDir()
+			path := filepath.Join(binDir, "tool")
+			if err := os.WriteFile(path, []byte("old"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			setTestConfig(t, t.TempDir(), binDir)
+			setConfig(t, "installCommand", "auto")
+			writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool_linux_amd64", "tool", path)})
+			makeReadOnly(t, binDir)
+			if err := os.Chmod(binDir, 0); err != nil {
+				t.Fatal(err)
+			}
+			if tt.sudo {
+				useTestSudo(t)
+			}
+
+			out, errOut, err := runCommand(t, true, nil, map[string]string{"all": "true"})
+
+			if (err != nil) != (tt.wantErr != "") || err != nil && !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("runUpgrade() error = %v, want %q", err, tt.wantErr)
+			}
+			if !strings.Contains(out, tt.wantStdout) || !strings.Contains(errOut, tt.wantStderr) {
+				t.Errorf("stdout:\n%s\nstderr:\n%s\nwant them to say %q and %q", out, errOut, tt.wantStdout, tt.wantStderr)
+			}
+			if tag := loadHistoryRecords(t)[0].Tag; tag != tt.wantTag {
+				t.Errorf("History has cli/tool at %s, want %s", tag, tt.wantTag)
+			}
+			if err := os.Chmod(binDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if replaced := string(data) != "old"; replaced != tt.sudo {
+				t.Errorf("Binary replaced = %v, want %v", replaced, tt.sudo)
+			}
+		})
+	}
+}
+
 // TestVerboseLeavesJSONAlone checks that -v and -vv add nothing to the JSON on
 // stdout.
 func TestVerboseLeavesJSONAlone(t *testing.T) {

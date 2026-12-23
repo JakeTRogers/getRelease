@@ -405,7 +405,7 @@ func (h *History) Clear() error {
 	return h.commit(removing(h.Packages()))
 }
 
-// Installed returns the Packages that still have a Binary installed.
+// Installed returns the Packages that count as still installed.
 func (h *History) Installed() []Package {
 	var out []Package
 	for _, p := range h.packages {
@@ -416,28 +416,64 @@ func (h *History) Installed() []Package {
 	return out
 }
 
-// Prune returns the Packages that no longer have any Binary installed and,
-// unless dryRun, removes them from History. A dry run writes nothing. A
-// Package another run reinstalled since this History was read is kept.
-func (h *History) Prune(dryRun bool) ([]Package, error) {
-	var pruned []Package
-	for _, p := range h.packages {
-		if !p.Installed() {
-			pruned = append(pruned, p.clone())
-		}
-	}
-	if dryRun || len(pruned) == 0 {
+// Pruned is what Prune did, or would do had it not been a dry run.
+type Pruned struct {
+	// Packages are the Packages removed from History.
+	Packages []Package
+	// Unexamined lists the Binaries that kept their Packages in History only
+	// because they could not be examined. A Package with another Binary on
+	// disk stays whatever they are, so its Binaries are not among them.
+	Unexamined []Unexamined
+}
+
+// Unexamined is a Binary that could not be examined, so that it counts as
+// still installed.
+type Unexamined struct {
+	Package Package
+	// Err says why, naming the Binary's install path.
+	Err error
+}
+
+// Prune removes from History the Packages that no longer count as installed.
+// It looks at their Binaries again as it writes, so what it returns is what it
+// did, and a Package another run reinstalled since this History was read is
+// kept. So is one another run recorded since. A dry run writes nothing, and
+// neither does a Prune that finds no Package to remove.
+func (h *History) Prune(dryRun bool) (Pruned, error) {
+	_, pruned := h.partition(h.packages)
+	if dryRun || len(pruned.Packages) == 0 {
 		return pruned, nil
 	}
 	err := h.commit(func(pkgs []Package) []Package {
-		return slices.DeleteFunc(pkgs, func(q Package) bool {
-			return !q.Installed() && slices.ContainsFunc(pruned, func(p Package) bool { return q.is(p.Host, p.Owner, p.Repo) })
-		})
+		pkgs, pruned = h.partition(pkgs)
+		return pkgs
 	})
 	if err != nil {
-		return nil, err
+		return Pruned{}, err
 	}
 	return pruned, nil
+}
+
+// partition returns the Packages of pkgs that Prune keeps, and what it reports
+// when it keeps only those. It judges no Package that this History does not
+// hold, and changes nothing.
+func (h *History) partition(pkgs []Package) ([]Package, Pruned) {
+	kept := make([]Package, 0, len(pkgs))
+	var pruned Pruned
+	for _, p := range pkgs {
+		if index(h.packages, p.Host, p.Owner, p.Repo) < 0 {
+			kept = append(kept, p)
+			continue
+		}
+		installed, unexamined := p.examine()
+		if installed {
+			kept = append(kept, p)
+		} else {
+			pruned.Packages = append(pruned.Packages, p.clone())
+		}
+		pruned.Unexamined = append(pruned.Unexamined, unexamined...)
+	}
+	return kept, pruned
 }
 
 // OthersAt returns the Packages other than p that record a Binary at path,

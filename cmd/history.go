@@ -298,20 +298,29 @@ var historyPruneCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		write := writePrune
 		if dryRun {
-			return writePruneDryRun(cmd.OutOrStdout(), pruned)
+			write = writePruneDryRun
 		}
-		if len(pruned) == 0 {
-			if err := printStatus(cmd.OutOrStdout(), status.Skipped, "No history records to prune."); err != nil {
-				return fmt.Errorf("writing prune empty message: %w", err)
-			}
-			return nil
+		if err := write(cmd.OutOrStdout(), pruned.Packages); err != nil {
+			return err
 		}
-		if err := printStatus(cmd.OutOrStdout(), status.Forgotten, "Removed %d history record(s).", len(pruned)); err != nil {
-			return fmt.Errorf("writing prune summary: %w", err)
-		}
-		return writePruneRows(cmd.OutOrStdout(), pruned)
+		return writePruneNotes(cmd.ErrOrStderr(), pruned.Unexamined)
 	},
+}
+
+// writePrune reports the Packages history prune removed.
+func writePrune(w io.Writer, pruned []history.Package) error {
+	if len(pruned) == 0 {
+		if err := printStatus(w, status.Skipped, "No history records to prune."); err != nil {
+			return fmt.Errorf("writing prune empty message: %w", err)
+		}
+		return nil
+	}
+	if err := printStatus(w, status.Forgotten, "Removed %d history record(s).", len(pruned)); err != nil {
+		return fmt.Errorf("writing prune summary: %w", err)
+	}
+	return writePruneRows(w, pruned)
 }
 
 // writePruneDryRun reports the Packages history prune would remove.
@@ -333,6 +342,17 @@ func writePruneDryRun(w io.Writer, pruned []history.Package) error {
 	}
 	if err := printStatus(w, status.DryRun, "%d record(s) would be removed.", len(pruned)); err != nil {
 		return fmt.Errorf("writing prune dry-run summary: %w", err)
+	}
+	return nil
+}
+
+// writePruneNotes says which Binaries history prune keeps a Package for because
+// they could not be examined, and why.
+func writePruneNotes(w io.Writer, unexamined []history.Unexamined) error {
+	for _, u := range unexamined {
+		if err := printStatus(w, status.Warning, "Note: %s stays in history because a binary could not be checked: %v", u.Package.Label(), u.Err); err != nil {
+			return fmt.Errorf("writing prune note on %s: %w", u.Package.Label(), err)
+		}
 	}
 	return nil
 }

@@ -12,7 +12,7 @@ import (
 var upgradeCmd = &cobra.Command{
 	Use:   "upgrade [<target> | --owner <owner> --repo <repo> [--host <host>] | --all]",
 	Short: "Upgrade a previously installed binary",
-	Long: `Upgrade a previously installed Package using install history, or use --all to upgrade every installed Package still present on disk.
+	Long: `Upgrade a previously installed Package using install history, or use --all to upgrade every installed Package, except those whose binaries are all gone from disk.
 
 The target is an installed binary name, owner/repo, or host/owner/repo; --owner and --repo, with --host when needed, select it instead. When the same owner/repo is installed from several hosts, name its host.`,
 	Args: validateUpgradeArgs,
@@ -28,7 +28,7 @@ func init() {
 // addUpgradeFlags registers the upgrade command's flags on cmd.
 func addUpgradeFlags(cmd *cobra.Command) {
 	addTargetFlags(cmd)
-	cmd.Flags().Bool("all", false, "upgrade all installed packages still present on disk")
+	cmd.Flags().Bool("all", false, "upgrade all installed packages, except those whose binaries are all gone from disk")
 	cmd.Flags().Bool("dry-run", false, "show what would be upgraded")
 	cmd.Flags().Bool("exit-code", false, "with --dry-run, exit with status 3 if any package would be upgraded")
 	addCooldownFlag(cmd)

@@ -149,6 +149,6 @@ Completion knows your history:
 | Press Tab after | To complete |
 | --- | --- |
 | `getRelease`, `getRelease list` | Every `owner/repo` in history, next to the subcommands |
-| `getRelease upgrade`, `pin`, `unpin`, `uninstall` | Packages whose binaries are still on disk |
+| `getRelease upgrade`, `pin`, `unpin`, `uninstall` | Packages with a binary that's still on disk, or that can't be checked |
 | `--owner` (`-o`), `--repo` (`-r`) | Owners in history, and that owner's repositories |
 | `getRelease pin --level` | `patch`, `minor` and `major` |

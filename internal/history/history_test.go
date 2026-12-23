@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,6 +55,14 @@ func installedFile(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// unexaminablePath returns a path that cannot be examined, so that nobody can
+// say whether a Binary is there. Its name is longer than any filesystem
+// allows, which holds even when the tests run as root.
+func unexaminablePath(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), strings.Repeat("x", 300))
 }
 
 func TestRecordInstall(t *testing.T) {
@@ -243,12 +252,14 @@ func TestRecordInstallReportsPreviousInstall(t *testing.T) {
 	t.Parallel()
 	kept := installedFile(t, "kept")
 	stale := installedFile(t, "stale")
+	unexaminable := unexaminablePath(t)
 	h := openHistory(t, Package{
 		ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.0.0",
 		Binaries: []Binary{
 			{Name: "kept", InstallPath: kept},
 			{Name: "stale", InstallPath: stale},
 			{Name: "gone", InstallPath: filepath.Join(t.TempDir(), "gone")},
+			{Name: "unexaminable", InstallPath: unexaminable},
 			{Name: "unrecorded"},
 		},
 	})
@@ -260,7 +271,7 @@ func TestRecordInstallReportsPreviousInstall(t *testing.T) {
 	if got.Previous == nil || got.Previous.Tag != "v1.0.0" {
 		t.Fatalf("Previous = %+v, want the v1.0.0 install", got.Previous)
 	}
-	if want := []string{stale}; !slices.Equal(got.Untracked, want) {
+	if want := []string{stale, unexaminable}; !slices.Equal(got.Untracked, want) {
 		t.Errorf("Untracked = %v, want %v", got.Untracked, want)
 	}
 	if got.Package.Tag != "v1.1.0" || got.Package.ID != "rec1" {
@@ -645,43 +656,82 @@ func TestRemoveAndByID(t *testing.T) {
 
 func TestInstalledAndPrune(t *testing.T) {
 	t.Parallel()
-	present := installedFile(t, "present")
-	missing := filepath.Join(t.TempDir(), "missing")
+	present := Binary{InstallPath: installedFile(t, "present")}
+	missing := Binary{InstallPath: filepath.Join(t.TempDir(), "missing")}
+	dangling := Binary{InstallPath: filepath.Join(t.TempDir(), "dangling")}
+	if err := os.Symlink(missing.InstallPath, dangling.InstallPath); err != nil {
+		t.Fatal(err)
+	}
+	underFile := Binary{InstallPath: filepath.Join(present.InstallPath, "tool")}
+	unexaminable := Binary{InstallPath: unexaminablePath(t)}
+	other := Binary{InstallPath: unexaminablePath(t)}
 	pkgs := []Package{
-		{ID: "installed", Owner: "a", Repo: "installed", Binaries: []Binary{{InstallPath: missing}, {InstallPath: present}}},
-		{ID: "missing", Owner: "a", Repo: "missing", Binaries: []Binary{{InstallPath: missing}}},
+		{ID: "installed", Owner: "a", Repo: "installed", Binaries: []Binary{missing, present}},
+		{ID: "missing", Owner: "a", Repo: "missing", Binaries: []Binary{missing}},
+		{ID: "dangling", Owner: "a", Repo: "dangling", Binaries: []Binary{dangling}},
+		{ID: "under-a-file", Owner: "a", Repo: "under-a-file", Binaries: []Binary{underFile}},
 		{ID: "no-path", Owner: "a", Repo: "no-path", Binaries: []Binary{{Name: "tool"}}},
 		{ID: "no-binaries", Owner: "a", Repo: "no-binaries"},
+		{ID: "unexaminable", Owner: "a", Repo: "unexaminable", Binaries: []Binary{unexaminable, other}},
+		{ID: "missing-unexaminable", Owner: "a", Repo: "missing-unexaminable", Binaries: []Binary{missing, unexaminable}},
+		{ID: "installed-unexaminable", Owner: "a", Repo: "installed-unexaminable", Binaries: []Binary{unexaminable, present}},
 	}
+	installed := []string{"installed", "unexaminable", "missing-unexaminable", "installed-unexaminable"}
 
 	tests := []struct {
 		name   string
 		dryRun bool
 		want   []string
 	}{
-		{name: "dry run leaves History alone", dryRun: true, want: []string{"installed", "missing", "no-path", "no-binaries"}},
-		{name: "prune removes Packages not installed", want: []string{"installed"}},
+		{name: "dry run leaves History alone", dryRun: true, want: ids(pkgs)},
+		{name: "prune removes Packages not installed", want: installed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			h := openHistory(t, pkgs...)
 
-			if got := ids(h.Installed()); !slices.Equal(got, []string{"installed"}) {
-				t.Errorf("Installed = %v, want [installed]", got)
+			if got := ids(h.Installed()); !slices.Equal(got, installed) {
+				t.Errorf("Installed = %v, want %v", got, installed)
 			}
 			pruned, err := h.Prune(tt.dryRun)
 			if err != nil {
 				t.Fatalf("Prune: %v", err)
 			}
-			if got := ids(pruned); !slices.Equal(got, []string{"missing", "no-path", "no-binaries"}) {
-				t.Errorf("Prune = %v, want the three Packages not installed", got)
+			if got, want := ids(pruned.Packages), []string{"missing", "dangling", "under-a-file", "no-path", "no-binaries"}; !slices.Equal(got, want) {
+				t.Errorf("Prune removed %v, want %v", got, want)
+			}
+			// A Package with a Binary on disk is kept for that one, whatever
+			// becomes of its others.
+			want := []string{
+				"unexaminable " + unexaminable.InstallPath,
+				"unexaminable " + other.InstallPath,
+				"missing-unexaminable " + unexaminable.InstallPath,
+			}
+			if got := unexamined(t, pruned); !slices.Equal(got, want) {
+				t.Errorf("Prune kept for a Binary it could not examine:\n%v\nwant\n%v", got, want)
 			}
 			if got := ids(h.Packages()); !slices.Equal(got, tt.want) {
 				t.Errorf("Packages after Prune = %v, want %v", got, tt.want)
 			}
 		})
 	}
+}
+
+// unexamined returns, for each Binary that Prune could not examine, the ID of
+// its Package and the path that the error saying why names.
+func unexamined(t *testing.T, pruned Pruned) []string {
+	t.Helper()
+	out := []string{}
+	for _, u := range pruned.Unexamined {
+		why, ok := errors.AsType[*fs.PathError](u.Err)
+		if !ok {
+			t.Errorf("Prune says of a Binary of %s it could not examine: %v, want an error naming its path", u.Package.ID, u.Err)
+			continue
+		}
+		out = append(out, u.Package.ID+" "+why.Path)
+	}
+	return out
 }
 
 func TestBinaryOnDisk(t *testing.T) {
@@ -698,19 +748,21 @@ func TestBinaryOnDisk(t *testing.T) {
 	}
 
 	tests := []struct {
-		name    string
-		path    string
+		name string
+		path string
+		// want is what OnDisk reports, with an error when wantErr is set.
 		want    bool
 		wantErr bool
+		// wantInstalled is whether the Binary counts as still installed.
+		wantInstalled bool
 	}{
-		{name: "a file", path: file, want: true},
-		{name: "a link to a file", path: link, want: true},
+		{name: "a file", path: file, want: true, wantInstalled: true},
+		{name: "a link to a file", path: link, want: true, wantInstalled: true},
 		{name: "no recorded path"},
 		{name: "nothing at the path", path: filepath.Join(dir, "gone")},
 		{name: "a link to nothing", path: dangling},
-		// A name longer than any filesystem allows cannot be examined, even
-		// when the tests run as root.
-		{name: "a path that cannot be examined", path: filepath.Join(dir, strings.Repeat("x", 300)), wantErr: true},
+		{name: "a path that cannot be examined", path: unexaminablePath(t), wantErr: true, wantInstalled: true},
+		{name: "a file in the place of its directory", path: filepath.Join(file, "tool"), wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -721,8 +773,8 @@ func TestBinaryOnDisk(t *testing.T) {
 			if got != tt.want || (err != nil) != tt.wantErr {
 				t.Errorf("OnDisk() = %v, %v; want %v, error %v", got, err, tt.want, tt.wantErr)
 			}
-			if installed := bin.Installed(); installed != tt.want {
-				t.Errorf("Installed() = %v, want %v", installed, tt.want)
+			if installed := bin.Installed(); installed != tt.wantInstalled {
+				t.Errorf("Installed() = %v, want %v", installed, tt.wantInstalled)
 			}
 		})
 	}

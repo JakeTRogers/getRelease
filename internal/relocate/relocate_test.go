@@ -286,6 +286,24 @@ func TestRunFailsBinaryThatCannotBeExamined(t *testing.T) {
 	assertBlocked(t, result)
 }
 
+// Looking for a Binary fails when a file is in the place of its directory. The
+// Relocation reports that, although the Binary counts as gone everywhere else.
+func TestRunFailsBinaryUnderAFile(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	writeBinary(t, f.old("file"))
+	underFile := filepath.Join(f.old("file"), "tool")
+	f.record(pkg("acme", "tool", "tool", underFile))
+
+	result := f.mustRelocate(false)
+
+	if got := result.Binaries[0]; got.Status != Failed || got.Err == nil {
+		t.Errorf("Binary = %+v, want status %s with the error examining it", got, Failed)
+	}
+	f.assertRecorded(underFile)
+	assertBlocked(t, result)
+}
+
 func TestRunRefusesBinariesHistoryCannotBeTrustedOn(t *testing.T) {
 	t.Parallel()
 

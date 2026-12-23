@@ -75,7 +75,7 @@ If an install or an upgrade fails, the array is still printed, with the failure 
 | `downloadPath`, `downloadSize`, `extractDir` | Where the asset was downloaded, its size in bytes, and where it was unpacked |
 | `downloadRemoved` | `true` once the download has been deleted after the install |
 | `binaries` | The `name`, `installedAs` and `installPath` of each binary that was installed or upgraded |
-| `untracked` | Paths of binaries that an earlier install left on disk and history no longer tracks |
+| `untracked` | Paths of an earlier install's binaries that history no longer tracks, and that are still on disk or can't be checked |
 | `shadowed` | The binaries that were installed or upgraded, but whose name [runs another file](installing.md#another-file-comes-first): the `installPath` of each, and the file that runs instead in `by` |
 | `notOnPath` | Paths of the binaries that were installed or upgraded, but whose name [isn't found](installing.md#the-directory-isnt-on-your-path) on your `PATH` |
 

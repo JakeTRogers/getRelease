@@ -261,7 +261,7 @@ func TestPruneDryRunWritesNothing(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Prune: %v", err)
 			}
-			if got, want := repos(pruned), []string{"acme/tool"}; !slices.Equal(got, want) {
+			if got, want := repos(pruned.Packages), []string{"acme/tool"}; !slices.Equal(got, want) {
 				t.Errorf("Prune = %v, want %v", got, want)
 			}
 			entries, err := os.ReadDir(filepath.Dir(path))

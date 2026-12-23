@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/history/historytest"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
 
@@ -516,6 +517,74 @@ func TestHistoryPruneDryRunAndApply(t *testing.T) {
 	records := loadHistoryRecords(t)
 	if len(records) != 1 || records[0].ID != "rec1" {
 		t.Fatalf("history records after prune = %+v, want only present record", records)
+	}
+}
+
+// TestHistoryPruneKeepsWhatItCannotExamine checks that history prune keeps a
+// Package whose Binary may still be on disk, and says why on stderr.
+func TestHistoryPruneKeepsWhatItCannotExamine(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	unexaminable := historytest.UnexaminablePath(t)
+	_, cause := os.Stat(unexaminable)
+	locked := newHistoryRecord("rec1", "cli", "locked", "v1.0.0", "locked", "locked", unexaminable)
+	gone := newHistoryRecord("rec2", "cli", "gone", "v1.0.0", "gone", "gone", missing)
+	note := "⚠️ Note: cli/locked stays in history because a binary could not be checked: " + cause.Error() + "\n"
+
+	tests := []struct {
+		name     string
+		dryRun   string
+		pkgs     []history.Package
+		wantOut  string
+		wantKept []string
+	}{
+		{
+			name: "beside a Package it removes", dryRun: "false", pkgs: []history.Package{locked, gone},
+			wantOut:  "🧹 Removed 1 history record(s).\nrec2\tcli/gone\n",
+			wantKept: []string{"rec1"},
+		},
+		{
+			name: "beside a Package it would remove", dryRun: "true", pkgs: []history.Package{locked, gone},
+			wantOut:  "🔵 The following records would be removed:\nrec2\tcli/gone\n\n🔵 1 record(s) would be removed.\n",
+			wantKept: []string{"rec1", "rec2"},
+		},
+		{
+			name: "with nothing to remove", dryRun: "false", pkgs: []history.Package{locked},
+			wantOut:  "⚪ No history records to prune.\n",
+			wantKept: []string{"rec1"},
+		},
+		{
+			name: "with nothing to remove, in a dry run", dryRun: "true", pkgs: []history.Package{locked},
+			wantOut:  "⚪ No history records would be pruned.\n",
+			wantKept: []string{"rec1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useTestCommandDeps(t, nil)
+			setCommandFlag(t, historyPruneCmd, "dry-run", tt.dryRun)
+			writeHistoryRecords(t, tt.pkgs)
+			var out, errOut bytes.Buffer
+			historyPruneCmd.SetOut(&out)
+			historyPruneCmd.SetErr(&errOut)
+			t.Cleanup(func() { historyPruneCmd.SetErr(nil) })
+
+			if err := historyPruneCmd.RunE(historyPruneCmd, nil); err != nil {
+				t.Fatalf("history prune error: %v", err)
+			}
+			if out.String() != tt.wantOut {
+				t.Errorf("stdout = %q, want %q", out.String(), tt.wantOut)
+			}
+			if errOut.String() != note {
+				t.Errorf("stderr = %q, want %q", errOut.String(), note)
+			}
+			var kept []string
+			for _, p := range loadHistoryRecords(t) {
+				kept = append(kept, p.ID)
+			}
+			if !reflect.DeepEqual(kept, tt.wantKept) {
+				t.Errorf("History holds %v, want %v", kept, tt.wantKept)
+			}
+		})
 	}
 }
 

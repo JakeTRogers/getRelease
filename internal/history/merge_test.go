@@ -224,6 +224,68 @@ func TestChangeKeepsPackagesAnotherRunChanged(t *testing.T) {
 	}
 }
 
+// What Prune reports has to be what it wrote, although another run changed
+// History since this one read it.
+func TestPruneReportsWhatItFindsWhenItWrites(t *testing.T) {
+	t.Parallel()
+	installed := installedFile(t, "tool")
+	unexaminable := unexaminablePath(t)
+	const missing = "/missing/tool"
+
+	tests := []struct {
+		name string
+		// before is where the Binary of acme/tool was when Prune read
+		// History, and after where another run has put it since; empty means
+		// the other run removed acme/tool.
+		before, after string
+		wantRemoved   []string
+		// wantUnexamined is what unexamined returns.
+		wantUnexamined []string
+		want           []string
+	}{
+		{name: "a missing Binary is back", before: missing, after: installed, wantRemoved: []string{"acme/gone"}, want: []string{"acme/tool"}},
+		{
+			name: "a missing Binary can no longer be examined", before: missing, after: unexaminable,
+			wantRemoved: []string{"acme/gone"}, wantUnexamined: []string{"rec1 " + unexaminable}, want: []string{"acme/tool"},
+		},
+		{name: "a Binary that could not be examined is missing", before: unexaminable, after: missing, wantRemoved: []string{"acme/gone", "acme/tool"}},
+		{name: "a Binary that could not be examined is there", before: unexaminable, after: installed, wantRemoved: []string{"acme/gone"}, want: []string{"acme/tool"}},
+		{name: "the Package is no longer in History", before: missing, wantRemoved: []string{"acme/gone"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tool := Package{ID: "rec1", Owner: "acme", Repo: "tool", Binaries: []Binary{{Name: "tool", InstallPath: tt.before}}}
+			gone := Package{ID: "rec2", Owner: "acme", Repo: "gone", Binaries: []Binary{{Name: "gone", InstallPath: "/missing/gone"}}}
+			path := writeHistory(t, tool, gone)
+			hs := openSame(t, path, 2)
+			var err error
+			if tt.after == "" {
+				err = hs[0].Remove(tool)
+			} else {
+				_, err = hs[0].RecordInstall(Install{Owner: "acme", Repo: "tool", Binaries: []Binary{{Name: "tool", InstallPath: tt.after}}})
+			}
+			if err != nil {
+				t.Fatalf("other run: %v", err)
+			}
+
+			pruned, err := hs[1].Prune(false)
+			if err != nil {
+				t.Fatalf("Prune: %v", err)
+			}
+			if got := repos(pruned.Packages); !slices.Equal(got, tt.wantRemoved) {
+				t.Errorf("Prune removed %v, want %v", got, tt.wantRemoved)
+			}
+			if got := unexamined(t, pruned); !slices.Equal(got, tt.wantUnexamined) {
+				t.Errorf("Prune kept %v for a Binary it could not examine, want %v", got, tt.wantUnexamined)
+			}
+			if got := repos(saved(t, path)); !slices.Equal(got, tt.want) {
+				t.Errorf("saved Packages = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestConcurrentRunsKeepEveryPackage(t *testing.T) {
 	t.Parallel()
 	const runs = 8

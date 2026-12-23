@@ -12,6 +12,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/history/historytest"
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
@@ -639,6 +640,72 @@ func TestUpgradeAll(t *testing.T) {
 				t.Errorf("events =\n%v\nwant\n%v", reported, wantReported)
 			}
 		})
+	}
+}
+
+// A Binary that cannot be examined may well be there, so UpgradeAll tries its
+// Package as Upgrade does, and does not take it for one with no Binary on disk.
+func TestUpgradeAllTriesAPackageWhoseBinaryCannotBeExamined(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// newest is the newest Release there is; the Package is at v1.0.0.
+		newest     string
+		opts       UpgradeOptions
+		want       Kind
+		wantReason Reason
+	}{
+		{name: "its Binary cannot be replaced", newest: "v2.0.0", want: Failed},
+		{name: "in a dry run", newest: "v2.0.0", opts: UpgradeOptions{DryRun: true}, want: WouldUpgrade},
+		{name: "no newer Release", newest: "v1.0.0", want: Unchanged, wantReason: AlreadyNewest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			path := historytest.UnexaminablePath(t)
+			f.serve(f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0", installPath: path}).Label(), release("tool", tt.newest, 30))
+
+			outcomes, err := f.manager().UpgradeAll(tt.opts)
+			if err != nil {
+				t.Fatalf("UpgradeAll() error: %v", err)
+			}
+			if len(outcomes) != 1 {
+				t.Fatalf("UpgradeAll() Outcomes = %+v, want one", outcomes)
+			}
+			got := outcomes[0]
+			if got.Kind != tt.want || got.Reason != tt.wantReason {
+				t.Errorf("Outcome = %s, Reason %q; want %s, %q", got.Kind, got.Reason, tt.want, tt.wantReason)
+			}
+			if (got.Err != nil) != (tt.want == Failed) || got.Err != nil && !strings.Contains(got.Err.Error(), path) {
+				t.Errorf("Outcome Err = %v, want one naming the Binary's path only when it failed", got.Err)
+			}
+			if tag := f.recorded()[0].Tag; tag != "v1.0.0" {
+				t.Errorf("History holds the Package at %s, want v1.0.0", tag)
+			}
+		})
+	}
+}
+
+// A file in the place of a Binary's directory shows that the Binary is gone,
+// so UpgradeAll leaves its Package alone.
+func TestUpgradeAllTakesABinaryUnderAFileAsGone(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	if err := os.WriteFile(f.binDir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.serve(f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0", installPath: filepath.Join(f.binDir, "tool")}).Label(), release("tool", "v2.0.0", 30))
+
+	outcomes, err := f.manager().UpgradeAll(UpgradeOptions{})
+	if err != nil {
+		t.Fatalf("UpgradeAll() error: %v", err)
+	}
+	if len(outcomes) != 1 || outcomes[0].Kind != Unchanged || outcomes[0].Reason != NoBinaryOnDisk {
+		t.Errorf("UpgradeAll() Outcomes = %+v, want one %s, %q", outcomes, Unchanged, NoBinaryOnDisk)
 	}
 }
 

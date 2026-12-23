@@ -25,6 +25,7 @@ Name a package by one of its binaries, by `owner/repo` or by `host/owner/repo`. 
   ```
 
 - `upgrade --all` leaves a package alone when none of its binaries is on disk any more. `upgrade <name>` puts them back, but only when there's a newer release to move to. `getRelease owner/repo` always installs them again.
+- A binary that can't be checked, for example because its directory can't be read, counts as still on disk. So `upgrade --all` tries its package as `upgrade <name>` does, and reports it as failed when the binary can't be replaced.
 - A package is refused if its recorded path isn't absolute or doesn't end in a valid file name.
 - An upgrade prints the same notes as an install when a binary's name [runs another file, or none](installing.md#when-another-file-runs-or-none). `upgrade --all` names each directory that isn't on your `PATH` only once.
 
@@ -107,6 +108,14 @@ f55f6e77  cli/cli       v2.106.0  -      gh        2026-12-11  2026-12-11
 | `getRelease history clear` | Forgets every package, after asking. `--force` skips the question |
 | `getRelease history edit` | Opens the history file in `$VISUAL` or `$EDITOR` |
 | `getRelease history path` | Prints where the history file is |
+
+`history prune` keeps a package when one of its binaries can't be checked, for example because its directory can't be read, since the binary may still be there. With or without `--dry-run`, a note says which binary that is and why:
+
+```text
+⚠️ Note: acme/tool stays in history because a binary could not be checked: stat /opt/acme/bin/tool: permission denied
+```
+
+There's no note when another of the package's binaries is on disk, since the package stays anyway. If you know the binary is gone, forget the package with `getRelease history remove`.
 
 ## Uninstall a package
 
