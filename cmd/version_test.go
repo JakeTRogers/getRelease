@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"log/slog"
+	"os"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -37,11 +38,13 @@ func executeRoot(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	prevLogger := slog.Default()
 	var out bytes.Buffer
-	rootCmd.SetArgs(args)
+	// Given nil, cobra would read the arguments the test binary was started
+	// with, so no arguments is an empty slice.
+	rootCmd.SetArgs(append([]string{}, args...))
 	rootCmd.SetOut(&out)
 	ran := rootCmd
 	t.Cleanup(func() {
-		rootCmd.SetArgs(nil)
+		rootCmd.SetArgs([]string{})
 		rootCmd.SetOut(nil)
 		ran.Flags().VisitAll(func(f *pflag.Flag) {
 			if f.Changed {
@@ -107,6 +110,10 @@ func TestRootVersionFlag(t *testing.T) {
 
 func TestRootWithoutArgumentsShowsHelp(t *testing.T) {
 	useTestCommandDeps(t, nil)
+	// The arguments the test binary was started with are not the command's.
+	prevArgs := os.Args
+	os.Args = []string{prevArgs[0], "-test.run", t.Name()}
+	t.Cleanup(func() { os.Args = prevArgs })
 
 	out, err := executeRoot(t)
 	if err != nil {
