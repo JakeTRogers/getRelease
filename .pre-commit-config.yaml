@@ -16,6 +16,15 @@ repos:
     rev: 25c5369a93aacb8cccea0d46e1569ca4a194564d  # frozen: v2.15.0
     hooks:
       - id: golangci-lint-full
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: a6564f5d57444e123433a5c9af733e3975c77229  # frozen: v0.11.0.1-1
+    hooks:
+      - id: shellcheck
+  # Give shfmt no formatting flags: with one, it ignores .editorconfig.
+  - repo: https://github.com/scop/pre-commit-shfmt
+    rev: f610ff2b04f2e83e576ee003a985cff981e338fe  # frozen: v3.15.0-1
+    hooks:
+      - id: shfmt
   - repo: local
     hooks:
       - id: go-mod-tidy
@@ -30,7 +39,7 @@ repos:
         entry: scripts/test-coverage.sh
         language: system
         pass_filenames: false
-        files: (\.go|^go\.(mod|sum)|^scripts/test-coverage\.sh)$
+        files: (\.go|^go\.(mod|sum)|^install\.sh|^scripts/(mutate|test-coverage)\.sh)$
         stages: [pre-commit]
   - repo: https://github.com/commitizen-tools/commitizen
     rev: fb3d172721d67324b2b85cce07abe9caa3cea492  # frozen: v4.20.1

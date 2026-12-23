@@ -10,7 +10,7 @@ getRelease upgrade --all            # every package
 getRelease upgrade --all --dry-run  # only show what would happen
 ```
 
-Name a package by one of its binaries, by `owner/repo` or by `host/owner/repo`. `--owner` and `--repo` work too, with `--host` when you need it. If several packages installed a binary with the name you give, getRelease asks which one you mean. Without a terminal to ask on, it fails and lists them.
+Name a package by one of its binaries, by `owner/repo` or by `host/owner/repo`. `--owner` and `--repo` work too, with `--host` when you need it. You can leave out the `.exe` of a binary's name: `bat` finds `bat.exe`, unless another package has a binary named exactly `bat`. If several packages installed a binary with the name you give, getRelease asks which one you mean. Without a terminal to ask on, it fails and lists them.
 
 - New releases have to pass the [cooldown](cooldown.md).
 - Each binary is replaced where it is, even if you've changed `installDir` since, with the current [`installCommand`](configuration.md#when-sudo-is-used).

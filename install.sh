@@ -46,6 +46,8 @@ main() {
     exit 1
   fi
   dir=${1-}
+  # The quoted ~ is literal: getRelease expands it when it reads installDir.
+  # shellcheck disable=SC2088
   case $dir in
   '' | /* | '~' | '~/'*) ;;
   *) dir=$PWD/$dir ;;

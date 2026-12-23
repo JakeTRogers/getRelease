@@ -99,5 +99,5 @@ How far an **Upgrade**, or an **Install** that names no tag, may move a **Packag
 _Avoid_: Pin policy, semver ceiling, version lock
 
 **Target**:
-What the user types to choose an existing Package on the command line: a binary name, owner/repo, or host/owner/repo. A bare owner/repo that matches Packages on more than one Host is ambiguous and is rejected. A binary name that matches more than one Package is ambiguous too: getRelease asks which one when it can prompt, and rejects it otherwise.
+What the user types to choose an existing Package on the command line: a binary name, owner/repo, or host/owner/repo. A binary name may leave out `.exe`, though an exact match wins. A bare owner/repo that matches Packages on more than one Host is ambiguous and is rejected. A binary name that matches more than one Package is ambiguous too: getRelease asks which one when it can prompt, and rejects it otherwise.
 _Avoid_: Package (when meaning the selector rather than the thing selected)

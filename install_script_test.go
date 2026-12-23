@@ -133,6 +133,7 @@ func (r installRun) run(t *testing.T) runResult {
 	if err != nil {
 		t.Skipf("no sh to run install.sh with: %v", err)
 	}
+	rerunWhenChanged(t, "install.sh")
 	script, err := filepath.Abs("install.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -244,6 +245,16 @@ func pathWithout(t *testing.T, names []string) []string {
 		dirs = append(dirs, links)
 	}
 	return dirs
+}
+
+// rerunWhenChanged opens the script at path. Without that, go test doesn't
+// know that the test depends on it, and answers from its cache once the script
+// has changed.
+func rerunWhenChanged(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func writeFile(t *testing.T, path, content string, mode os.FileMode) {

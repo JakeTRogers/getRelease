@@ -3,6 +3,7 @@ linters:
   # These come on top of golangci-lint's default linters.
   enable:
     - copyloopvar
+    - depguard
     - errorlint
     - intrange
     - misspell
@@ -13,6 +14,23 @@ linters:
     - usestdlibvars
     - usetesting
   settings:
+    depguard:
+      rules:
+        viper:
+          files:
+            - $all
+            - "!**/internal/config/*.go"
+          deny:
+            - pkg: github.com/spf13/viper
+              desc: read config through internal/config, as in config.Cooldown.In(cfg)
+        httptest:
+          files:
+            - $all
+            - "!**/internal/github/*_test.go"
+            - "!**/internal/github/githubtest/*_test.go"
+          deny:
+            - pkg: net/http/httptest
+              desc: ask the stand-in for GitHub in internal/github/githubtest
     errorlint:
       # The pre-commit hook runs with --fix, and the fix for this check turns a negated type
       # assertion into its opposite.
