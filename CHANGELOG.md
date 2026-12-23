@@ -1,3 +1,13 @@
+## v2.6.0 (2026-12-23)
+
+### Feature
+
+- **scripts**: add a command that lists what the tests don't catch
+
+### Fix
+
+- **history**: find a Binary by its name without .exe
+
 ## v2.5.0 (2026-12-23)
 
 ### Feature
