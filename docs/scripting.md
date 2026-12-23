@@ -11,6 +11,15 @@
 
 When more than one applies, `2` wins over `1`, and `1` over `3`.
 
+## Empty values
+
+`--tag`, `--host`, `--url`, `--owner`, `--repo`, `--install-as`, `--asset` and `--binary` need a value. An empty one, as an unset variable gives, is an error on every command that has the flag. The command names the flag and exits with status 1 before it downloads or changes anything:
+
+```sh
+getRelease cli/tool --tag "$TAG"           # fails when TAG is unset or empty
+getRelease cli/tool ${TAG:+"--tag=$TAG"}   # leaves --tag out instead
+```
+
 ## Prompts
 
 getRelease can only ask questions on a terminal. Without one, these fail instead:

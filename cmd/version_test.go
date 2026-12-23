@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"log/slog"
 	"runtime"
@@ -30,17 +31,19 @@ func TestVersionCommand(t *testing.T) {
 
 // executeRoot runs the real root command with args and returns its output.
 // Flag values, arguments, writers, and the default logger set by the run are
-// restored afterwards, since rootCmd is shared by the whole package.
+// restored afterwards, since rootCmd and its subcommands are shared by the
+// whole package.
 func executeRoot(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	prevLogger := slog.Default()
 	var out bytes.Buffer
 	rootCmd.SetArgs(args)
 	rootCmd.SetOut(&out)
+	ran := rootCmd
 	t.Cleanup(func() {
 		rootCmd.SetArgs(nil)
 		rootCmd.SetOut(nil)
-		rootCmd.Flags().VisitAll(func(f *pflag.Flag) {
+		ran.Flags().VisitAll(func(f *pflag.Flag) {
 			if f.Changed {
 				// Setting a repeatable flag adds to its values, so it is
 				// emptied instead: none of them has a default.
@@ -58,7 +61,7 @@ func executeRoot(t *testing.T, args ...string) (string, error) {
 		})
 		slog.SetDefault(prevLogger)
 	})
-	err := rootCmd.Execute()
+	ran, err := rootCmd.ExecuteC()
 	return out.String(), err
 }
 
@@ -184,8 +187,9 @@ func TestInstallOfSeveralRepositoriesTakesOnlyFlagsForAll(t *testing.T) {
 
 			cmd := &cobra.Command{}
 			addInstallFlags(cmd)
-			// Any value will do: giving the flag at all is what counts.
-			if err := cmd.Flags().Set(f.Name, f.DefValue); err != nil {
+			// Any value but an empty one will do: giving the flag at all is
+			// what counts.
+			if err := cmd.Flags().Set(f.Name, cmp.Or(f.DefValue, "x")); err != nil {
 				t.Fatalf("set --%s: %v", f.Name, err)
 			}
 

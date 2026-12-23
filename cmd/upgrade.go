@@ -35,7 +35,13 @@ func addUpgradeFlags(cmd *cobra.Command) {
 	addFormatFlag(cmd, outputFormats)
 }
 
+// validateUpgradeArgs requires one Target, given as validateTargetArgs says, or
+// --all without one, once checkFlagValues has passed the flags.
 func validateUpgradeArgs(cmd *cobra.Command, args []string) error {
+	if err := checkFlagValues(cmd); err != nil {
+		return err
+	}
+
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	if exitCode, _ := cmd.Flags().GetBool("exit-code"); exitCode && !dryRun {
 		return errors.New("--exit-code must be used with --dry-run")
@@ -43,7 +49,8 @@ func validateUpgradeArgs(cmd *cobra.Command, args []string) error {
 
 	upgradeAll, _ := cmd.Flags().GetBool("all")
 	if !upgradeAll {
-		return validateTargetArgs(cmd, args)
+		_, err := targetFromArgs(cmd, args)
+		return err
 	}
 
 	if len(args) != 0 {

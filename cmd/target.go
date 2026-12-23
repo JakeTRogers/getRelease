@@ -26,8 +26,12 @@ func addTargetFlags(cmd *cobra.Command) {
 }
 
 // validateTargetArgs requires one Target, given either as a <target>
-// argument or with --owner and --repo (and optionally --host).
+// argument or with --owner and --repo (and optionally --host), once
+// checkFlagValues has passed the flags.
 func validateTargetArgs(cmd *cobra.Command, args []string) error {
+	if err := checkFlagValues(cmd); err != nil {
+		return err
+	}
 	_, err := targetFromArgs(cmd, args)
 	return err
 }

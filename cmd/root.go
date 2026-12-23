@@ -150,8 +150,12 @@ func initConfig(cmd *cobra.Command) error {
 }
 
 // validateRepoArgs accepts at most one repository argument, as parsed by
-// github.ParseRepoRef in resolveRepo, once checkMistypedCommand has passed it.
+// github.ParseRepoRef in resolveRepo, once checkFlagValues has passed the flags
+// and checkMistypedCommand the argument.
 func validateRepoArgs(cmd *cobra.Command, args []string) error {
+	if err := checkFlagValues(cmd); err != nil {
+		return err
+	}
 	if err := checkMistypedCommand(cmd, args); err != nil {
 		return err
 	}
@@ -162,9 +166,13 @@ func validateRepoArgs(cmd *cobra.Command, args []string) error {
 }
 
 // validateInstallArgs accepts any number of repository arguments, as parsed
-// by github.ParseRepoRef in resolveRepos, once checkMistypedCommand has passed
-// them. With more than one, it refuses singleInstallFlags.
+// by github.ParseRepoRef in resolveRepos, once checkFlagValues has passed the
+// flags and checkMistypedCommand the arguments. With more than one, it refuses
+// singleInstallFlags.
 func validateInstallArgs(cmd *cobra.Command, args []string) error {
+	if err := checkFlagValues(cmd); err != nil {
+		return err
+	}
 	if err := checkMistypedCommand(cmd, args); err != nil {
 		return err
 	}
