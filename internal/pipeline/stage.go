@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -87,6 +88,28 @@ func (s staged) binaries(asset github.Asset) ([]string, error) {
 		return nil, fmt.Errorf("no installable binaries found in %s", s.payload)
 	}
 	return bins, nil
+}
+
+// makeExecutable gives source, a Binary in the payload, the mode that the
+// built-in copy installs with. A download is not executable, nor is every file
+// from a zip, and an installCommand that copies, moves or links the file does
+// not change that. When source is a link that leads outside the payload it
+// fails, rather than change a file there.
+func (s staged) makeExecutable(source string) (err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("making %s executable: %w", source, err)
+		}
+	}()
+	name, err := filepath.Rel(s.payload, source)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(s.payload)
+	if err != nil {
+		return err
+	}
+	return errors.Join(root.Chmod(name, 0o755), root.Close())
 }
 
 // newWorkDir creates a directory under downloadDir for one download, named

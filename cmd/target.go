@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
@@ -27,8 +26,12 @@ func addTargetFlags(cmd *cobra.Command) {
 }
 
 // validateTargetArgs requires one Target, given either as a <target>
-// argument or with --owner and --repo (and optionally --host).
+// argument or with --owner and --repo (and optionally --host), once
+// checkFlagValues has passed the flags.
 func validateTargetArgs(cmd *cobra.Command, args []string) error {
+	if err := checkFlagValues(cmd); err != nil {
+		return err
+	}
 	_, err := targetFromArgs(cmd, args)
 	return err
 }
@@ -86,7 +89,7 @@ func targetFromArgs(cmd *cobra.Command, args []string) (history.Target, error) {
 
 // openHistory opens History at its configured path.
 func openHistory() (*history.History, error) {
-	path, err := config.HistoryFilePath()
+	path, err := historyFilePath()
 	if err != nil {
 		return nil, fmt.Errorf("resolving history path: %w", err)
 	}

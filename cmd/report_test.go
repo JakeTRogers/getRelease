@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 // toolOutcome returns an Outcome of kind for cli/tool on github.com, at
@@ -36,7 +38,7 @@ func stepsTo(release *github.Release, requestedTag string, skipped *packages.Ski
 		{Kind: packages.EventStarted, Host: "github.com", Owner: "cli", Repo: "tool", From: "v1.0.0", RequestedTag: requestedTag},
 		{Kind: packages.EventPinLevel, PinLevel: history.PinMajor, PinRange: "within v1.x"},
 		{Kind: packages.EventRelease, Host: "github.com", Owner: "cli", Repo: "tool", Release: release, RequestedTag: requestedTag, Skipped: skipped},
-		{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, AssetChoice: packages.PatternMatch, AssetPattern: "tool-*.tar.gz"},
+		{Kind: packages.EventAsset, Choice: &platform.Choice{Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, How: platform.PatternMatch, Pattern: "tool-*.tar.gz"}},
 	}
 }
 
@@ -57,7 +59,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 		}
 		return packages.Event{Kind: packages.EventFinished, Outcome: o}
 	}
-	asset := github.Asset{Name: "tool.tar.gz", Size: 2048, Digest: "sha256:ab12"}
+	asset := github.Asset{Name: "tool.tar.gz", Size: 2048, Digest: githubtest.ScriptDigest}
 	downloaded := []packages.Event{
 		{Kind: packages.EventDownloading, Asset: asset},
 		{Kind: packages.EventDownloaded, Asset: asset, Path: "/work/tool.tar.gz", Size: 2048},
@@ -65,7 +67,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 	}
 	installing := packages.Event{Kind: packages.EventInstalling, Binary: binary}
 	removed := packages.Event{Kind: packages.EventRemoved, Path: "/work"}
-	amd64Asset := github.Asset{Name: "tool_darwin_amd64", Size: 2048, Digest: "sha256:cd34", DownloadURL: "https://example.invalid/tool_darwin_amd64"}
+	amd64Asset := github.Asset{Name: "tool_darwin_amd64", Size: 2048, Digest: githubtest.ScriptDigest, DownloadURL: "https://example.invalid/tool_darwin_amd64"}
 
 	tests := []struct {
 		name   string
@@ -111,7 +113,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			words: installWording,
 			events: []packages.Event{
 				stepsTo(release, "", nil)[2],
-				{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool", Size: 2048}, AssetChoice: packages.OnlyMatch},
+				{Kind: packages.EventAsset, Choice: &platform.Choice{Asset: github.Asset{Name: "tool", Size: 2048}, How: platform.OnlyMatch}},
 				{Kind: packages.EventDownloading, Asset: github.Asset{Name: "tool", Size: 2048}},
 				{Kind: packages.EventDownloaded, Asset: github.Asset{Name: "tool", Size: 2048}, Path: "/work/tool", Size: 2048, Unchecked: true},
 				installing, removed, outcome(packages.Installed, func(o *packages.Outcome) { o.Binaries = []history.Binary{binary} }),
@@ -139,7 +141,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			words: installWording,
 			events: []packages.Event{
 				stepsTo(release, "", nil)[2],
-				{Kind: packages.EventAsset, Asset: amd64Asset, AssetChoice: packages.OnlyMatch, Rosetta: true},
+				{Kind: packages.EventAsset, Choice: &platform.Choice{Asset: amd64Asset, How: platform.OnlyMatch, Rosetta: true}},
 				{Kind: packages.EventDownloading, Asset: amd64Asset},
 				{Kind: packages.EventDownloaded, Asset: amd64Asset, Path: "/work/tool_darwin_amd64", Size: 2048},
 				installing, removed, outcome(packages.Installed, func(o *packages.Outcome) { o.Binaries = []history.Binary{binary} }),
@@ -168,8 +170,8 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			dryRun: true,
 			events: []packages.Event{
 				stepsTo(release, "", nil)[2],
-				{Kind: packages.EventAsset, Asset: amd64Asset, AssetChoice: packages.PatternMatch, AssetPattern: "tool_darwin_amd64", Rosetta: true},
-				outcome(packages.WouldUpgrade, func(o *packages.Outcome) { o.Asset = &amd64Asset }),
+				{Kind: packages.EventAsset, Choice: &platform.Choice{Asset: amd64Asset, How: platform.PatternMatch, Pattern: "tool_darwin_amd64", Rosetta: true}},
+				outcome(packages.WouldUpgrade, func(o *packages.Outcome) { o.Choice = &platform.Choice{Asset: amd64Asset} }),
 			},
 			want: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
 ⚠️ No asset for darwin/arm64 — taking tool_darwin_amd64, built for amd64, to run under Rosetta 2
@@ -210,9 +212,9 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			name:  "Upgrade whose Asset pattern matched nothing",
 			words: upgradeWording,
 			events: slices.Concat(stepsTo(untitled, "", nil)[:3], []packages.Event{
-				{Kind: packages.EventAsset, Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, AssetChoice: packages.OnlyMatch},
+				{Kind: packages.EventAsset, Choice: &platform.Choice{Asset: github.Asset{Name: "tool.tar.gz", Size: 2048}, How: platform.OnlyMatch}},
 			}, downloaded, []packages.Event{installing, removed, outcome(packages.Upgraded, func(o *packages.Outcome) {
-				o.Asset, o.UnmatchedPattern = &github.Asset{Name: "tool.tar.gz"}, "tool-*-x86_64-unknown-linux-gnu.tar.gz"
+				o.Choice = &platform.Choice{Asset: github.Asset{Name: "tool.tar.gz"}, UnmatchedPattern: "tool-*-x86_64-unknown-linux-gnu.tar.gz"}
 			})}),
 			want: `🔄 Upgrading cli/tool to v1.2.3
   Downloading tool.tar.gz...
@@ -257,7 +259,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			name:   "dry run",
 			dryRun: true,
 			events: append(stepsTo(release, "", nil), outcome(packages.WouldUpgrade, func(o *packages.Outcome) {
-				o.Asset = &github.Asset{DownloadURL: "https://example.invalid/tool"}
+				o.Choice = &platform.Choice{Asset: github.Asset{DownloadURL: "https://example.invalid/tool"}}
 			})),
 			want: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
 📰 Review the release notes: https://github.com/cli/tool/releases/tag/v1.2.3
@@ -274,7 +276,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 			name:   "dry run with a Fallback release",
 			dryRun: true,
 			events: append(stepsTo(untitled, "", skipped), outcome(packages.WouldUpgrade, func(o *packages.Outcome) {
-				o.Asset = &github.Asset{DownloadURL: "https://example.invalid/tool"}
+				o.Choice = &platform.Choice{Asset: github.Asset{DownloadURL: "https://example.invalid/tool"}}
 			})),
 			want: `🔵 Would upgrade cli/tool from v1.0.0 to v1.2.3
 ⏳ Release v1.3.0 is 2 day(s) old, cooldown is 10 days — falling back to v1.2.3
@@ -364,6 +366,36 @@ func TestReporterWritesARunAsText(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestReporterSaysHowTheAssetWasChosen checks what -v says about each way of
+// choosing the Asset.
+func TestReporterSaysHowTheAssetWasChosen(t *testing.T) {
+	t.Parallel()
+
+	asset := github.Asset{Name: "tool", Size: 2048}
+	tests := []struct {
+		choice platform.Choice
+		want   string
+	}{
+		{choice: platform.Choice{Asset: asset, How: platform.OnlyMatch}, want: "auto-selected, single match"},
+		{choice: platform.Choice{Asset: asset, How: platform.Preferred}, want: "auto-selected, preferred match"},
+		{choice: platform.Choice{Asset: asset, How: platform.PatternMatch, Pattern: "tool*"}, want: "matches the asset pattern tool*"},
+		{choice: platform.Choice{Asset: asset, How: platform.Prompted}, want: "selected"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			t.Parallel()
+
+			var out bytes.Buffer
+			r := &reporter{out: &out, words: installWording, verbose: true}
+			r.event(stepsTo(&github.Release{TagName: "v1.2.3"}, "", nil)[2])
+			r.event(packages.Event{Kind: packages.EventAsset, Choice: &tt.choice})
+			if want := "\n  -> tool (2.0 KB, " + tt.want + ")\n"; !strings.HasSuffix(out.String(), want) {
+				t.Errorf("stdout = %q, want it to end with %q", out.String(), want)
+			}
+		})
 	}
 }
 
@@ -783,14 +815,16 @@ func TestReporterJSON(t *testing.T) {
 		Release:      &github.Release{TagName: "v1.5.0", Name: "Tool 1.5"},
 		RequestedTag: "1.5.0",
 		Skipped:      &packages.Skipped{Tag: "v2.0.0", AgeDays: 1, CooldownDays: 10},
-		Asset:        &github.Asset{Name: "tool_linux_amd64.tar.gz", DownloadURL: "https://example.invalid/tool.tar.gz", Size: 21, Digest: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"},
-		// A reinstall whose derived Asset pattern matched nothing.
-		UnmatchedPattern: "tool_*_linux_x86_64.tar.gz",
-		DownloadPath:     "/work/tool_linux_amd64.tar.gz",
-		DownloadSize:     21,
-		ExtractDir:       "/work/extracted",
-		Binaries:         []history.Binary{{Name: "tool", InstalledAs: "tool2", InstallPath: "/bin/tool2"}},
-		Untracked:        []string{"/bin/tool"},
+		Choice: &platform.Choice{
+			Asset: github.Asset{Name: "tool_linux_amd64.tar.gz", DownloadURL: "https://example.invalid/tool.tar.gz", Size: 21, Digest: githubtest.ScriptDigest},
+			// A reinstall whose derived Asset pattern matched nothing.
+			UnmatchedPattern: "tool_*_linux_x86_64.tar.gz",
+		},
+		DownloadPath: "/work/tool_linux_amd64.tar.gz",
+		DownloadSize: 21,
+		ExtractDir:   "/work/extracted",
+		Binaries:     []history.Binary{{Name: "tool", InstalledAs: "tool2", InstallPath: "/bin/tool2"}},
+		Untracked:    []string{"/bin/tool"},
 		Lookup: lookup.Findings{
 			Shadowed:  []lookup.Shadowed{{Name: "tool2", InstallPath: "/bin/tool2.exe", By: "/usr/bin/tool2.cmd"}},
 			NotOnPath: []string{"/bin/toolctl", "/bin/toold"},
@@ -803,8 +837,7 @@ func TestReporterJSON(t *testing.T) {
 	upgraded := packages.Outcome{
 		Kind: packages.Upgraded, Host: "github.com", Owner: "cli", Repo: "other", From: "v1.0.0",
 		Release:         &github.Release{TagName: "v2.0.0"},
-		Asset:           &github.Asset{Name: "other_darwin_amd64", Size: 34},
-		Rosetta:         true,
+		Choice:          &platform.Choice{Asset: github.Asset{Name: "other_darwin_amd64", Size: 34}, Rosetta: true},
 		DownloadRemoved: true,
 	}
 
@@ -842,7 +875,7 @@ func TestReporterJSON(t *testing.T) {
       "url": "",
       "size": 21,
       "content_type": "",
-      "digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "digest": "` + githubtest.ScriptDigest + `",
       "download_count": 0,
       "created_at": "0001-01-01T00:00:00Z",
       "updated_at": "0001-01-01T00:00:00Z"

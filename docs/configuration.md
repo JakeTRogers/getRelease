@@ -31,6 +31,10 @@ A command of your own is run directly, not through a shell, so quotes, pipes and
 getRelease config set installCommand 'doas install -m 755 {source} {target}'
 ```
 
+On an install or an upgrade, getRelease makes the downloaded file executable before it runs your command. So a command that doesn't set the mode, such as `cp {source} {target}`, leaves a binary you can run.
+
+If nobody may run the binary after your command, for example because `cp` keeps the mode of a file it writes over, getRelease makes it executable for everyone who may read it. It leaves any other mode your command sets, such as `700`, alone. If it isn't allowed to change the mode, for example because root owns the file, the install or upgrade fails, and the error shows the `chmod` command to run. Run that, then install or upgrade again.
+
 If your command links to the downloaded file instead of copying it, also [keep the downloads](installing.md#what-happens-to-the-download).
 
 ### Deleting with sudo
@@ -145,6 +149,6 @@ Completion knows your history:
 | Press Tab after | To complete |
 | --- | --- |
 | `getRelease`, `getRelease list` | Every `owner/repo` in history, next to the subcommands |
-| `getRelease upgrade`, `pin`, `unpin`, `uninstall` | Packages whose binaries are still on disk |
+| `getRelease upgrade`, `pin`, `unpin`, `uninstall` | Packages with a binary that's still on disk, or that can't be checked |
 | `--owner` (`-o`), `--repo` (`-r`) | Owners in history, and that owner's repositories |
 | `getRelease pin --level` | `patch`, `minor` and `major` |

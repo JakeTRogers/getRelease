@@ -117,24 +117,19 @@ func TestWaitsForGitHubArePrintedOnStderr(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-			useTestCommandDeps(t, nil)
-			newGitHubClient = func(_, _ string, reportWait func(github.Wait)) (releaseClient, error) {
-				client := latestV2Client(t)
-				latest := client.getLatestRelease
-				client.getLatestRelease = func(owner, repo string) (*github.Release, error) {
+			gh := toolAtV2("tool_linux_amd64")
+			useTestCommandDeps(t, gh)
+			newClient := newGitHubClient
+			newGitHubClient = func(host, configToken string, reportWait func(github.Wait)) (releaseClient, error) {
+				gh.OnRequest = func(string) {
+					if len(gh.Requests) > 1 {
+						return // Only the first request has to wait.
+					}
 					for _, wait := range waits {
 						reportWait(wait)
 					}
-					return latest(owner, repo)
 				}
-				client.listReleases = func(string, string, int) ([]github.Release, error) {
-					for _, wait := range waits {
-						reportWait(wait)
-					}
-					return nil, nil
-				}
-				return client, nil
+				return newClient(host, configToken, reportWait)
 			}
 			binDir := filepath.Join(t.TempDir(), "bin")
 			setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)

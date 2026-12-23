@@ -11,6 +11,17 @@
 
 When more than one applies, `2` wins over `1`, and `1` over `3`.
 
+## Empty values
+
+`--tag`, `--host`, `--url`, `--owner`, `--repo`, `--install-as`, `--asset` and `--binary` need a value. An empty one, as an unset variable gives, is an error on every command that has the flag. The command names the flag and exits with status 1 before it downloads or changes anything:
+
+```sh
+getRelease cli/tool --tag "$TAG"           # fails when TAG is unset or empty
+getRelease cli/tool ${TAG:+"--tag=$TAG"}   # leaves --tag out instead
+```
+
+The directory you give [`relocate`](upgrades.md#move-everything-to-another-directory) needs a value too. An empty value is an error with status 1, with `--dry-run` as well, and nothing is moved or changed. To move everything to the current directory, name it with a dot: `getRelease relocate .`
+
 ## Prompts
 
 getRelease can only ask questions on a terminal. Without one, these fail instead:
@@ -28,7 +39,7 @@ Text output is for people: it has emoji in it, in a pipe too, and its wording ca
 | --- | --- |
 | `getRelease owner/repo`, `getRelease upgrade` | An array of [outcomes](#outcomes) |
 | `getRelease list` | An array of releases, or of assets when you name a tag, with the fields GitHub gives them |
-| `getRelease history list` | An array of packages, as history records them. Each one's `asset` has its [`digest`](installing.md#what-happens-to-the-download), unless history has none. Its `assetPattern` has the `glob` of its [asset pattern](installing.md#the-asset-pattern), and `given`, which is `true` when you gave it with `--asset`. A package that hasn't been upgraded or installed again since getRelease began keeping patterns has none yet |
+| `getRelease history list` | An array of packages, as history records them. Each one's `asset` has its [`digest`](installing.md#what-happens-to-the-download), unless history has none. Its `assetPattern` has the `glob` of its [asset pattern](installing.md#the-asset-pattern), and `given`, which is `true` when you gave it with `--asset` |
 | `getRelease uninstall` | [What happened](#uninstall) to each binary and to the package |
 | `getRelease relocate` | [What happened](#relocation) to each binary |
 | `getRelease config show` | Every setting |
@@ -66,7 +77,7 @@ If an install or an upgrade fails, the array is still printed, with the failure 
 | `downloadPath`, `downloadSize`, `extractDir` | Where the asset was downloaded, its size in bytes, and where it was unpacked |
 | `downloadRemoved` | `true` once the download has been deleted after the install |
 | `binaries` | The `name`, `installedAs` and `installPath` of each binary that was installed or upgraded |
-| `untracked` | Paths of binaries that an earlier install left on disk and history no longer tracks |
+| `untracked` | Paths of an earlier install's binaries that history no longer tracks, and that are still on disk or can't be checked |
 | `shadowed` | The binaries that were installed or upgraded, but whose name [runs another file](installing.md#another-file-comes-first): the `installPath` of each, and the file that runs instead in `by` |
 | `notOnPath` | Paths of the binaries that were installed or upgraded, but whose name [isn't found](installing.md#the-directory-isnt-on-your-path) on your `PATH` |
 
@@ -166,3 +177,5 @@ If a binary is `failed`, the exit status is 1. No JSON is printed if the [whole 
 A file that several packages share is listed once in `shadowed` and `notOnPath`.
 
 `status` is `moved`, `would-move` (with `--dry-run`), `in-place`, `missing`, `conflict`, `invalid`, `failed` or `remove-failed`. [When something is in the way](upgrades.md#when-something-is-in-the-way) explains the last four.
+
+If the binaries were moved but `config.yaml` can't be saved, the object is still printed, with the result of every binary. `installDirUpdated` is `false`, and the exit status is 1. Once `config.yaml` can be saved, run `relocate` again: it finds the binaries `in-place` and sets `installDir`.

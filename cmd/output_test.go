@@ -11,6 +11,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
@@ -23,7 +24,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		TagName: "v2.0.0",
 		Name:    "Tool <2.0.0>",
 		HTMLURL: "https://github.com/cli/tool/releases/tag/v2.0.0",
-		Assets:  []github.Asset{{Name: "tool_linux_amd64.tar.gz", Size: 4096, Digest: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}},
+		Assets:  []github.Asset{{Name: "tool_linux_amd64.tar.gz", Size: 4096, Digest: githubtest.ScriptDigest}},
 	}
 	tests := []struct {
 		name string
@@ -33,9 +34,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		{
 			name: "list releases",
 			run: func(t *testing.T, out *bytes.Buffer) error {
-				useTestCommandDeps(t, &fakeReleaseClient{listReleases: func(_, _ string, _ int) ([]github.Release, error) {
-					return []github.Release{release}, nil
-				}})
+				useTestCommandDeps(t, &githubtest.GitHub{Releases: map[string][]github.Release{"cli/tool": {release}}})
 				return runTestList(t, out, []string{"cli/tool"})
 			},
 			want: `[
@@ -53,7 +52,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
         "url": "",
         "size": 4096,
         "content_type": "",
-        "digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "digest": "` + githubtest.ScriptDigest + `",
         "download_count": 0,
         "created_at": "0001-01-01T00:00:00Z",
         "updated_at": "0001-01-01T00:00:00Z"
@@ -66,7 +65,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		{
 			name: "list releases, none",
 			run: func(t *testing.T, out *bytes.Buffer) error {
-				useTestCommandDeps(t, &fakeReleaseClient{})
+				useTestCommandDeps(t, &githubtest.GitHub{Releases: map[string][]github.Release{"cli/tool": nil}})
 				return runTestList(t, out, []string{"cli/tool"})
 			},
 			want: "[]\n",
@@ -74,9 +73,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		{
 			name: "list assets, none",
 			run: func(t *testing.T, out *bytes.Buffer) error {
-				useTestCommandDeps(t, &fakeReleaseClient{getReleaseByTag: func(_, _, _ string) (*github.Release, error) {
-					return &github.Release{TagName: "v2.0.0"}, nil
-				}})
+				useTestCommandDeps(t, toolAtV2())
 				return runTestList(t, out, []string{"cli/tool@v2.0.0"})
 			},
 			want: "[]\n",
@@ -84,11 +81,11 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		{
 			name: "history list",
 			run: func(t *testing.T, out *bytes.Buffer) error {
-				t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+				useTestCommandDeps(t, nil)
 				resetHistoryListFlags(t)
 				rec := newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", "/opt/bin/tool")
 				rec.PinLevel = history.PinMinor
-				rec.Asset.Digest = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+				rec.Asset.Digest = githubtest.ScriptDigest
 				writeHistoryRecords(t, []history.Package{rec})
 				setCommandFlag(t, historyListCmd, "format", "json")
 				historyListCmd.SetOut(out)
@@ -104,7 +101,11 @@ func TestJSONOutputUnchanged(t *testing.T) {
     "asset": {
       "name": "tool",
       "url": "https://example.invalid/download",
-      "digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      "digest": "` + githubtest.ScriptDigest + `"
+    },
+    "assetPattern": {
+      "glob": "tool",
+      "given": false
     },
     "binaries": [
       {
@@ -124,7 +125,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		{
 			name: "history list, with an Asset pattern given",
 			run: func(t *testing.T, out *bytes.Buffer) error {
-				t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+				useTestCommandDeps(t, nil)
 				resetHistoryListFlags(t)
 				rec := newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool-1.0.0-musl", "tool", "/opt/bin/tool")
 				rec.AssetPattern = platform.AssetPattern{Glob: "tool-*-musl", Given: true}
@@ -165,7 +166,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		{
 			name: "history list, empty",
 			run: func(t *testing.T, out *bytes.Buffer) error {
-				t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+				useTestCommandDeps(t, nil)
 				resetHistoryListFlags(t)
 				setCommandFlag(t, historyListCmd, "format", "json")
 				historyListCmd.SetOut(out)

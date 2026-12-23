@@ -52,7 +52,7 @@ func (p Pipeline) chooseNew(req Request, asset github.Asset, s staged, found []s
 		}
 		names = map[string]string{chosen[0]: strings.TrimSpace(req.InstallAs)}
 	} else {
-		names = platform.ResolveInstallNames(req.Repo, asset.Name, req.OS, req.Arch, req.Release.TagName, chosen)
+		names = platform.ResolveInstallNames(req.Repo, asset.Name, req.Prefs.OS, req.Prefs.Arch, req.Release.TagName, chosen)
 	}
 
 	placements := make([]placement, 0, len(chosen))

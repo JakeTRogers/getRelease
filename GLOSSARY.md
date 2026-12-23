@@ -22,6 +22,10 @@ _Avoid_: Asset filter, asset template, selector
 Choosing which Release of a repository to install: the latest, a requested tag, or the newest one the Pin level allows, after the Cooldown has had its say (which may substitute a Fallback release).
 _Avoid_: Release selection, version resolution
 
+**Asset choice**:
+Choosing which **Asset** of a **Release** to install from: the one the user's **Asset pattern** names, or else the one that suits the machine best. When several tie, a derived **Asset pattern** or the user settles it.
+_Avoid_: Asset selection, asset matching, asset resolution
+
 ### Supply-chain safety
 
 **Cooldown**:

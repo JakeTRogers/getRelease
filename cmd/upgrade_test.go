@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
@@ -29,24 +30,14 @@ func exitStatus(err error) (status int, reported string) {
 // the latest one, broken fails, and asking has a prompt that is cancelled.
 func setupDryRunPackages(t *testing.T, repos ...string) {
 	t.Helper()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-	useTestCommandDeps(t, &fakeReleaseClient{
-		getLatestRelease: func(_, repo string) (*github.Release, error) {
-			switch repo {
-			case "newer":
-				return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64"}}}, nil
-			case "current":
-				return &github.Release{TagName: "v1.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64"}}}, nil
-			case "asking":
-				// Two equally good Assets, neither the recorded one, force a
-				// prompt.
-				return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{
-					{Name: "tool_linux_amd64.tar.gz"},
-					{Name: "tool-extended_linux_amd64.tar.gz"},
-				}}, nil
-			}
-			return nil, errors.New("boom")
+	useTestCommandDeps(t, &githubtest.GitHub{
+		Releases: map[string][]github.Release{
+			"cli/newer":   {release("v2.0.0", "tool_linux_amd64")},
+			"cli/current": {release("v1.0.0", "tool_linux_amd64")},
+			// Two equally good Assets, neither the recorded one, force a prompt.
+			"cli/asking": {release("v2.0.0", "tool_linux_amd64.tar.gz", "tool-extended_linux_amd64.tar.gz")},
 		},
+		Failing: map[string]error{"cli/broken": errors.New("boom")},
 	})
 	selectItems = func([]string, string) (int, error) { return -1, selector.ErrCancelled }
 	binDir := filepath.Join(t.TempDir(), "bin")

@@ -7,6 +7,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/history/historytest"
 	"github.com/spf13/cobra"
 )
 
@@ -50,7 +51,6 @@ func TestCompleteReposFromPackages(t *testing.T) {
 
 func TestHistoryRemoveCommandTargetCompletion(t *testing.T) {
 	useTestCommandDeps(t, nil)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 
 	presentPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, presentPath)
@@ -132,7 +132,7 @@ func TestRootHasCompletionCommand(t *testing.T) {
 }
 
 func TestLoadHistoryRecordsForCompletionAndInstalledTargets(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	presentPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, presentPath)
 	writeHistoryRecords(t, []history.Package{
@@ -177,7 +177,7 @@ func TestLoadHistoryRecordsForCompletionAndInstalledTargets(t *testing.T) {
 }
 
 func TestCompleteRepoArg(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", filepath.Join(t.TempDir(), "bin", "tool")),
 		newHistoryRecord("rec2", "sharkdp", "bat", "v1.0.0", "bat", "bat", filepath.Join(t.TempDir(), "bin", "bat")),
@@ -232,19 +232,21 @@ func TestCompleteRepoArg(t *testing.T) {
 
 func TestInstalledTargetCommandCompletions(t *testing.T) {
 	useTestCommandDeps(t, nil)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 
 	presentPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, presentPath)
 	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", presentPath),
 		newHistoryRecord("rec2", "cli", "missing", "v1.0.0", "missing", "missing", filepath.Join(t.TempDir(), "bin", "missing")),
+		// A Binary that cannot be examined may well be there.
+		newHistoryRecord("rec3", "cli", "locked", "v1.0.0", "locked", "locked", historytest.UnexaminablePath(t)),
 	})
 
 	for _, tt := range []struct {
 		name string
 		cmd  *cobra.Command
 	}{
+		{name: "upgrade", cmd: upgradeCmd},
 		{name: "pin", cmd: pinCmd},
 		{name: "unpin", cmd: unpinCmd},
 		{name: "uninstall", cmd: uninstallCmd},
@@ -255,7 +257,7 @@ func TestInstalledTargetCommandCompletions(t *testing.T) {
 				t.Fatalf("%s ValidArgsFunction directive = %v, want %v", tt.name, directive, cobra.ShellCompDirectiveNoFileComp)
 			}
 
-			want := []string{"tool\tcli/tool", "cli/tool\ttool"}
+			want := []string{"locked\tcli/locked", "tool\tcli/tool", "cli/locked\tlocked", "cli/tool\ttool"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s ValidArgsFunction = %v, want %v", tt.name, got, want)
 			}
@@ -264,7 +266,7 @@ func TestInstalledTargetCommandCompletions(t *testing.T) {
 }
 
 func TestInstalledTargetCompletionOffersEveryResolvableTarget(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	bin := t.TempDir()
 	for _, name := range []string{"tool", "tool-ghe", "solo", "helper"} {
 		writeExecutableFile(t, filepath.Join(bin, name))

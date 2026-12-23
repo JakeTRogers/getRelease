@@ -11,6 +11,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
 
@@ -108,11 +109,11 @@ var (
 
 // assetChoiceNotes says why each way of choosing picked the Asset. The note
 // for PatternMatch is followed by the Asset pattern.
-var assetChoiceNotes = map[packages.AssetChoice]string{
-	packages.OnlyMatch:    "auto-selected, single match",
-	packages.Preferred:    "auto-selected, preferred match",
-	packages.PatternMatch: "matches the asset pattern",
-	packages.Prompted:     "selected",
+var assetChoiceNotes = map[platform.HowChosen]string{
+	platform.OnlyMatch:    "auto-selected, single match",
+	platform.Preferred:    "auto-selected, preferred match",
+	platform.PatternMatch: "matches the asset pattern",
+	platform.Prompted:     "selected",
 }
 
 // event writes e as text. Use it as packages.Deps.Events.
@@ -139,13 +140,14 @@ func (r *reporter) event(e packages.Event) {
 		}
 		r.detail("Release: %s", releaseSummary(e.Release))
 	case packages.EventAsset:
-		note := assetChoiceNotes[e.AssetChoice]
-		if e.AssetChoice == packages.PatternMatch {
-			note += " " + e.AssetPattern
+		c := e.Choice
+		note := assetChoiceNotes[c.How]
+		if c.How == platform.PatternMatch {
+			note += " " + c.Pattern
 		}
-		r.detail("-> %s (%s, %s)", e.Asset.Name, formatBytes(e.Asset.Size), note)
-		if e.Rosetta {
-			r.under(statusLine(r.out, status.Warning, "No asset for darwin/arm64 — taking %s, built for amd64, to run under Rosetta 2", e.Asset.Name))
+		r.detail("-> %s (%s, %s)", c.Asset.Name, formatBytes(c.Asset.Size), note)
+		if c.Rosetta {
+			r.under(statusLine(r.out, status.Warning, "No asset for darwin/arm64 — taking %s, built for amd64, to run under Rosetta 2", c.Asset.Name))
 		}
 	case packages.EventDownloading:
 		r.step("Downloading %s...", e.Asset.Name)
@@ -244,7 +246,7 @@ func (r *reporter) outcome(o packages.Outcome) {
 		r.headline(r.out, severalLines, status.Downloaded, "Downloaded to %s", o.DownloadPath)
 	case packages.WouldUpgrade:
 		r.headline(r.out, severalLines, status.DryRun, "Would upgrade %s from %s to %s", o.Label(), o.From, o.Release.TagName)
-		r.detail("Download URL: %s", o.Asset.DownloadURL)
+		r.detail("Download URL: %s", o.Choice.Asset.DownloadURL)
 		r.releaseNotes(o)
 	case packages.Unchanged:
 		r.waiting = nil
@@ -264,8 +266,8 @@ func (r *reporter) outcome(o packages.Outcome) {
 		}
 		r.writeWaiting()
 	}
-	if o.UnmatchedPattern != "" {
-		r.statusTo(r.errOut, status.Warning, "Note: the asset pattern %s no longer matches the asset picked from %s %s: %s", o.UnmatchedPattern, o.Label(), o.Release.TagName, o.Asset.Name)
+	if c := o.Choice; c != nil && c.UnmatchedPattern != "" {
+		r.statusTo(r.errOut, status.Warning, "Note: the asset pattern %s no longer matches the asset picked from %s %s: %s", c.UnmatchedPattern, o.Label(), o.Release.TagName, c.Asset.Name)
 	}
 	for _, path := range o.Untracked {
 		r.statusTo(r.errOut, status.Warning, "Note: %s from the previous %s install (%s) is no longer tracked; it was left in place", path, o.Label(), o.From)
@@ -435,25 +437,22 @@ type cooldownJSON struct {
 // newOutcomeJSON returns the JSON form of o.
 func newOutcomeJSON(o packages.Outcome) outcomeJSON {
 	view := outcomeJSON{
-		Outcome:               string(o.Kind),
-		Host:                  o.Host,
-		Owner:                 o.Owner,
-		Repo:                  o.Repo,
-		Label:                 o.Label(),
-		From:                  o.From,
-		RequestedTag:          o.RequestedTag,
-		Reason:                string(o.Reason),
-		BlockedByCooldown:     o.BlockedByCooldown,
-		Asset:                 o.Asset,
-		Rosetta:               o.Rosetta,
-		UnmatchedAssetPattern: o.UnmatchedPattern,
-		DownloadPath:          o.DownloadPath,
-		DownloadSize:          o.DownloadSize,
-		ExtractDir:            o.ExtractDir,
-		DownloadRemoved:       o.DownloadRemoved,
-		Binaries:              o.Binaries,
-		Untracked:             o.Untracked,
-		lookupJSON:            newLookupJSON(o.Lookup),
+		Outcome:           string(o.Kind),
+		Host:              o.Host,
+		Owner:             o.Owner,
+		Repo:              o.Repo,
+		Label:             o.Label(),
+		From:              o.From,
+		RequestedTag:      o.RequestedTag,
+		Reason:            string(o.Reason),
+		BlockedByCooldown: o.BlockedByCooldown,
+		DownloadPath:      o.DownloadPath,
+		DownloadSize:      o.DownloadSize,
+		ExtractDir:        o.ExtractDir,
+		DownloadRemoved:   o.DownloadRemoved,
+		Binaries:          o.Binaries,
+		Untracked:         o.Untracked,
+		lookupJSON:        newLookupJSON(o.Lookup),
 	}
 	if o.Release != nil {
 		view.To, view.ReleaseName = o.Release.TagName, o.Release.DisplayName()
@@ -463,6 +462,9 @@ func newOutcomeJSON(o packages.Outcome) outcomeJSON {
 	}
 	if s := o.Skipped; s != nil {
 		view.Cooldown = &cooldownJSON{Days: s.CooldownDays, SkippedTag: s.Tag, SkippedAgeDays: s.AgeDays}
+	}
+	if c := o.Choice; c != nil {
+		view.Asset, view.Rosetta, view.UnmatchedAssetPattern = &c.Asset, c.Rosetta, c.UnmatchedPattern
 	}
 	return view
 }

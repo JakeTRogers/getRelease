@@ -54,7 +54,8 @@ func WithClock(now func() time.Time) Option {
 
 // Open reads the History file at path. A missing file is an empty History.
 // An unknown file version is an error; a malformed Package is logged and
-// skipped, and an invalid Pin level is cleared.
+// skipped, an invalid Pin level is cleared, and a missing Asset pattern is
+// derived from the recorded Asset and tag.
 func Open(path string, opts ...Option) (*History, error) {
 	h := &History{path: path, now: time.Now, lock: defaultLockTiming}
 	for _, opt := range opts {
@@ -118,6 +119,10 @@ func read(path string) ([]Package, error) {
 		if !isValidPinLevel(p.PinLevel) {
 			slog.Warn("normalizing invalid pin level in history record", "id", p.ID, "owner", p.Owner, "repo", p.Repo, "pinLevel", p.PinLevel)
 			p.PinLevel = PinNone
+		}
+		if p.AssetPattern.Glob == "" {
+			// It was recorded before History kept Asset patterns.
+			p.AssetPattern = derivedPattern(p.Asset, p.Tag)
 		}
 		pkgs = append(pkgs, p)
 	}
@@ -189,11 +194,6 @@ func write(path string, pkgs []Package) error {
 	return nil
 }
 
-// Path returns the path of the History file.
-func (h *History) Path() string {
-	return h.path
-}
-
 // Packages returns every Package in History, in recorded order.
 func (h *History) Packages() []Package {
 	out := make([]Package, len(h.packages))
@@ -211,9 +211,9 @@ type Install struct {
 	Repo  string
 	Tag   string
 	Asset AssetInfo
-	// AssetPattern is the Asset pattern of the Package from now on. It
-	// replaces the one recorded before.
-	AssetPattern platform.AssetPattern
+	// GivenPattern is the Asset pattern the user gave for this install, as a
+	// glob; empty when they gave none.
+	GivenPattern string
 	// Binaries are the Binaries this install put on disk. They replace the
 	// ones recorded before.
 	Binaries []Binary
@@ -238,14 +238,19 @@ type Recorded struct {
 
 // RecordInstall records that in was installed. A Package already in History
 // keeps its ID, InstalledAt and Pin level and takes everything else from in,
-// including the spelling of its owner and repo. github.com is stored as the
-// empty Host.
+// including the spelling of its owner and repo. Its Asset pattern is the one
+// the user gave for in, or else the given one the Package already had, or else
+// the one derived from the Asset. github.com is stored as the empty Host.
 func (h *History) RecordInstall(in Install) (Recorded, error) {
 	host, err := storedHost(in.Host)
 	if err != nil {
 		return Recorded{}, err
 	}
 	now := h.now()
+	pattern := derivedPattern(in.Asset, in.Tag)
+	if in.GivenPattern != "" {
+		pattern = platform.AssetPattern{Glob: in.GivenPattern, Given: true}
+	}
 	p := Package{
 		ID:           GenerateID(),
 		Owner:        in.Owner,
@@ -253,7 +258,7 @@ func (h *History) RecordInstall(in Install) (Recorded, error) {
 		Host:         host,
 		Tag:          in.Tag,
 		Asset:        in.Asset,
-		AssetPattern: in.AssetPattern,
+		AssetPattern: pattern,
 		Binaries:     slices.Clone(in.Binaries),
 		OS:           in.OS,
 		Arch:         in.Arch,
@@ -280,8 +285,16 @@ func (h *History) RecordInstall(in Install) (Recorded, error) {
 	return recorded, nil
 }
 
-// upsert records Package p in pkgs. A Package already there keeps its ID,
-// InstalledAt and Pin level and takes everything else from p.
+// derivedPattern returns the Asset pattern derived from asset, of the Release
+// tagged tag. It is the zero AssetPattern when asset has no name.
+func derivedPattern(asset AssetInfo, tag string) platform.AssetPattern {
+	return platform.AssetPattern{Glob: platform.DeriveAssetPattern(asset.Name, tag)}
+}
+
+// upsert records Package p in pkgs. It is the one place that decides what a
+// Package already there keeps: its ID, InstalledAt and Pin level, and a given
+// Asset pattern unless p has one too. The Package takes everything else from
+// p.
 func upsert(pkgs []Package, p Package) []Package {
 	p = p.clone()
 	i := index(pkgs, p.Host, p.Owner, p.Repo)
@@ -291,6 +304,9 @@ func upsert(pkgs []Package, p Package) []Package {
 	p.ID = pkgs[i].ID
 	p.InstalledAt = pkgs[i].InstalledAt
 	p.PinLevel = pkgs[i].PinLevel
+	if pkgs[i].AssetPattern.Given && !p.AssetPattern.Given {
+		p.AssetPattern = pkgs[i].AssetPattern
+	}
 	pkgs[i] = p
 	return pkgs
 }
@@ -389,7 +405,7 @@ func (h *History) Clear() error {
 	return h.commit(removing(h.Packages()))
 }
 
-// Installed returns the Packages that still have a Binary installed.
+// Installed returns the Packages that count as still installed.
 func (h *History) Installed() []Package {
 	var out []Package
 	for _, p := range h.packages {
@@ -400,28 +416,64 @@ func (h *History) Installed() []Package {
 	return out
 }
 
-// Prune returns the Packages that no longer have any Binary installed and,
-// unless dryRun, removes them from History. A dry run writes nothing. A
-// Package another run reinstalled since this History was read is kept.
-func (h *History) Prune(dryRun bool) ([]Package, error) {
-	var pruned []Package
-	for _, p := range h.packages {
-		if !p.Installed() {
-			pruned = append(pruned, p.clone())
-		}
-	}
-	if dryRun || len(pruned) == 0 {
+// Pruned is what Prune did, or would do had it not been a dry run.
+type Pruned struct {
+	// Packages are the Packages removed from History.
+	Packages []Package
+	// Unexamined lists the Binaries that kept their Packages in History only
+	// because they could not be examined. A Package with another Binary on
+	// disk stays whatever they are, so its Binaries are not among them.
+	Unexamined []Unexamined
+}
+
+// Unexamined is a Binary that could not be examined, so that it counts as
+// still installed.
+type Unexamined struct {
+	Package Package
+	// Err says why, naming the Binary's install path.
+	Err error
+}
+
+// Prune removes from History the Packages that no longer count as installed.
+// It looks at their Binaries again as it writes, so what it returns is what it
+// did, and a Package another run reinstalled since this History was read is
+// kept. So is one another run recorded since. A dry run writes nothing, and
+// neither does a Prune that finds no Package to remove.
+func (h *History) Prune(dryRun bool) (Pruned, error) {
+	_, pruned := h.partition(h.packages)
+	if dryRun || len(pruned.Packages) == 0 {
 		return pruned, nil
 	}
 	err := h.commit(func(pkgs []Package) []Package {
-		return slices.DeleteFunc(pkgs, func(q Package) bool {
-			return !q.Installed() && slices.ContainsFunc(pruned, func(p Package) bool { return q.is(p.Host, p.Owner, p.Repo) })
-		})
+		pkgs, pruned = h.partition(pkgs)
+		return pkgs
 	})
 	if err != nil {
-		return nil, err
+		return Pruned{}, err
 	}
 	return pruned, nil
+}
+
+// partition returns the Packages of pkgs that Prune keeps, and what it reports
+// when it keeps only those. It judges no Package that this History does not
+// hold, and changes nothing.
+func (h *History) partition(pkgs []Package) ([]Package, Pruned) {
+	kept := make([]Package, 0, len(pkgs))
+	var pruned Pruned
+	for _, p := range pkgs {
+		if index(h.packages, p.Host, p.Owner, p.Repo) < 0 {
+			kept = append(kept, p)
+			continue
+		}
+		installed, unexamined := p.examine()
+		if installed {
+			kept = append(kept, p)
+		} else {
+			pruned.Packages = append(pruned.Packages, p.clone())
+		}
+		pruned.Unexamined = append(pruned.Unexamined, unexamined...)
+	}
+	return kept, pruned
 }
 
 // OthersAt returns the Packages other than p that record a Binary at path,

@@ -1,7 +1,6 @@
 package relocate
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/history/historytest"
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
@@ -66,16 +66,7 @@ func (f *fixture) other(name string) string { return filepath.Join(f.otherDir, n
 // record writes pkgs as the History file.
 func (f *fixture) record(pkgs ...history.Package) {
 	f.t.Helper()
-	data, err := json.Marshal(map[string]any{"version": 1, "records": pkgs})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(f.historyPath), 0o755); err != nil {
-		f.t.Fatal(err)
-	}
-	if err := os.WriteFile(f.historyPath, data, 0o644); err != nil {
-		f.t.Fatal(err)
-	}
+	historytest.Write(f.t, f.historyPath, pkgs...)
 }
 
 // relocate runs a Relocation into the new Install directory over the History
@@ -292,6 +283,24 @@ func TestRunFailsBinaryThatCannotBeExamined(t *testing.T) {
 		t.Errorf("Binary = %+v, want status %s with the error examining it", got, Failed)
 	}
 	f.assertRecorded(unreadable)
+	assertBlocked(t, result)
+}
+
+// Looking for a Binary fails when a file is in the place of its directory. The
+// Relocation reports that, although the Binary counts as gone everywhere else.
+func TestRunFailsBinaryUnderAFile(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	writeBinary(t, f.old("file"))
+	underFile := filepath.Join(f.old("file"), "tool")
+	f.record(pkg("acme", "tool", "tool", underFile))
+
+	result := f.mustRelocate(false)
+
+	if got := result.Binaries[0]; got.Status != Failed || got.Err == nil {
+		t.Errorf("Binary = %+v, want status %s with the error examining it", got, Failed)
+	}
+	f.assertRecorded(underFile)
 	assertBlocked(t, result)
 }
 

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
@@ -26,20 +27,34 @@ func (b Binary) DisplayName() string {
 	return b.Name
 }
 
-// Installed reports whether the Binary is still on disk at its recorded
-// install path, as OnDisk does. A Binary that cannot be examined counts as
-// not installed.
+// Installed reports whether the Binary counts as still installed. It is the
+// one "still installed" rule: a Binary that OnDisk finds does, and so does one
+// for which OnDisk returns an error, since it may well be there. The exception
+// is the error for a file in the place of one of the Binary's parent
+// directories, which shows that the Binary is gone.
 func (b Binary) Installed() bool {
-	onDisk, _ := b.OnDisk()
-	return onDisk
+	installed, _ := b.examine()
+	return installed
+}
+
+// examine applies the rule of Installed. For a Binary that counts as still
+// installed only because it cannot be examined, it also returns the error that
+// says why.
+func (b Binary) examine() (installed bool, err error) {
+	onDisk, err := b.OnDisk()
+	if errors.Is(err, syscall.ENOTDIR) {
+		return false, nil
+	}
+	return onDisk || err != nil, err
 }
 
 // OnDisk reports whether the Binary's recorded install path, followed through
-// links, names a file. It is the one "still installed" rule. A Binary with no
-// recorded path, with nothing at it, or with a link there that leads nowhere
-// is not on disk. A path that cannot be examined for another reason, such as
-// a directory that may not be read, is an error: the Binary may well be
-// there.
+// links, names a file. A Binary with no recorded path, with nothing at it, or
+// with a link there that leads nowhere is not on disk. A path that cannot be
+// examined for another reason is an error, such as one in a directory that may
+// not be read. So is one with a file in the place of a parent directory, except
+// on Windows, where nothing is at it. Installed says what an error means for
+// the Binary.
 func (b Binary) OnDisk() (bool, error) {
 	if b.InstallPath == "" {
 		return false, nil

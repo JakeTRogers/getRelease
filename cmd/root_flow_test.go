@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"log/slog"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -102,8 +101,7 @@ func TestVerboseInstall(t *testing.T) {
 		{verbose: "2", want: []string{`level=DEBUG msg="resolved repository" owner=cli repo=tool`, `level=DEBUG msg="downloading asset"`}},
 	} {
 		t.Run("verbosity "+tt.verbose, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-			useTestCommandDeps(t, latestV2Client(t))
+			useTestCommandDeps(t, toolAtV2("tool_linux_amd64"))
 			setTestConfig(t, t.TempDir(), t.TempDir())
 
 			out, errOut, err := runCommand(t, false, []string{"cli/tool"}, map[string]string{"verbose": tt.verbose})
@@ -129,8 +127,6 @@ func TestVerboseInstall(t *testing.T) {
 }
 
 func TestResolveRepo(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-
 	tests := []struct {
 		name      string
 		args      []string
@@ -196,7 +192,7 @@ func TestResolveRepo(t *testing.T) {
 }
 
 func TestResolveRepoUsesHistoryHost(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 
 	ghe := newHistoryRecord("id-1", "cli", "tool", "v1.0.0", "tool", "tool", "/usr/local/bin/tool")
 	ghe.Host = "acme.ghe.com"

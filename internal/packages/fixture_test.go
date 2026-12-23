@@ -1,21 +1,16 @@
 package packages
 
 import (
-	"archive/tar"
-	"bytes"
 	"cmp"
-	"compress/gzip"
-	"errors"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/history/historytest"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
@@ -26,111 +21,10 @@ var testNow = time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
 // firstInstall is when seeded Packages were installed.
 var firstInstall = time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)
 
-const script = "#!/bin/sh\nexit 0\n"
-
-// scriptDigest is the Digest of script, and otherDigest one that no content
-// in these tests has.
-const (
-	scriptDigest = "sha256:306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb"
-	otherDigest  = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-)
-
 func clock() time.Time { return testNow }
 
 func daysAgo(days int) time.Time {
 	return testNow.Add(-time.Duration(days) * 24 * time.Hour)
-}
-
-// fakeGitHub serves the Releases of repositories on every Host and records
-// what it was asked.
-type fakeGitHub struct {
-	// repos holds each repository's Releases, most recent first, under its
-	// lowercased owner/repo.
-	repos map[string][]github.Release
-	// failing names the repositories, as lowercased owner/repo, whose every
-	// request fails.
-	failing map[string]error
-	// content holds the bytes of each Asset by name; an Asset without any
-	// downloads as a shell script.
-	content map[string][]byte
-
-	mu sync.Mutex
-	// hosts are the Hosts a client was asked for, in order.
-	hosts []string
-	// calls are the requests made, as "latest cli/tool".
-	calls []string
-}
-
-func (g *fakeGitHub) client(host string) (Client, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.hosts = append(g.hosts, host)
-	if _, err := github.NormalizeHost(host); err != nil {
-		return nil, err
-	}
-	return fakeClient{g}, nil
-}
-
-func (g *fakeGitHub) called(call string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.calls = append(g.calls, call)
-}
-
-// releases returns the Releases of owner/repo, however it is capitalized.
-func (g *fakeGitHub) releases(call, owner, repo string) ([]github.Release, error) {
-	name := strings.ToLower(owner + "/" + repo)
-	g.called(call + " " + owner + "/" + repo)
-	if err := g.failing[name]; err != nil {
-		return nil, err
-	}
-	releases, ok := g.repos[name]
-	if !ok {
-		return nil, errors.New("repository " + name + " not found")
-	}
-	return slices.Clone(releases), nil
-}
-
-type fakeClient struct{ g *fakeGitHub }
-
-func (c fakeClient) GetLatestRelease(owner, repo string) (*github.Release, error) {
-	releases, err := c.g.releases("latest", owner, repo)
-	if err != nil {
-		return nil, err
-	}
-	for i := range releases {
-		if !releases[i].Draft && !releases[i].Prerelease {
-			return &releases[i], nil
-		}
-	}
-	return nil, errors.New("no latest release")
-}
-
-// GetReleaseByTag also finds 1.2.3 as v1.2.3, as the real client does.
-func (c fakeClient) GetReleaseByTag(owner, repo, tag string) (*github.Release, error) {
-	releases, err := c.g.releases("tag "+tag, owner, repo)
-	if err != nil {
-		return nil, err
-	}
-	for i := range releases {
-		if releases[i].TagName == tag || releases[i].TagName == "v"+tag {
-			return &releases[i], nil
-		}
-	}
-	return nil, errors.New("release " + tag + " not found")
-}
-
-func (c fakeClient) ListReleases(owner, repo string, _ int) ([]github.Release, error) {
-	return c.g.releases("list", owner, repo)
-}
-
-func (c fakeClient) DownloadAsset(asset github.Asset, destPath string) (int64, error) {
-	c.g.called("download " + asset.Name)
-	data, ok := c.g.content[asset.Name]
-	if !ok {
-		data = []byte(script)
-	}
-	return int64(len(data)), os.WriteFile(destPath, data, 0o644)
 }
 
 // fakePrompts answers every prompt the same way.
@@ -170,15 +64,17 @@ func (copyInstaller) Install(source, target string) error {
 // and the Install directory under one t.TempDir() and every clock reading
 // testNow.
 type fixture struct {
-	t           *testing.T
-	github      *fakeGitHub
+	t      *testing.T
+	github *githubtest.GitHub
+	// hosts are the Hosts that the Manager asked for a client for, in order.
+	hosts       []string
 	prompts     *fakePrompts
 	history     *history.History
 	historyPath string
-	// cfg is the Config the Manager is built with, and rosetta whether
-	// Rosetta 2 is installed; change them before the first call to manager.
-	cfg     Config
-	rosetta bool
+	// cfg and prefs are the Config and the Prefs the Manager is built with;
+	// change them before the first call to manager.
+	cfg   Config
+	prefs platform.Prefs
 	// binDir is the Install directory.
 	binDir string
 	// path holds the directories on PATH, first to last: the Install
@@ -193,18 +89,13 @@ func newFixture(t *testing.T) *fixture {
 	dir := t.TempDir()
 	f := &fixture{
 		t:           t,
-		github:      &fakeGitHub{repos: map[string][]github.Release{}, failing: map[string]error{}, content: map[string][]byte{}},
+		github:      &githubtest.GitHub{Releases: map[string][]github.Release{}, Content: map[string][]byte{}, Failing: map[string]error{}},
 		prompts:     &fakePrompts{},
 		historyPath: filepath.Join(dir, "history.json"),
 		binDir:      filepath.Join(dir, "bin"),
 	}
-	f.cfg = Config{
-		DownloadDir: filepath.Join(dir, "downloads"),
-		InstallDir:  f.binDir,
-		OS:          "linux",
-		Arch:        "amd64",
-		Formats:     []string{"tar.gz", "zip"},
-	}
+	f.cfg = Config{DownloadDir: filepath.Join(dir, "downloads"), InstallDir: f.binDir}
+	f.prefs = platform.Prefs{OS: "linux", Arch: "amd64", Formats: []string{"tar.gz", "zip"}}
 	f.path = []string{f.binDir}
 	h, err := history.Open(f.historyPath, history.WithClock(clock))
 	if err != nil {
@@ -217,11 +108,14 @@ func newFixture(t *testing.T) *fixture {
 // manager returns the Manager under test.
 func (f *fixture) manager() *Manager {
 	return New(Deps{
-		Client:    f.github.client,
+		Client: func(host string) (Client, error) {
+			f.hosts = append(f.hosts, host)
+			return f.github.Client(host)
+		},
 		Prompts:   f.prompts,
 		Installer: copyInstaller{},
 		Path:      lookuptest.Path(f.path...),
-		System:    platform.System{Rosetta: f.rosetta},
+		Prefs:     f.prefs,
 		History:   f.history,
 		Now:       clock,
 		Config:    f.cfg,
@@ -229,9 +123,10 @@ func (f *fixture) manager() *Manager {
 	})
 }
 
-// serve makes host-independent owner/repo offer releases, most recent first.
-func (f *fixture) serve(ownerRepo string, releases ...github.Release) {
-	f.github.repos[strings.ToLower(ownerRepo)] = releases
+// serve puts releases, most recent first, on GitHub for the repository that
+// label names, as a Package's Label does.
+func (f *fixture) serve(label string, releases ...github.Release) {
+	f.github.Releases[label] = releases
 }
 
 // release returns a Release of repo published ageDays ago, with one raw
@@ -257,9 +152,12 @@ type seed struct {
 	// asset names the raw Asset the Package was installed from; empty names
 	// it after its repo.
 	asset string
-	// pattern is the Asset pattern recorded for the Package; the zero value
-	// records none, as History did before Asset patterns.
-	pattern platform.AssetPattern
+	// given is the Asset pattern given for the Package; empty means the one
+	// History derives from the Asset.
+	given string
+	// beforePatterns leaves the Asset pattern out of the History file, as
+	// getRelease did before it kept them.
+	beforePatterns bool
 }
 
 // installed records s in History as installed from its raw Asset, with its
@@ -291,7 +189,7 @@ func (f *fixture) installed(s seed) history.Package {
 		Repo:         s.repo,
 		Tag:          s.tag,
 		Asset:        history.AssetInfo{Name: asset, URL: "https://example.invalid/" + s.tag + "/" + asset, Digest: s.digest},
-		AssetPattern: s.pattern,
+		GivenPattern: s.given,
 		Binaries:     []history.Binary{{Name: asset, InstalledAs: s.repo, InstallPath: path}},
 		OS:           "linux",
 		Arch:         "amd64",
@@ -304,12 +202,29 @@ func (f *fixture) installed(s seed) history.Package {
 			f.t.Fatalf("seed Pin level: %v", err)
 		}
 	}
+	if s.beforePatterns {
+		pkgs := h.Packages()
+		for i := range pkgs {
+			if pkgs[i].ID == recorded.Package.ID {
+				pkgs[i].AssetPattern = platform.AssetPattern{}
+			}
+		}
+		f.write(pkgs...)
+	}
 	f.reopen()
 	pkg, err := f.history.Resolve(history.Target{Host: recorded.Package.EffectiveHost(), Owner: s.owner, Repo: s.repo})
 	if err != nil {
 		f.t.Fatalf("seeded Package: %v", err)
 	}
 	return pkg
+}
+
+// write makes pkgs the Packages in the History file, exactly as they are, for
+// what History itself would not record, and reads it again.
+func (f *fixture) write(pkgs ...history.Package) {
+	f.t.Helper()
+	historytest.Write(f.t, f.historyPath, pkgs...)
+	f.reopen()
 }
 
 // reopen reads History from its file again.
@@ -351,27 +266,13 @@ func (f *fixture) event(kind EventKind) (Event, bool) {
 	return Event{}, false
 }
 
-// tarGz returns a .tar.gz archive holding an executable script at each path.
-func tarGz(t *testing.T, paths ...string) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	for _, path := range paths {
-		if err := tw.WriteHeader(&tar.Header{Name: path, Mode: 0o755, Size: int64(len(script))}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write([]byte(script)); err != nil {
-			t.Fatal(err)
-		}
+// assertChoice checks that want is the Asset choice both in got and in the
+// event that reported it.
+func (f *fixture) assertChoice(got Outcome, want platform.Choice) {
+	f.t.Helper()
+	if e, _ := f.event(EventAsset); got.Choice == nil || *got.Choice != want || e.Choice == nil || *e.Choice != want {
+		f.t.Errorf("Outcome Choice = %+v, Asset event Choice = %+v; want %+v in both", got.Choice, e.Choice, want)
 	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
 }
 
 func exists(path string) bool {

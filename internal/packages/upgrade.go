@@ -67,14 +67,16 @@ func (m *Manager) upgrade(o *Outcome, pkg history.Package, opts UpgradeOptions) 
 	}
 	m.reportRelease(o, resolution)
 
+	// An Upgrade is for the platform its Package was installed for.
+	prefs := m.prefs
+	prefs.OS, prefs.Arch = pkg.OS, pkg.Arch
 	req := pipeline.Request{
 		Client:  client,
 		Host:    pkg.Host,
 		Owner:   pkg.Owner,
 		Repo:    pkg.Repo,
 		Release: resolution.Release,
-		OS:      pkg.OS,
-		Arch:    pkg.Arch,
+		Prefs:   prefs,
 		Package: &pkg,
 		Upgrade: true,
 	}

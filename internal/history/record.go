@@ -61,9 +61,29 @@ func (p Package) BinaryNames() []string {
 	return names
 }
 
-// Installed reports whether any of the Package's Binaries is still on disk.
+// Installed reports whether any of the Package's Binaries counts as still
+// installed, as Binary.Installed says.
 func (p Package) Installed() bool {
-	return slices.ContainsFunc(p.Binaries, Binary.Installed)
+	installed, _ := p.examine()
+	return installed
+}
+
+// examine reports whether any of the Package's Binaries counts as still
+// installed and, when only ones that cannot be examined do, returns those. It
+// looks at each Binary once, so the two always agree.
+func (p Package) examine() (installed bool, unexamined []Unexamined) {
+	for _, b := range p.Binaries {
+		counts, err := b.examine()
+		if !counts {
+			continue
+		}
+		if err == nil {
+			return true, nil
+		}
+		installed = true
+		unexamined = append(unexamined, Unexamined{Package: p.clone(), Err: err})
+	}
+	return installed, unexamined
 }
 
 // is reports whether p is the Package owner/repo on host. GitHub compares
@@ -96,8 +116,9 @@ type Package struct {
 	Tag      string    `json:"tag"`
 	PinLevel PinLevel  `json:"pinLevel,omitempty"`
 	Asset    AssetInfo `json:"asset"`
-	// AssetPattern names the kind of Asset the Package installs from. A
-	// Package recorded before Asset patterns has the zero AssetPattern.
+	// AssetPattern names the kind of Asset the Package installs from. History
+	// derives it for a Package recorded without one, so it is the zero
+	// AssetPattern only when no Asset name is recorded either.
 	AssetPattern platform.AssetPattern `json:"assetPattern,omitzero"`
 	Binaries     []Binary              `json:"binaries"`
 	OS           string                `json:"os"`

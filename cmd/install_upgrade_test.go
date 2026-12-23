@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
@@ -64,21 +65,10 @@ func withFlag(flags map[string]string, name, value string) map[string]string {
 // packages module and the text report, wired together.
 func TestInstallEndToEnd(t *testing.T) {
 	baseDir := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 
-	var workDir string
-	useTestCommandDeps(t, &fakeReleaseClient{
-		getLatestRelease: func(owner, repo string) (*github.Release, error) {
-			if owner != "cli" || repo != "tool" {
-				t.Fatalf("GetLatestRelease() called with %s/%s, want cli/tool", owner, repo)
-			}
-			return &github.Release{TagName: "v2.0.0", Name: "Tool 2.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64", Size: 2048}}}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			workDir = filepath.Dir(destPath)
-			return writeDownloadedBinary(t, destPath), nil
-		},
-	})
+	gh := toolAtV2("tool_linux_amd64")
+	gh.Releases["cli/tool"][0].Name = "Tool 2.0.0"
+	useTestCommandDeps(t, gh)
 	installDir := filepath.Join(baseDir, "bin")
 	if err := os.MkdirAll(installDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -95,7 +85,7 @@ func TestInstallEndToEnd(t *testing.T) {
 📦 Installed cli/tool v2.0.0 -> {{BIN}}/tool
 📰 Review the release notes: https://github.com/cli/tool/releases/tag/v2.0.0
 `
-	if got := strings.NewReplacer(workDir, "{{WORK}}", installDir, "{{BIN}}").Replace(out); got != want || errOut != "" {
+	if got := strings.ReplaceAll(out, installDir, "{{BIN}}"); got != want || errOut != "" {
 		t.Fatalf("stdout =\n%s\nwant\n%s\nstderr = %q, want none", got, want, errOut)
 	}
 	if _, err := os.Stat(filepath.Join(installDir, "tool")); err != nil {
@@ -111,18 +101,7 @@ func TestInstallEndToEnd(t *testing.T) {
 // musl build over the glibc one it takes elsewhere.
 func TestInstallOnMuslChoosesTheMuslBuild(t *testing.T) {
 	baseDir := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
-	useTestCommandDeps(t, &fakeReleaseClient{
-		getLatestRelease: func(_, _ string) (*github.Release, error) {
-			return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{
-				{Name: "tool-x86_64-unknown-linux-gnu"},
-				{Name: "tool-x86_64-unknown-linux-musl"},
-			}}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			return writeDownloadedBinary(t, destPath), nil
-		},
-	})
+	useTestCommandDeps(t, toolAtV2("tool-x86_64-unknown-linux-gnu", "tool-x86_64-unknown-linux-musl"))
 	systemLibc = func() platform.Libc { return platform.Musl }
 	setTestConfig(t, filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
 
@@ -134,27 +113,42 @@ func TestInstallOnMuslChoosesTheMuslBuild(t *testing.T) {
 	}
 }
 
+// TestInstallChoosesByTheConfiguredPreferences checks that the configured
+// formats and exclude patterns reach the choice of the Asset. Without the
+// formats, the first Asset here would do, and without the exclude patterns the
+// second.
+func TestInstallChoosesByTheConfiguredPreferences(t *testing.T) {
+	useTestCommandDeps(t, toolAtV2("tool_linux_amd64.tar.gz", "tool-debug_linux_amd64.zip", "tool_linux_amd64.zip"))
+	setTestConfig(t, t.TempDir(), t.TempDir())
+	setConfig(t, "assetPreferences.formats", "zip,tar.gz")
+	setConfig(t, "assetPreferences.excludePatterns", "*-debug_*")
+
+	out, _, err := runCommand(t, false, []string{"cli/tool"}, map[string]string{"download-only": "true"})
+	if err != nil {
+		t.Fatalf("runRoot() error: %v", err)
+	}
+	if want := "\n  Downloading tool_linux_amd64.zip...\n"; !strings.Contains(out, want) {
+		t.Errorf("stdout =\n%s\nwant it to hold %s", out, want)
+	}
+}
+
 // severalRepositories are the arguments of an install of several
 // repositories, as setupSeveralInstalls serves them: one that installs, one
 // that fails and one that installs the tag it names.
 var severalRepositories = []string{"cli/tool", "cli/broken", "cli/other@v1.0.0"}
 
-// setupSeveralInstalls serves every repository's latest Release at v2.0.0 and
-// every tag asked for, each with one raw Asset named after the repository,
-// but fails every request about cli/broken. It returns the Install directory.
+// setupSeveralInstalls puts v2.0.0 of cli/tool and cli/other on GitHub, and the
+// older v1.0.0 of the latter, each with one raw Asset named after the
+// repository, but fails every request about cli/broken. It returns the Install
+// directory.
 func setupSeveralInstalls(t *testing.T) (binDir string) {
 	t.Helper()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-	release := func(repo, tag string) (*github.Release, error) {
-		if repo == "broken" {
-			return nil, errors.New("boom")
-		}
-		return &github.Release{TagName: tag, Assets: []github.Asset{{Name: repo + "_linux_amd64", Size: 2048}}}, nil
-	}
-	useTestCommandDeps(t, &fakeReleaseClient{
-		getLatestRelease: func(_, repo string) (*github.Release, error) { return release(repo, "v2.0.0") },
-		getReleaseByTag:  func(_, repo, tag string) (*github.Release, error) { return release(repo, tag) },
-		downloadAsset:    func(_ github.Asset, destPath string) (int64, error) { return writeDownloadedBinary(t, destPath), nil },
+	useTestCommandDeps(t, &githubtest.GitHub{
+		Releases: map[string][]github.Release{
+			"cli/tool":  {release("v2.0.0", "tool_linux_amd64")},
+			"cli/other": {release("v2.0.0", "other_linux_amd64"), release("v1.0.0", "other_linux_amd64")},
+		},
+		Failing: map[string]error{"cli/broken": errors.New("boom")},
 	})
 	binDir = filepath.Join(t.TempDir(), "bin")
 	setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)
@@ -252,12 +246,7 @@ func TestInstallOfSeveralRepositoriesChecksEveryArgumentFirst(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			baseDir := t.TempDir()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-				t.Fatal("newGitHubClient() called, want the run stopped before reaching GitHub")
-				return nil, nil
-			}
 			setTestConfig(t, filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
 
 			_, _, err := runCommand(t, false, tt.args, tt.flags)
@@ -307,15 +296,7 @@ func TestInstallOnAppleSiliconUnderRosetta(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			baseDir := t.TempDir()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
-			useTestCommandDeps(t, &fakeReleaseClient{
-				getLatestRelease: func(_, _ string) (*github.Release, error) {
-					return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_darwin_amd64"}, {Name: "tool_linux_arm64"}}}, nil
-				},
-				downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-					return writeDownloadedBinary(t, destPath), nil
-				},
-			})
+			useTestCommandDeps(t, toolAtV2("tool_darwin_amd64", "tool_linux_arm64"))
 			systemRosetta = func() bool { return tt.rosetta }
 			installDir := filepath.Join(baseDir, "bin")
 			setTestConfig(t, filepath.Join(baseDir, "downloads"), installDir)
@@ -343,31 +324,22 @@ func TestInstallOnAppleSiliconUnderRosetta(t *testing.T) {
 // the Install directory. A Release that is out is named after its tag.
 func setupUpgradeAll(t *testing.T) (binDir string) {
 	t.Helper()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	daysAgo := func(days int) time.Time { return time.Now().Add(-time.Duration(days)*24*time.Hour - time.Hour) }
 	release := func(tag string, age int) github.Release {
 		return github.Release{TagName: tag, Name: tag, PublishedAt: daysAgo(age), Assets: []github.Asset{{
 			Name: "tool_linux_amd64", Size: 2048, DownloadURL: "https://example.invalid/" + tag,
 		}}}
 	}
-	// releases holds each repository's, most recent first.
-	releases := map[string][]github.Release{
-		"current":  {release("v1.0.0", 30)},
-		"ahead":    {release("v0.9.0", 30)},
-		"waiting":  {release("v1.2.0", 1), release("v1.1.0", 2), release("v1.0.0", 30)},
-		"fallback": {release("v1.2.0", 2), release("v1.1.0", 20), release("v1.0.0", 30)},
-		"pinned":   {release("v2.0.0", 20), release("v1.0.0", 30)},
-		"upgraded": {release("v2.0.0", 20), release("v1.0.0", 30)},
-	}
-	useTestCommandDeps(t, &fakeReleaseClient{
-		getLatestRelease: func(_, repo string) (*github.Release, error) {
-			if repo == "broken" {
-				return nil, errors.New("boom")
-			}
-			return &releases[repo][0], nil
+	useTestCommandDeps(t, &githubtest.GitHub{
+		Releases: map[string][]github.Release{
+			"cli/current":  {release("v1.0.0", 30)},
+			"cli/ahead":    {release("v0.9.0", 30)},
+			"cli/waiting":  {release("v1.2.0", 1), release("v1.1.0", 2), release("v1.0.0", 30)},
+			"cli/fallback": {release("v1.2.0", 2), release("v1.1.0", 20), release("v1.0.0", 30)},
+			"cli/pinned":   {release("v2.0.0", 20), release("v1.0.0", 30)},
+			"cli/upgraded": {release("v2.0.0", 20), release("v1.0.0", 30)},
 		},
-		listReleases:  func(_, repo string, _ int) ([]github.Release, error) { return releases[repo], nil },
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) { return writeDownloadedBinary(t, destPath), nil },
+		Failing: map[string]error{"cli/broken": errors.New("boom")},
 	})
 	binDir = filepath.Join(t.TempDir(), "bin")
 	setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)
@@ -471,6 +443,72 @@ func TestUpgradeAllEndToEnd(t *testing.T) {
 	}
 }
 
+// TestUpgradeAllTriesABinaryInADirectoryItMayNotEnter checks that upgrade --all
+// upgrades a Package whose Binary only sudo can reach, and reports it as failed
+// where there is no sudo.
+func TestUpgradeAllTriesABinaryInADirectoryItMayNotEnter(t *testing.T) {
+	tests := []struct {
+		name string
+		sudo bool
+		// wantErr, wantStdout and wantStderr are part of what each says; an
+		// empty wantErr means none.
+		wantErr, wantStdout, wantStderr string
+		// wantTag is the Release of cli/tool in History afterwards.
+		wantTag string
+	}{
+		{name: "with sudo", sudo: true, wantStdout: "1 checked, 1 upgraded, 0 unchanged, 0 failed\n", wantTag: "v2.0.0"},
+		{
+			name:       "without sudo",
+			wantErr:    "upgrade --all completed with failures:\ncli/tool: ",
+			wantStdout: "1 checked, 0 upgraded, 0 unchanged, 1 failed\n",
+			wantStderr: "🔴 Failed upgrading cli/tool: ",
+			wantTag:    "v1.0.0",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useTestCommandDeps(t, toolAtV2("tool_linux_amd64"))
+			binDir := t.TempDir()
+			path := filepath.Join(binDir, "tool")
+			if err := os.WriteFile(path, []byte("old"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			setTestConfig(t, t.TempDir(), binDir)
+			setConfig(t, "installCommand", "auto")
+			writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool_linux_amd64", "tool", path)})
+			makeReadOnly(t, binDir)
+			if err := os.Chmod(binDir, 0); err != nil {
+				t.Fatal(err)
+			}
+			if tt.sudo {
+				useTestSudo(t)
+			}
+
+			out, errOut, err := runCommand(t, true, nil, map[string]string{"all": "true"})
+
+			if (err != nil) != (tt.wantErr != "") || err != nil && !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("runUpgrade() error = %v, want %q", err, tt.wantErr)
+			}
+			if !strings.Contains(out, tt.wantStdout) || !strings.Contains(errOut, tt.wantStderr) {
+				t.Errorf("stdout:\n%s\nstderr:\n%s\nwant them to say %q and %q", out, errOut, tt.wantStdout, tt.wantStderr)
+			}
+			if tag := loadHistoryRecords(t)[0].Tag; tag != tt.wantTag {
+				t.Errorf("History has cli/tool at %s, want %s", tag, tt.wantTag)
+			}
+			if err := os.Chmod(binDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if replaced := string(data) != "old"; replaced != tt.sudo {
+				t.Errorf("Binary replaced = %v, want %v", replaced, tt.sudo)
+			}
+		})
+	}
+}
+
 // TestVerboseLeavesJSONAlone checks that -v and -vv add nothing to the JSON on
 // stdout.
 func TestVerboseLeavesJSONAlone(t *testing.T) {
@@ -496,60 +534,54 @@ func TestFailedInstallSaysWhereTheDownloadIs(t *testing.T) {
 		name string
 		// digest is the Digest GitHub reports for the Asset; empty means none.
 		digest string
-		// download is what downloading the Asset does.
-		download func(t *testing.T, destPath string) (int64, error)
-		wantErr  string
+		// content is that of the Asset; nil means a script.
+		content []byte
+		// failing is the error the download ends with, if it does.
+		failing error
+		// meanwhile, when set, happens during the download.
+		meanwhile func(t *testing.T)
+		wantErr   string
 		// wantKept is how many download directories the run names.
 		wantKept int
 	}{
 		{
-			name: "a download that cannot be installed",
-			download: func(_ *testing.T, destPath string) (int64, error) {
-				return 4, os.WriteFile(destPath, []byte("text"), 0o644)
-			},
+			name:     "a download that cannot be installed",
+			content:  []byte("text"),
 			wantErr:  "does not look like an executable",
 			wantKept: 1,
 		},
 		{
-			name:   "a download that does not match its Digest",
-			digest: "sha256:" + strings.Repeat("0", 64),
-			download: func(t *testing.T, destPath string) (int64, error) {
-				return writeDownloadedBinary(t, destPath), nil
-			},
+			name:     "a download that does not match its Digest",
+			digest:   githubtest.OtherDigest,
 			wantErr:  "does not match its Digest",
 			wantKept: 1,
 		},
 		{
-			name: "an Install that History cannot record",
-			download: func(t *testing.T, destPath string) (int64, error) {
-				writeUnreadableHistory(t)
-				return writeDownloadedBinary(t, destPath), nil
-			},
-			wantErr:  "recording the install: ",
-			wantKept: 1,
+			name:      "an Install that History cannot record",
+			meanwhile: func(t *testing.T) { writeUnreadableHistory(t) },
+			wantErr:   "recording the install: ",
+			wantKept:  1,
 		},
 		{
-			name:     "a download that failed",
-			download: func(*testing.T, string) (int64, error) { return 0, errors.New("connection reset") },
-			wantErr:  "connection reset",
+			name:    "a download that failed",
+			failing: errors.New("connection reset"),
+			wantErr: "connection reset",
 		},
 	}
 	for _, tt := range tests {
 		// run fails to install cli/tool, and returns what it wrote to stdout.
 		run := func(t *testing.T, flags map[string]string) (out, downloadDir string) {
 			t.Helper()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-			client := latestV2Client(t)
-			latest := client.getLatestRelease
-			client.getLatestRelease = func(owner, repo string) (*github.Release, error) {
-				rel, err := latest(owner, repo)
-				if err == nil {
-					rel.Assets[0].Digest = tt.digest
+			gh := toolAtV2("tool_linux_amd64")
+			gh.Releases["cli/tool"][0].Assets[0].Digest = tt.digest
+			gh.Content = map[string][]byte{"tool_linux_amd64": tt.content}
+			gh.Failing = map[string]error{"tool_linux_amd64": tt.failing}
+			gh.OnRequest = func(request string) {
+				if request == "download tool_linux_amd64" && tt.meanwhile != nil {
+					tt.meanwhile(t)
 				}
-				return rel, err
 			}
-			client.downloadAsset = func(_ github.Asset, destPath string) (int64, error) { return tt.download(t, destPath) }
-			useTestCommandDeps(t, client)
+			useTestCommandDeps(t, gh)
 			downloadDir = t.TempDir()
 			setTestConfig(t, downloadDir, t.TempDir())
 
@@ -601,8 +633,7 @@ func TestFailedInstallSaysWhereTheDownloadIs(t *testing.T) {
 // TestInstallSaysWhatItInstallsBeforeItAsksForAPassword checks that the line
 // naming the Binary is written when sudo starts, not when it is done.
 func TestInstallSaysWhatItInstallsBeforeItAsksForAPassword(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-	useTestCommandDeps(t, latestV2Client(t))
+	useTestCommandDeps(t, toolAtV2("tool_linux_amd64"))
 	binDir := t.TempDir()
 	setTestConfig(t, t.TempDir(), binDir)
 	setConfig(t, "installCommand", "auto")
@@ -651,15 +682,9 @@ func TestInstallChoosesBinariesWithoutAPrompt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-			useTestCommandDeps(t, &fakeReleaseClient{
-				getLatestRelease: func(_, _ string) (*github.Release, error) {
-					return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64.tar.gz"}}}, nil
-				},
-				downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-					return writeDownloadedArchive(t, destPath, "tool-v2/tool", "tool-v2/toolctl"), nil
-				},
-			})
+			gh := toolAtV2("tool_linux_amd64.tar.gz")
+			gh.Content = map[string][]byte{"tool_linux_amd64.tar.gz": githubtest.TarGz("tool-v2/tool", "tool-v2/toolctl")}
+			useTestCommandDeps(t, gh)
 			confirmAction = func(prompt string, _ bool) (bool, error) {
 				t.Errorf("asked %q, want no prompt", prompt)
 				return true, nil
@@ -696,34 +721,20 @@ func TestInstallChoosesBinariesWithoutAPrompt(t *testing.T) {
 // that the Package's upgrades keep to it: one fails, changing nothing, rather
 // than take another kind of Asset from a Release with none it matches.
 func TestAssetPatternGivenWithAssetIsKeptForUpgrades(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-	var latest github.Release
-	var downloaded []string
-	useTestCommandDeps(t, &fakeReleaseClient{
-		getLatestRelease: func(_, _ string) (*github.Release, error) {
-			rel := latest
-			return &rel, nil
-		},
-		downloadAsset: func(asset github.Asset, destPath string) (int64, error) {
-			downloaded = append(downloaded, asset.Name)
-			return writeDownloadedBinary(t, destPath), nil
-		},
-	})
+	gh := &githubtest.GitHub{}
+	useTestCommandDeps(t, gh)
 	selectItems = func(_ []string, prompt string) (int, error) {
 		t.Errorf("asked %q, want no prompt", prompt)
 		return 0, nil
 	}
 	setTestConfig(t, t.TempDir(), filepath.Join(t.TempDir(), "bin"))
-	release := func(tag string, names ...string) github.Release {
-		rel := github.Release{TagName: tag}
-		for _, name := range names {
-			rel.Assets = append(rel.Assets, github.Asset{Name: name})
-		}
-		return rel
+	// publish puts a Release with these Assets on GitHub, in place of the last.
+	publish := func(tag string, assets ...string) {
+		gh.Releases = map[string][]github.Release{"cli/tool": {release(tag, assets...)}}
 	}
 	given := platform.AssetPattern{Glob: "tool-*-static", Given: true}
 
-	latest = release("v1.0.0", "tool_linux_amd64", "tool-v1.0.0-static")
+	publish("v1.0.0", "tool_linux_amd64", "tool-v1.0.0-static")
 	if _, err := executeRoot(t, "cli/tool", "--asset", "tool-*-static"); err != nil {
 		t.Fatalf("install error: %v", err)
 	}
@@ -731,7 +742,7 @@ func TestAssetPatternGivenWithAssetIsKeptForUpgrades(t *testing.T) {
 		t.Fatalf("History after the install = %+v, want tool-v1.0.0-static recorded with the Asset pattern %+v", pkgs, given)
 	}
 
-	latest = release("v2.0.0", "tool_linux_amd64", "tool-v2.0.0-static")
+	publish("v2.0.0", "tool_linux_amd64", "tool-v2.0.0-static")
 	if _, _, err := runCommand(t, true, []string{"tool"}, nil); err != nil {
 		t.Fatalf("first upgrade error: %v", err)
 	}
@@ -739,7 +750,7 @@ func TestAssetPatternGivenWithAssetIsKeptForUpgrades(t *testing.T) {
 		t.Fatalf("History after the first upgrade = %+v, want tool-v2.0.0-static recorded with the Asset pattern %+v", pkgs, given)
 	}
 
-	latest = release("v3.0.0", "tool_linux_amd64")
+	publish("v3.0.0", "tool_linux_amd64")
 	_, _, err := runCommand(t, true, []string{"tool"}, nil)
 	if want := `no matching assets for --asset "tool-*-static" in release v3.0.0; available: tool_linux_amd64`; err == nil || err.Error() != want {
 		t.Fatalf("second upgrade error = %v, want %q", err, want)
@@ -747,8 +758,9 @@ func TestAssetPatternGivenWithAssetIsKeptForUpgrades(t *testing.T) {
 	if pkgs := loadHistoryRecords(t); len(pkgs) != 1 || pkgs[0].Tag != "v2.0.0" {
 		t.Errorf("History after the failed upgrade = %+v, want the Package left at v2.0.0", pkgs)
 	}
-	if want := []string{"tool-v1.0.0-static", "tool-v2.0.0-static"}; !slices.Equal(downloaded, want) {
-		t.Errorf("downloaded %v, want %v", downloaded, want)
+	want := []string{"latest cli/tool", "download tool-v1.0.0-static", "latest cli/tool", "download tool-v2.0.0-static", "latest cli/tool"}
+	if !slices.Equal(gh.Requests, want) {
+		t.Errorf("GitHub was asked %q, want %q", gh.Requests, want)
 	}
 }
 
@@ -757,15 +769,14 @@ func TestAssetPatternGivenWithAssetIsKeptForUpgrades(t *testing.T) {
 // the GitHub client, and the Outcome is printed as JSON.
 func TestUpgradeEndToEnd(t *testing.T) {
 	baseDir := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 
-	client := latestV2Client(t)
-	useTestCommandDeps(t, client)
-	var hosts, tokens []string
-	newGitHubClient = func(host, configToken string, _ func(github.Wait)) (releaseClient, error) {
-		hosts = append(hosts, host)
+	gh := &githubtest.GitHub{Releases: map[string][]github.Release{"acme.ghe.com/cli/tool": {release("v2.0.0", "tool_linux_amd64")}}}
+	useTestCommandDeps(t, gh)
+	var tokens []string
+	newClient := newGitHubClient
+	newGitHubClient = func(host, configToken string, reportWait func(github.Wait)) (releaseClient, error) {
 		tokens = append(tokens, configToken)
-		return client, nil
+		return newClient(host, configToken, reportWait)
 	}
 	installDir := filepath.Join(baseDir, "bin")
 	setTestConfig(t, filepath.Join(baseDir, "downloads"), installDir)
@@ -791,8 +802,8 @@ func TestUpgradeEndToEnd(t *testing.T) {
 	if len(got) != 1 || got[0]["outcome"] != "upgraded" || got[0]["label"] != "acme.ghe.com/cli/tool" || got[0]["from"] != "v1.5.0" || got[0]["to"] != "v2.0.0" || errOut != "" {
 		t.Fatalf("output = %s\nstderr = %q; want the acme.ghe.com Package upgraded from v1.5.0 to v2.0.0", out, errOut)
 	}
-	if len(hosts) != 1 || hosts[0] != "acme.ghe.com" {
-		t.Fatalf("clients asked for Hosts %v, want acme.ghe.com", hosts)
+	if want := []string{"latest acme.ghe.com/cli/tool", "download acme.ghe.com/tool_linux_amd64"}; !slices.Equal(gh.Requests, want) {
+		t.Fatalf("GitHub was asked %q, want %q", gh.Requests, want)
 	}
 	if len(tokens) != 1 || tokens[0] != "config-token" {
 		t.Fatalf("clients given %d tokens, want the one configured token", len(tokens))
@@ -840,8 +851,9 @@ func TestInstallAndUpgradeSayWhatTypingABinarysNameRuns(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			baseDir := t.TempDir()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
-			useTestCommandDeps(t, latestV2Client(t))
+			gh := toolAtV2("tool_linux_amd64")
+			gh.Releases["cli/other"] = gh.Releases["cli/tool"]
+			useTestCommandDeps(t, gh)
 			binDir, otherDir := filepath.Join(baseDir, "bin"), filepath.Join(baseDir, "other")
 			setTestConfig(t, filepath.Join(baseDir, "downloads"), binDir)
 			writeExecutableFile(t, filepath.Join(otherDir, "tool"))
@@ -887,16 +899,11 @@ func TestAssetPromptNamesItsPackage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-			client := latestV2Client(t)
-			client.getLatestRelease = func(_, _ string) (*github.Release, error) {
-				// Two equally good Assets force a prompt.
-				return &github.Release{TagName: "v2.0.0", HTMLURL: "https://github.com/cli/tool/releases/tag/v2.0.0", Assets: []github.Asset{
-					{Name: "tool_linux_amd64"},
-					{Name: "tool-extended_linux_amd64"},
-				}}, nil
-			}
-			useTestCommandDeps(t, client)
+			// Two equally good Assets force a prompt.
+			gh := toolAtV2("tool_linux_amd64", "tool-extended_linux_amd64")
+			gh.Releases["cli/tool"][0].HTMLURL = "https://github.com/cli/tool/releases/tag/v2.0.0"
+			gh.Releases["acme.ghe.com/cli/tool"] = gh.Releases["cli/tool"]
+			useTestCommandDeps(t, gh)
 			binDir := filepath.Join(t.TempDir(), "bin")
 			setTestConfig(t, t.TempDir(), binDir)
 			path := filepath.Join(binDir, "tool")
@@ -940,10 +947,9 @@ func TestInstallAndUpgradeExitStatus(t *testing.T) {
 		{name: "upgrade --all", upgrade: true, flags: map[string]string{"all": "true"}, labels: []string{"cli/tool"}},
 	}
 	for _, tt := range tests {
-		setup := func(t *testing.T, client *fakeReleaseClient) {
+		setup := func(t *testing.T, gh *githubtest.GitHub) {
 			t.Helper()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
-			useTestCommandDeps(t, client)
+			useTestCommandDeps(t, gh)
 			binDir := filepath.Join(t.TempDir(), "bin")
 			setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)
 			path := filepath.Join(binDir, "tool")
@@ -953,16 +959,8 @@ func TestInstallAndUpgradeExitStatus(t *testing.T) {
 		}
 
 		t.Run(tt.name+" with a cancelled prompt", func(t *testing.T) {
-			setup(t, &fakeReleaseClient{
-				// Two equally good Assets, neither the recorded one, force a
-				// prompt.
-				getLatestRelease: func(_, _ string) (*github.Release, error) {
-					return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{
-						{Name: "tool_linux_amd64.tar.gz"},
-						{Name: "tool-extended_linux_amd64.tar.gz"},
-					}}, nil
-				},
-			})
+			// Two equally good Assets, neither the recorded one, force a prompt.
+			setup(t, toolAtV2("tool_linux_amd64.tar.gz", "tool-extended_linux_amd64.tar.gz"))
 			selectItems = func([]string, string) (int, error) { return -1, selector.ErrCancelled }
 
 			out, _, err := runCommand(t, tt.upgrade, tt.args, tt.flags)
@@ -975,9 +973,7 @@ func TestInstallAndUpgradeExitStatus(t *testing.T) {
 		})
 
 		t.Run(tt.name+" with a failed Outcome", func(t *testing.T) {
-			setup(t, &fakeReleaseClient{
-				getLatestRelease: func(_, _ string) (*github.Release, error) { return nil, errors.New("boom") },
-			})
+			setup(t, &githubtest.GitHub{Failing: map[string]error{"cli/tool": errors.New("boom"), "cli/other": errors.New("boom")}})
 
 			out, _, err := runCommand(t, tt.upgrade, tt.args, tt.flags)
 			var stderr bytes.Buffer
@@ -1015,12 +1011,7 @@ func TestInstallAndUpgradeStopOnUnreadableHistory(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			baseDir := t.TempDir()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-				t.Fatal("newGitHubClient() called, want the run stopped before reaching GitHub")
-				return nil, nil
-			}
 			setTestConfig(t, filepath.Join(baseDir, "downloads"), filepath.Join(baseDir, "bin"))
 			corrupt := writeUnreadableHistory(t)
 

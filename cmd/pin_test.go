@@ -27,7 +27,6 @@ func TestRunPinSetsPinLevelAndPrintsItsRange(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			useTestCommandDeps(t, nil)
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 
 			installPath := filepath.Join(t.TempDir(), "bin", "tool")
 			writeExecutableFile(t, installPath)
@@ -61,7 +60,6 @@ func TestRunPinSetsPinLevelAndPrintsItsRange(t *testing.T) {
 
 func TestRunPinAllowsNonSemverCurrentTagForPatch(t *testing.T) {
 	useTestCommandDeps(t, nil)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 
 	installPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, installPath)
@@ -139,7 +137,6 @@ func TestValidateTargetArgsMessages(t *testing.T) {
 
 func TestRunPinAndUnpinByOwnerAndRepo(t *testing.T) {
 	useTestCommandDeps(t, nil)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 
 	installPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, installPath)
@@ -178,7 +175,6 @@ func TestRunPinAndUnpinByOwnerAndRepo(t *testing.T) {
 
 func TestRunPinRejectsNonSemverCurrentTagForMinor(t *testing.T) {
 	useTestCommandDeps(t, nil)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 
 	installPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, installPath)
@@ -203,7 +199,6 @@ func TestRunPinRejectsNonSemverCurrentTagForMinor(t *testing.T) {
 
 func TestRunUnpinClearsPinLevel(t *testing.T) {
 	useTestCommandDeps(t, nil)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 
 	installPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, installPath)
@@ -232,7 +227,6 @@ func TestRunUnpinClearsPinLevel(t *testing.T) {
 
 func TestRunUnpinAlreadyUnpinned(t *testing.T) {
 	useTestCommandDeps(t, nil)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 
 	installPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, installPath)
@@ -254,7 +248,6 @@ func TestRunUnpinAlreadyUnpinned(t *testing.T) {
 
 func TestRunPinAndUnpinLabelPackageWithItsHost(t *testing.T) {
 	useTestCommandDeps(t, nil)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	public := newHistoryRecord("pub", "cli", "tool", "v1.0.0", "tool", "tool", "/bin/tool")
 	ghe := newHistoryRecord("ghe", "cli", "tool", "v1.2.3", "tool", "tool-ghe", "/ghe/tool")
 	ghe.Host = "acme.ghe.com"

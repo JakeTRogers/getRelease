@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,11 +15,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/history/historytest"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
 
 func TestHistoryListEmpty(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	resetHistoryListFlags(t)
 
 	if err := historyListCmd.Flags().Set("format", "text"); err != nil {
@@ -37,7 +39,7 @@ func TestHistoryListEmpty(t *testing.T) {
 }
 
 func TestHistoryListEmptyJSON(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	resetHistoryListFlags(t)
 
 	if err := historyListCmd.Flags().Set("format", "json"); err != nil {
@@ -56,7 +58,7 @@ func TestHistoryListEmptyJSON(t *testing.T) {
 }
 
 func TestHistoryListJSON(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	resetHistoryListFlags(t)
 	installPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, installPath)
@@ -85,7 +87,7 @@ func TestHistoryListJSON(t *testing.T) {
 }
 
 func TestHistoryListTextShowsPinColumn(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	resetHistoryListFlags(t)
 
 	firstPath := filepath.Join(t.TempDir(), "bin", "tool")
@@ -136,7 +138,7 @@ func TestHistoryListTextShowsPinColumn(t *testing.T) {
 }
 
 func TestHistoryListShowsAndSortsByUpdated(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	resetHistoryListFlags(t)
 
 	// Written with fixed UpdatedAt values, which recording an install would stamp with the current time.
@@ -144,17 +146,7 @@ func TestHistoryListShowsAndSortsByUpdated(t *testing.T) {
 	records[0].UpdatedAt = time.Date(2026, time.September, 1, 0, 0, 0, 0, time.UTC) // rec1, installed Mar 3
 	records[1].UpdatedAt = time.Date(2026, time.October, 1, 0, 0, 0, 0, time.UTC)   // rec2, installed Mar 1
 	records[2].UpdatedAt = time.Date(2026, time.March, 2, 0, 0, 0, 0, time.UTC)     // rec3, never upgraded
-	data, err := json.Marshal(map[string]any{"version": 1, "records": records})
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := historyPathForTest(t)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeHistoryRecords(t, records)
 
 	if err := historyListCmd.Flags().Set("sort", historyListSortUpdated); err != nil {
 		t.Fatalf("set sort: %v", err)
@@ -180,7 +172,7 @@ func TestHistoryListShowsAndSortsByUpdated(t *testing.T) {
 }
 
 func TestHistoryListSortText(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	resetHistoryListFlags(t)
 
 	records := historyListSortRecordsFixture(t)
@@ -223,7 +215,7 @@ func TestHistoryListSortText(t *testing.T) {
 }
 
 func TestHistoryListSortJSON(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	resetHistoryListFlags(t)
 	writeHistoryRecords(t, historyListSortRecordsFixture(t))
 
@@ -258,7 +250,7 @@ func TestHistoryListSortJSON(t *testing.T) {
 }
 
 func TestHistoryRemoveByID(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	installPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, installPath)
 	writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", installPath)})
@@ -299,7 +291,7 @@ func TestHistoryRemoveByTarget(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+			useTestCommandDeps(t, nil)
 			writeHistoryRecords(t, records)
 
 			var out bytes.Buffer
@@ -328,7 +320,6 @@ func TestHistoryRemoveOwnerRepoOnSeveralHostsIsRejected(t *testing.T) {
 		t.Fatal("selectItems called; an ambiguous owner/repo must fail, not prompt")
 		return 0, nil
 	}
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	public := newHistoryRecord("pub", "cli", "tool", "v1.0.0", "tool", "tool", "/bin/tool")
 	ghe := newHistoryRecord("ghe", "cli", "tool", "v1.0.0", "tool", "tool", "/ghe/tool")
 	ghe.Host = "acme.ghe.com"
@@ -362,7 +353,6 @@ func TestHistoryRemoveAmbiguousBinary(t *testing.T) {
 				prompted = items
 				return tt.choose(items, prompt)
 			}
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 			writeHistoryRecords(t, []history.Package{
 				newHistoryRecord("rec1", "cli", "tool-a", "v1.0.0", "tool", "tool", "/bin/tool-a"),
 				newHistoryRecord("rec2", "ops", "tool-b", "v1.0.0", "tool", "tool", "/bin/tool-b"),
@@ -399,7 +389,7 @@ func TestHistoryRemoveAmbiguousBinary(t *testing.T) {
 }
 
 func TestHistoryClearForce(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	installPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, installPath)
 	writeHistoryRecords(t, []history.Package{newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", installPath)})
@@ -452,7 +442,6 @@ func TestHistoryClearConfirmation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 			useTestCommandDeps(t, nil)
 			setCommandFlag(t, historyClearCmd, "force", "false")
 			installPath := filepath.Join(t.TempDir(), "bin", "tool")
@@ -489,7 +478,7 @@ func TestHistoryClearConfirmation(t *testing.T) {
 }
 
 func TestHistoryPruneDryRunAndApply(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	presentPath := filepath.Join(t.TempDir(), "bin", "present")
 	writeExecutableFile(t, presentPath)
 	missingPath := filepath.Join(t.TempDir(), "bin", "missing")
@@ -531,6 +520,74 @@ func TestHistoryPruneDryRunAndApply(t *testing.T) {
 	}
 }
 
+// TestHistoryPruneKeepsWhatItCannotExamine checks that history prune keeps a
+// Package whose Binary may still be on disk, and says why on stderr.
+func TestHistoryPruneKeepsWhatItCannotExamine(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	unexaminable := historytest.UnexaminablePath(t)
+	_, cause := os.Stat(unexaminable)
+	locked := newHistoryRecord("rec1", "cli", "locked", "v1.0.0", "locked", "locked", unexaminable)
+	gone := newHistoryRecord("rec2", "cli", "gone", "v1.0.0", "gone", "gone", missing)
+	note := "⚠️ Note: cli/locked stays in history because a binary could not be checked: " + cause.Error() + "\n"
+
+	tests := []struct {
+		name     string
+		dryRun   string
+		pkgs     []history.Package
+		wantOut  string
+		wantKept []string
+	}{
+		{
+			name: "beside a Package it removes", dryRun: "false", pkgs: []history.Package{locked, gone},
+			wantOut:  "🧹 Removed 1 history record(s).\nrec2\tcli/gone\n",
+			wantKept: []string{"rec1"},
+		},
+		{
+			name: "beside a Package it would remove", dryRun: "true", pkgs: []history.Package{locked, gone},
+			wantOut:  "🔵 The following records would be removed:\nrec2\tcli/gone\n\n🔵 1 record(s) would be removed.\n",
+			wantKept: []string{"rec1", "rec2"},
+		},
+		{
+			name: "with nothing to remove", dryRun: "false", pkgs: []history.Package{locked},
+			wantOut:  "⚪ No history records to prune.\n",
+			wantKept: []string{"rec1"},
+		},
+		{
+			name: "with nothing to remove, in a dry run", dryRun: "true", pkgs: []history.Package{locked},
+			wantOut:  "⚪ No history records would be pruned.\n",
+			wantKept: []string{"rec1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useTestCommandDeps(t, nil)
+			setCommandFlag(t, historyPruneCmd, "dry-run", tt.dryRun)
+			writeHistoryRecords(t, tt.pkgs)
+			var out, errOut bytes.Buffer
+			historyPruneCmd.SetOut(&out)
+			historyPruneCmd.SetErr(&errOut)
+			t.Cleanup(func() { historyPruneCmd.SetErr(nil) })
+
+			if err := historyPruneCmd.RunE(historyPruneCmd, nil); err != nil {
+				t.Fatalf("history prune error: %v", err)
+			}
+			if out.String() != tt.wantOut {
+				t.Errorf("stdout = %q, want %q", out.String(), tt.wantOut)
+			}
+			if errOut.String() != note {
+				t.Errorf("stderr = %q, want %q", errOut.String(), note)
+			}
+			var kept []string
+			for _, p := range loadHistoryRecords(t) {
+				kept = append(kept, p.ID)
+			}
+			if !reflect.DeepEqual(kept, tt.wantKept) {
+				t.Errorf("History holds %v, want %v", kept, tt.wantKept)
+			}
+		})
+	}
+}
+
 // TestHistoryCommandsSayThereIsNothingToDo checks what each command says about
 // a History with no records.
 func TestHistoryCommandsSayThereIsNothingToDo(t *testing.T) {
@@ -546,7 +603,7 @@ func TestHistoryCommandsSayThereIsNothingToDo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+			useTestCommandDeps(t, nil)
 			for name, value := range tt.flags {
 				setCommandFlag(t, tt.cmd, name, value)
 			}
@@ -564,7 +621,7 @@ func TestHistoryCommandsSayThereIsNothingToDo(t *testing.T) {
 }
 
 func TestHistoryEditAndPath(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	t.Setenv("VISUAL", "")
 	t.Setenv("EDITOR", "true")
 
@@ -588,6 +645,28 @@ func TestHistoryEditAndPath(t *testing.T) {
 	}
 	if strings.TrimSpace(out.String()) != path {
 		t.Fatalf("history path output = %q, want %q", out.String(), path)
+	}
+}
+
+// TestHistoryEditOpensAFileThatCannotBeParsed checks that history edit, which
+// is how such a History file is repaired, gives it to the editor as it is.
+func TestHistoryEditOpensAFileThatCannotBeParsed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("editor commands run through sh on Unix only")
+	}
+	useTestCommandDeps(t, nil)
+	corrupt := writeUnreadableHistory(t)
+	// The editor copies the file it is given.
+	edited := filepath.Join(t.TempDir(), "edited")
+	t.Setenv("VISUAL", "")
+	t.Setenv("EDITOR", `sh -c 'cp "$0" "`+edited+`"'`)
+
+	if err := historyEditCmd.RunE(historyEditCmd, nil); err != nil {
+		t.Fatalf("history edit error: %v", err)
+	}
+
+	if got, err := os.ReadFile(edited); err != nil || !bytes.Equal(got, corrupt) {
+		t.Errorf("the editor was given a file with %q (%v), want the History file with %q", got, err, corrupt)
 	}
 }
 

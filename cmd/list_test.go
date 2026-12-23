@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,26 +12,19 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 )
 
 func TestRunListReleasesText(t *testing.T) {
-	client := &fakeReleaseClient{
-		listReleases: func(owner, repo string, limit int) ([]github.Release, error) {
-			if owner != "cli" || repo != "tool" {
-				t.Fatalf("ListReleases() called with %s/%s", owner, repo)
-			}
-			if limit != 5 {
-				t.Fatalf("ListReleases() limit = %d, want 5", limit)
-			}
-			return []github.Release{{
-				TagName:     "v1.2.3",
-				Name:        "Tool 1.2.3",
-				PublishedAt: time.Date(2026, time.March, 10, 0, 0, 0, 0, time.UTC),
-				Assets:      []github.Asset{{Name: "tool_linux_amd64"}},
-			}}, nil
+	useTestCommandDeps(t, &githubtest.GitHub{Releases: map[string][]github.Release{"cli/tool": {
+		{
+			TagName:     "v1.2.3",
+			Name:        "Tool 1.2.3",
+			PublishedAt: time.Date(2026, time.March, 10, 0, 0, 0, 0, time.UTC),
+			Assets:      []github.Asset{{Name: "tool_linux_amd64"}},
 		},
-	}
-	useTestCommandDeps(t, client)
+		release("v1.2.2"), release("v1.2.1"), release("v1.2.0"), release("v1.1.0"), release("v1.0.0"),
+	}}})
 
 	cmd := &cobra.Command{}
 	addListFlags(cmd)
@@ -58,28 +52,17 @@ func TestRunListReleasesText(t *testing.T) {
 	if !strings.Contains(text, "v1.2.3") || !strings.Contains(text, "Tool 1.2.3") {
 		t.Fatalf("runList() output = %q, want release row", text)
 	}
+	if !strings.Contains(text, "v1.1.0") || strings.Contains(text, "v1.0.0") {
+		t.Fatalf("runList() output = %q, want the 5 most recent of 6 releases", text)
+	}
 	if !strings.Contains(text, "Browse releases: https://github.com/cli/tool/releases") {
 		t.Fatalf("runList() output = %q, want releases footer", text)
 	}
 }
 
 func TestRunListAssetsJSON(t *testing.T) {
-	client := &fakeReleaseClient{
-		getReleaseByTag: func(owner, repo, tag string) (*github.Release, error) {
-			if owner != "cli" || repo != "tool" || tag != "v2.0.0" {
-				t.Fatalf("GetReleaseByTag() called with %s/%s %s", owner, repo, tag)
-			}
-			return &github.Release{
-				TagName: "v2.0.0",
-				Name:    "Tool 2.0.0",
-				Assets: []github.Asset{{
-					Name: "tool_linux_amd64.tar.gz",
-					Size: 4096,
-				}},
-			}, nil
-		},
-	}
-	useTestCommandDeps(t, client)
+	gh := toolAtV2("tool_linux_amd64.tar.gz")
+	useTestCommandDeps(t, gh)
 
 	cmd := &cobra.Command{}
 	addListFlags(cmd)
@@ -110,21 +93,14 @@ func TestRunListAssetsJSON(t *testing.T) {
 	if len(got) != 1 || got[0].Name != "tool_linux_amd64.tar.gz" {
 		t.Fatalf("runList() assets = %+v, want one tagged asset", got)
 	}
+	if want := []string{"tag v2.0.0 cli/tool"}; !slices.Equal(gh.Requests, want) {
+		t.Fatalf("GitHub was asked %q, want %q", gh.Requests, want)
+	}
 }
 
 func TestRunListRepositoryArgumentWithTagListsAssets(t *testing.T) {
-	client := &fakeReleaseClient{
-		getReleaseByTag: func(owner, repo, tag string) (*github.Release, error) {
-			if owner != "cli" || repo != "tool" || tag != "v2.0.0" {
-				t.Fatalf("GetReleaseByTag() called with %s/%s %s", owner, repo, tag)
-			}
-			return &github.Release{
-				TagName: "v2.0.0",
-				Assets:  []github.Asset{{Name: "tool_linux_amd64.tar.gz", Size: 4096}},
-			}, nil
-		},
-	}
-	useTestCommandDeps(t, client)
+	gh := toolAtV2("tool_linux_amd64.tar.gz")
+	useTestCommandDeps(t, gh)
 
 	cmd := &cobra.Command{}
 	addListFlags(cmd)
@@ -146,9 +122,13 @@ func TestRunListRepositoryArgumentWithTagListsAssets(t *testing.T) {
 	if len(got) != 1 || got[0].Name != "tool_linux_amd64.tar.gz" {
 		t.Fatalf("runList() assets = %+v, want one tagged asset", got)
 	}
+	if want := []string{"tag v2.0.0 cli/tool"}; !slices.Equal(gh.Requests, want) {
+		t.Fatalf("GitHub was asked %q, want %q", gh.Requests, want)
+	}
 }
 
 func TestListRejectsInvalidRepositoryArgument(t *testing.T) {
+	useTestCommandDeps(t, nil)
 	cmd := &cobra.Command{}
 	addListFlags(cmd)
 	if err := validateRepoArgs(cmd, []string{"tool"}); err != nil {
@@ -161,22 +141,18 @@ func TestListRejectsInvalidRepositoryArgument(t *testing.T) {
 
 func TestListReleasesMarksPrereleasesAndDrafts(t *testing.T) {
 	published := time.Date(2026, time.October, 4, 0, 0, 0, 0, time.UTC)
-	client := &fakeReleaseClient{
-		listReleases: func(_, _ string, _ int) ([]github.Release, error) {
-			return []github.Release{
-				{TagName: "v2.0.0-draft", Draft: true},
-				{TagName: "nightly", Name: "Nightly build", Prerelease: true, PublishedAt: published},
-				{TagName: "v1.2.3", PublishedAt: published},
-			}, nil
-		},
-	}
+	useTestCommandDeps(t, &githubtest.GitHub{Releases: map[string][]github.Release{"cli/tool": {
+		{TagName: "v2.0.0-draft", Draft: true},
+		{TagName: "nightly", Name: "Nightly build", Prerelease: true, PublishedAt: published},
+		{TagName: "v1.2.3", PublishedAt: published},
+	}}})
 	cmd := &cobra.Command{}
 	addListFlags(cmd)
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 
-	if err := listReleases(cmd, client, "github.com", "cli", "tool", "text"); err != nil {
-		t.Fatalf("listReleases() error: %v", err)
+	if err := runList(cmd, []string{"cli/tool"}); err != nil {
+		t.Fatalf("runList() error: %v", err)
 	}
 
 	rows := map[string]string{}
@@ -200,42 +176,26 @@ func TestListReleasesMarksPrereleasesAndDrafts(t *testing.T) {
 }
 
 func TestListReleasesEmpty(t *testing.T) {
-	client := &fakeReleaseClient{
-		listReleases: func(owner, repo string, limit int) ([]github.Release, error) {
-			return nil, nil
-		},
-	}
+	useTestCommandDeps(t, &githubtest.GitHub{Releases: map[string][]github.Release{"cli/empty": nil}})
 
 	cmd := &cobra.Command{}
 	addListFlags(cmd)
-	if err := cmd.Flags().Set("limit", "3"); err != nil {
-		t.Fatalf("set limit: %v", err)
-	}
 
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 
-	if err := listReleases(cmd, client, "github.com", "cli", "empty", "text"); err != nil {
-		t.Fatalf("listReleases() error: %v", err)
+	if err := runList(cmd, []string{"cli/empty"}); err != nil {
+		t.Fatalf("runList() error: %v", err)
 	}
 	if !strings.Contains(out.String(), "No releases found for cli/empty") {
-		t.Fatalf("listReleases() output = %q, want empty message", out.String())
+		t.Fatalf("runList() output = %q, want empty message", out.String())
 	}
 }
 
 func TestListAssetsText(t *testing.T) {
-	client := &fakeReleaseClient{
-		getReleaseByTag: func(owner, repo, tag string) (*github.Release, error) {
-			return &github.Release{
-				TagName: "v1.0.0",
-				Name:    "Tool 1.0.0",
-				Assets: []github.Asset{{
-					Name: "tool_linux_amd64.tar.gz",
-					Size: 2048,
-				}},
-			}, nil
-		},
-	}
+	useTestCommandDeps(t, &githubtest.GitHub{Releases: map[string][]github.Release{"cli/tool": {
+		{TagName: "v1.0.0", Name: "Tool 1.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64.tar.gz", Size: 2048}}},
+	}}})
 
 	cmd := &cobra.Command{}
 	addListFlags(cmd)
@@ -243,24 +203,20 @@ func TestListAssetsText(t *testing.T) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 
-	if err := listAssets(cmd, client, "github.com", "cli", "tool", "v1.0.0", "text"); err != nil {
-		t.Fatalf("listAssets() error: %v", err)
+	if err := runList(cmd, []string{"cli/tool@v1.0.0"}); err != nil {
+		t.Fatalf("runList() error: %v", err)
 	}
 	text := out.String()
 	if !strings.Contains(text, "Assets for cli/tool Tool 1.0.0") || !strings.Contains(text, "2.0 KB") {
-		t.Fatalf("listAssets() output = %q, want assets table", text)
+		t.Fatalf("runList() output = %q, want assets table", text)
 	}
 	if !strings.Contains(text, "Browse this release: https://github.com/cli/tool/releases/tag/v1.0.0") {
-		t.Fatalf("listAssets() output = %q, want release footer", text)
+		t.Fatalf("runList() output = %q, want release footer", text)
 	}
 }
 
 func TestListAssetsEmpty(t *testing.T) {
-	client := &fakeReleaseClient{
-		getReleaseByTag: func(owner, repo, tag string) (*github.Release, error) {
-			return &github.Release{TagName: tag}, nil
-		},
-	}
+	useTestCommandDeps(t, toolAtV2())
 
 	cmd := &cobra.Command{}
 	addListFlags(cmd)
@@ -268,11 +224,11 @@ func TestListAssetsEmpty(t *testing.T) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 
-	if err := listAssets(cmd, client, "github.com", "cli", "tool", "v1.0.0", "text"); err != nil {
-		t.Fatalf("listAssets() error: %v", err)
+	if err := runList(cmd, []string{"cli/tool@v2.0.0"}); err != nil {
+		t.Fatalf("runList() error: %v", err)
 	}
-	if !strings.Contains(out.String(), "Release v1.0.0 has no downloadable assets") {
-		t.Fatalf("listAssets() output = %q, want empty asset message", out.String())
+	if !strings.Contains(out.String(), "Release v2.0.0 has no downloadable assets") {
+		t.Fatalf("runList() output = %q, want empty asset message", out.String())
 	}
 }
 
@@ -296,11 +252,7 @@ func TestFormatBytes(t *testing.T) {
 }
 
 func TestRunListAcceptsUppercaseJSON(t *testing.T) {
-	useTestCommandDeps(t, &fakeReleaseClient{
-		listReleases: func(_, _ string, _ int) ([]github.Release, error) {
-			return []github.Release{{TagName: "v1.0.0"}}, nil
-		},
-	})
+	useTestCommandDeps(t, toolAtV2())
 
 	cmd := &cobra.Command{}
 	addListFlags(cmd)
@@ -318,35 +270,5 @@ func TestRunListAcceptsUppercaseJSON(t *testing.T) {
 	var got []github.Release
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatalf("runList() output is not JSON: %v\n%s", err, out.String())
-	}
-}
-
-func TestListEmptyJSONIsEmptyArray(t *testing.T) {
-	client := &fakeReleaseClient{
-		listReleases: func(_, _ string, _ int) ([]github.Release, error) {
-			return nil, nil
-		},
-		getReleaseByTag: func(_, _, tag string) (*github.Release, error) {
-			return &github.Release{TagName: tag}, nil
-		},
-	}
-	cmd := &cobra.Command{}
-	addListFlags(cmd)
-
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	if err := listReleases(cmd, client, "github.com", "cli", "empty", "json"); err != nil {
-		t.Fatalf("listReleases() error: %v", err)
-	}
-	if got := strings.TrimSpace(out.String()); got != "[]" {
-		t.Errorf("listReleases() json output = %q, want []", got)
-	}
-
-	out.Reset()
-	if err := listAssets(cmd, client, "github.com", "cli", "tool", "v1.0.0", "json"); err != nil {
-		t.Fatalf("listAssets() error: %v", err)
-	}
-	if got := strings.TrimSpace(out.String()); got != "[]" {
-		t.Errorf("listAssets() json output = %q, want []", got)
 	}
 }

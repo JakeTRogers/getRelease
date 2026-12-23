@@ -2,10 +2,9 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -14,8 +13,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-
-	"github.com/JakeTRogers/getRelease/v2/internal/github"
 )
 
 func TestVersionCommand(t *testing.T) {
@@ -34,17 +31,19 @@ func TestVersionCommand(t *testing.T) {
 
 // executeRoot runs the real root command with args and returns its output.
 // Flag values, arguments, writers, and the default logger set by the run are
-// restored afterwards, since rootCmd is shared by the whole package.
+// restored afterwards, since rootCmd and its subcommands are shared by the
+// whole package.
 func executeRoot(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	prevLogger := slog.Default()
 	var out bytes.Buffer
 	rootCmd.SetArgs(args)
 	rootCmd.SetOut(&out)
+	ran := rootCmd
 	t.Cleanup(func() {
 		rootCmd.SetArgs(nil)
 		rootCmd.SetOut(nil)
-		rootCmd.Flags().VisitAll(func(f *pflag.Flag) {
+		ran.Flags().VisitAll(func(f *pflag.Flag) {
 			if f.Changed {
 				// Setting a repeatable flag adds to its values, so it is
 				// emptied instead: none of them has a default.
@@ -62,7 +61,7 @@ func executeRoot(t *testing.T, args ...string) (string, error) {
 		})
 		slog.SetDefault(prevLogger)
 	})
-	err := rootCmd.Execute()
+	ran, err := rootCmd.ExecuteC()
 	return out.String(), err
 }
 
@@ -94,14 +93,8 @@ func TestModulePathMatchesReportedMajorVersion(t *testing.T) {
 
 func TestRootVersionFlag(t *testing.T) {
 	// A malformed config file proves --version answers without loading config.
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
-	if err := os.MkdirAll(filepath.Join(cfgDir, "getRelease"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cfgDir, "getRelease", "config.yaml"), []byte("cooldown: [unclosed\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	useTestCommandDeps(t, nil)
+	writeConfigFile(t, "cooldown: [unclosed\n")
 
 	out, err := executeRoot(t, "--version")
 	if err != nil {
@@ -113,8 +106,7 @@ func TestRootVersionFlag(t *testing.T) {
 }
 
 func TestRootWithoutArgumentsShowsHelp(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	useTestCommandDeps(t, nil)
 
 	out, err := executeRoot(t)
 	if err != nil {
@@ -128,8 +120,7 @@ func TestRootWithoutArgumentsShowsHelp(t *testing.T) {
 }
 
 func TestRootWithPartialFlagsStillErrors(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	useTestCommandDeps(t, nil)
 
 	if _, err := executeRoot(t, "--tag", "v1.0.0"); err == nil || !strings.Contains(err.Error(), "specify a repository") {
 		t.Fatalf("getRelease --tag error = %v, want repository error", err)
@@ -150,12 +141,7 @@ func TestRootRejectsPositionalArguments(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", t.TempDir())
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-				t.Fatal("positional arguments must be rejected before creating a GitHub client")
-				return nil, nil
-			}
 
 			out, err := executeRoot(t, tt.args...)
 			if err == nil || !strings.Contains(err.Error(), `unknown command "typo" for "getRelease"`) {
@@ -169,9 +155,6 @@ func TestRootRejectsPositionalArguments(t *testing.T) {
 }
 
 func TestRootUnknownCommandKeepsSuggestions(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
-
 	_, err := executeRoot(t, "versio")
 	if err == nil || !strings.Contains(err.Error(), "Did you mean this?") || !strings.Contains(err.Error(), "\tversion\n") {
 		t.Fatalf("getRelease versio error = %v, want version suggestion", err)
@@ -179,12 +162,7 @@ func TestRootUnknownCommandKeepsSuggestions(t *testing.T) {
 }
 
 func TestListRejectsMultipleRepositoryArguments(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	useTestCommandDeps(t, nil)
-	newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-		t.Fatal("extra arguments must be rejected before creating a GitHub client")
-		return nil, nil
-	}
 
 	_, err := executeRoot(t, "list", "cli/tool", "cli/other")
 	if err == nil || !strings.Contains(err.Error(), "accepts at most one repository argument, received 2") {
@@ -209,8 +187,9 @@ func TestInstallOfSeveralRepositoriesTakesOnlyFlagsForAll(t *testing.T) {
 
 			cmd := &cobra.Command{}
 			addInstallFlags(cmd)
-			// Any value will do: giving the flag at all is what counts.
-			if err := cmd.Flags().Set(f.Name, f.DefValue); err != nil {
+			// Any value but an empty one will do: giving the flag at all is
+			// what counts.
+			if err := cmd.Flags().Set(f.Name, cmp.Or(f.DefValue, "x")); err != nil {
 				t.Fatalf("set --%s: %v", f.Name, err)
 			}
 
@@ -245,12 +224,7 @@ func TestRootRefusesFlagsForOneRepositoryWithSeveral(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", t.TempDir())
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-				t.Fatal("refused flags must be refused before creating a GitHub client")
-				return nil, nil
-			}
 
 			if _, err := executeRoot(t, tt.args...); err == nil || err.Error() != tt.wantErr {
 				t.Fatalf("getRelease %v error = %v, want %q", tt.args, err, tt.wantErr)
@@ -272,12 +246,7 @@ func TestRootRepositoryArgumentConflicts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", t.TempDir())
 			useTestCommandDeps(t, nil)
-			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-				t.Fatal("conflicting arguments must be rejected before creating a GitHub client")
-				return nil, nil
-			}
 
 			if _, err := executeRoot(t, tt.args...); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("getRelease %v error = %v, want substring %q", tt.args, err, tt.wantErr)
