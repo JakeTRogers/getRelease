@@ -14,7 +14,7 @@ import (
 // Install directory.
 func setupMissingInstallDir(t *testing.T) string {
 	t.Helper()
-	useTestCommandDeps(t, latestV2Client(t))
+	useTestCommandDeps(t, toolAtV2("tool_linux_amd64"))
 	binDir := filepath.Join(t.TempDir(), "local", "bin")
 	setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)
 	writeHistoryRecords(t, []history.Package{

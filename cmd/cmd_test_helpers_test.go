@@ -1,9 +1,6 @@
 package cmd
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,6 +20,7 @@ import (
 
 	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
@@ -30,53 +28,20 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
-type fakeReleaseClient struct {
-	getLatestRelease func(owner, repo string) (*github.Release, error)
-	getReleaseByTag  func(owner, repo, tag string) (*github.Release, error)
-	listReleases     func(owner, repo string, limit int) ([]github.Release, error)
-	downloadAsset    func(asset github.Asset, destPath string) (int64, error)
+// release returns a Release tagged tag with an Asset of each of the names. It
+// has no published date, so it only passes with the Cooldown disabled.
+func release(tag string, assets ...string) github.Release {
+	rel := github.Release{TagName: tag}
+	for _, name := range assets {
+		rel.Assets = append(rel.Assets, github.Asset{Name: name})
+	}
+	return rel
 }
 
-func (f *fakeReleaseClient) GetLatestRelease(owner, repo string) (*github.Release, error) {
-	if f.getLatestRelease == nil {
-		return nil, nil
-	}
-	return f.getLatestRelease(owner, repo)
-}
-
-func (f *fakeReleaseClient) GetReleaseByTag(owner, repo, tag string) (*github.Release, error) {
-	if f.getReleaseByTag == nil {
-		return nil, nil
-	}
-	return f.getReleaseByTag(owner, repo, tag)
-}
-
-func (f *fakeReleaseClient) ListReleases(owner, repo string, limit int) ([]github.Release, error) {
-	if f.listReleases == nil {
-		return nil, nil
-	}
-	return f.listReleases(owner, repo, limit)
-}
-
-func (f *fakeReleaseClient) DownloadAsset(asset github.Asset, destPath string) (int64, error) {
-	if f.downloadAsset == nil {
-		return 0, nil
-	}
-	return f.downloadAsset(asset, destPath)
-}
-
-// latestV2Client returns a client on which the latest Release of every
-// repository is v2.0.0, with the one Asset tool_linux_amd64. The Release has no
-// published date, so it only passes with the Cooldown disabled.
-func latestV2Client(t *testing.T) *fakeReleaseClient {
-	return &fakeReleaseClient{
-		getLatestRelease: func(_, _ string) (*github.Release, error) {
-			return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64"}}}, nil
-		},
-		downloadAsset: func(_ github.Asset, destPath string) (int64, error) {
-			return writeDownloadedBinary(t, destPath), nil
-		},
-	}
+// toolAtV2 returns a GitHub that holds cli/tool alone, whose one Release is
+// v2.0.0 with an Asset of each of the names.
+func toolAtV2(assets ...string) *githubtest.GitHub {
+	return &githubtest.GitHub{Releases: map[string][]github.Release{"cli/tool": {release("v2.0.0", assets...)}}}
 }
 
 // TestMain keeps the tests away from the config and History of whoever runs
@@ -94,16 +59,16 @@ func TestMain(m *testing.M) {
 	m.Run()
 }
 
-// useTestCommandDeps swaps the seams of deps.go for the test: prompts that
-// take their default, client as the GitHub client when it is not nil, a config
-// file of the test's own with no environment over it, a History file of the
-// test's own, no sudo on PATH, an empty PATH to look Binaries up on, glibc for
-// the C library, no Rosetta 2, and no stream that is a terminal. Neither file
-// is there yet, as on a new machine. Use useTestSudo for a test that is to have
-// a sudo, usePath for one that is to have directories on PATH, and
-// useTerminals for one that is to have terminals. A test on a system with musl
-// sets systemLibc, and one on a Mac with Rosetta 2 sets systemRosetta.
-func useTestCommandDeps(t *testing.T, client releaseClient) {
+// useTestCommandDeps swaps the seams of deps.go for the test: gh for GitHub
+// when it is not nil, prompts that take their default, a config file of the
+// test's own with no environment over it, a History file of the test's own, no
+// sudo on PATH, an empty PATH to look Binaries up on, glibc for the C library,
+// no Rosetta 2, and no stream that is a terminal. Neither file is there yet, as
+// on a new machine. Use useTestSudo for a test that is to have a sudo, usePath
+// for one that is to have directories on PATH, and useTerminals for one that is
+// to have terminals. A test on a system with musl sets systemLibc, and one on a
+// Mac with Rosetta 2 sets systemRosetta.
+func useTestCommandDeps(t *testing.T, gh *githubtest.GitHub) {
 	t.Helper()
 
 	oldClient := newGitHubClient
@@ -117,9 +82,9 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	oldHistory := historyFilePath
 	oldTerminal := isTerminal
 
-	if client != nil {
-		newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
-			return client, nil
+	if gh != nil {
+		newGitHubClient = func(host, _ string, _ func(github.Wait)) (releaseClient, error) {
+			return gh.Client(host)
 		}
 	}
 	selectItems = func(_ []string, _ string) (int, error) {
@@ -407,42 +372,6 @@ func setTestConfig(t *testing.T, downloadDir, installDir string) {
 	setConfig(t, "assetPreferences.arch", "amd64")
 	setConfig(t, "assetPreferences.formats", "tar.gz,zip")
 	setConfig(t, "assetPreferences.excludePatterns", "")
-}
-
-func writeDownloadedBinary(t *testing.T, destPath string) int64 {
-	t.Helper()
-
-	data := []byte("#!/bin/sh\necho test\n")
-	if err := os.WriteFile(destPath, data, 0o755); err != nil {
-		t.Fatalf("write downloaded binary: %v", err)
-	}
-	return int64(len(data))
-}
-
-// writeDownloadedArchive writes a .tar.gz to destPath that holds an executable
-// script at each of paths, and returns its size.
-func writeDownloadedArchive(t *testing.T, destPath string, paths ...string) int64 {
-	t.Helper()
-
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	script := []byte("#!/bin/sh\necho test\n")
-	for _, path := range paths {
-		if err := tw.WriteHeader(&tar.Header{Name: path, Mode: 0o755, Size: int64(len(script))}); err != nil {
-			t.Fatalf("write archive header: %v", err)
-		}
-		if _, err := tw.Write(script); err != nil {
-			t.Fatalf("write archive entry: %v", err)
-		}
-	}
-	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
-		t.Fatalf("close archive: %v", err)
-	}
-	if err := os.WriteFile(destPath, buf.Bytes(), 0o644); err != nil {
-		t.Fatalf("write downloaded archive: %v", err)
-	}
-	return int64(buf.Len())
 }
 
 func historyPathForTest(t *testing.T) string {

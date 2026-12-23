@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/packages"
@@ -58,7 +59,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 		}
 		return packages.Event{Kind: packages.EventFinished, Outcome: o}
 	}
-	asset := github.Asset{Name: "tool.tar.gz", Size: 2048, Digest: "sha256:ab12"}
+	asset := github.Asset{Name: "tool.tar.gz", Size: 2048, Digest: githubtest.ScriptDigest}
 	downloaded := []packages.Event{
 		{Kind: packages.EventDownloading, Asset: asset},
 		{Kind: packages.EventDownloaded, Asset: asset, Path: "/work/tool.tar.gz", Size: 2048},
@@ -66,7 +67,7 @@ func TestReporterWritesARunAsText(t *testing.T) {
 	}
 	installing := packages.Event{Kind: packages.EventInstalling, Binary: binary}
 	removed := packages.Event{Kind: packages.EventRemoved, Path: "/work"}
-	amd64Asset := github.Asset{Name: "tool_darwin_amd64", Size: 2048, Digest: "sha256:cd34", DownloadURL: "https://example.invalid/tool_darwin_amd64"}
+	amd64Asset := github.Asset{Name: "tool_darwin_amd64", Size: 2048, Digest: githubtest.ScriptDigest, DownloadURL: "https://example.invalid/tool_darwin_amd64"}
 
 	tests := []struct {
 		name   string
@@ -815,7 +816,7 @@ func TestReporterJSON(t *testing.T) {
 		RequestedTag: "1.5.0",
 		Skipped:      &packages.Skipped{Tag: "v2.0.0", AgeDays: 1, CooldownDays: 10},
 		Choice: &platform.Choice{
-			Asset: github.Asset{Name: "tool_linux_amd64.tar.gz", DownloadURL: "https://example.invalid/tool.tar.gz", Size: 21, Digest: "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"},
+			Asset: github.Asset{Name: "tool_linux_amd64.tar.gz", DownloadURL: "https://example.invalid/tool.tar.gz", Size: 21, Digest: githubtest.ScriptDigest},
 			// A reinstall whose derived Asset pattern matched nothing.
 			UnmatchedPattern: "tool_*_linux_x86_64.tar.gz",
 		},
@@ -874,7 +875,7 @@ func TestReporterJSON(t *testing.T) {
       "url": "",
       "size": 21,
       "content_type": "",
-      "digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "digest": "` + githubtest.ScriptDigest + `",
       "download_count": 0,
       "created_at": "0001-01-01T00:00:00Z",
       "updated_at": "0001-01-01T00:00:00Z"

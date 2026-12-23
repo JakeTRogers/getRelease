@@ -43,7 +43,7 @@ func TestDefaultInstallCommand(t *testing.T) {
 		// setup returns the directory the command is to put the Binary in.
 		setup := func(t *testing.T) (binDir string) {
 			t.Helper()
-			useTestCommandDeps(t, latestV2Client(t))
+			useTestCommandDeps(t, toolAtV2("tool_linux_amd64"))
 			binDir = filepath.Join(t.TempDir(), "bin")
 			if err := os.Mkdir(binDir, 0o755); err != nil {
 				t.Fatal(err)

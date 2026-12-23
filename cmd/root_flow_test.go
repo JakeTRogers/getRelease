@@ -101,7 +101,7 @@ func TestVerboseInstall(t *testing.T) {
 		{verbose: "2", want: []string{`level=DEBUG msg="resolved repository" owner=cli repo=tool`, `level=DEBUG msg="downloading asset"`}},
 	} {
 		t.Run("verbosity "+tt.verbose, func(t *testing.T) {
-			useTestCommandDeps(t, latestV2Client(t))
+			useTestCommandDeps(t, toolAtV2("tool_linux_amd64"))
 			setTestConfig(t, t.TempDir(), t.TempDir())
 
 			out, errOut, err := runCommand(t, false, []string{"cli/tool"}, map[string]string{"verbose": tt.verbose})
