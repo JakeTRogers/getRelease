@@ -246,7 +246,6 @@ func TestRelocateReportReturnsTheFirstWriteError(t *testing.T) {
 // does not exist yet.
 func setupRelocate(t *testing.T) (oldDir, newDir string) {
 	t.Helper()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	useTestCommandDeps(t, nil)
 
 	root := t.TempDir()

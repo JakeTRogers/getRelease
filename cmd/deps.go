@@ -52,6 +52,10 @@ func effectiveConfig(store *config.Store) (*config.Config, error) {
 	return cfg, nil
 }
 
+// historyFilePath returns where the History file is. It does not open the file,
+// since history edit has to work on one that cannot be parsed.
+var historyFilePath = config.HistoryFilePath
+
 // newGitHubClient returns the client for host. configToken is the token
 // config key's value, the first place a token is looked for. The client tells
 // reportWait about each Wait before it tries a request again.

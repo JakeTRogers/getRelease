@@ -6,7 +6,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
 )
@@ -86,7 +85,7 @@ func targetFromArgs(cmd *cobra.Command, args []string) (history.Target, error) {
 
 // openHistory opens History at its configured path.
 func openHistory() (*history.History, error) {
-	path, err := config.HistoryFilePath()
+	path, err := historyFilePath()
 	if err != nil {
 		return nil, fmt.Errorf("resolving history path: %w", err)
 	}

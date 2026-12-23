@@ -9,7 +9,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/JakeTRogers/getRelease/v2/internal/config"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/status"
 )
@@ -353,7 +352,7 @@ var historyEditCmd = &cobra.Command{
 	Short:        "Open history file in $VISUAL or $EDITOR",
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		path, err := config.HistoryFilePath()
+		path, err := historyFilePath()
 		if err != nil {
 			return fmt.Errorf("resolve history path: %w", err)
 		}
@@ -371,7 +370,7 @@ var historyPathCmd = &cobra.Command{
 	Short:        "Print history file path",
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		path, err := config.HistoryFilePath()
+		path, err := historyFilePath()
 		if err != nil {
 			return fmt.Errorf("resolve history path: %w", err)
 		}

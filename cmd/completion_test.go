@@ -50,7 +50,6 @@ func TestCompleteReposFromPackages(t *testing.T) {
 
 func TestHistoryRemoveCommandTargetCompletion(t *testing.T) {
 	useTestCommandDeps(t, nil)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 
 	presentPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, presentPath)
@@ -132,7 +131,7 @@ func TestRootHasCompletionCommand(t *testing.T) {
 }
 
 func TestLoadHistoryRecordsForCompletionAndInstalledTargets(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	presentPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, presentPath)
 	writeHistoryRecords(t, []history.Package{
@@ -177,7 +176,7 @@ func TestLoadHistoryRecordsForCompletionAndInstalledTargets(t *testing.T) {
 }
 
 func TestCompleteRepoArg(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	writeHistoryRecords(t, []history.Package{
 		newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", filepath.Join(t.TempDir(), "bin", "tool")),
 		newHistoryRecord("rec2", "sharkdp", "bat", "v1.0.0", "bat", "bat", filepath.Join(t.TempDir(), "bin", "bat")),
@@ -232,7 +231,6 @@ func TestCompleteRepoArg(t *testing.T) {
 
 func TestInstalledTargetCommandCompletions(t *testing.T) {
 	useTestCommandDeps(t, nil)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 
 	presentPath := filepath.Join(t.TempDir(), "bin", "tool")
 	writeExecutableFile(t, presentPath)
@@ -264,7 +262,7 @@ func TestInstalledTargetCommandCompletions(t *testing.T) {
 }
 
 func TestInstalledTargetCompletionOffersEveryResolvableTarget(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+	useTestCommandDeps(t, nil)
 	bin := t.TempDir()
 	for _, name := range []string{"tool", "tool-ghe", "solo", "helper"} {
 		writeExecutableFile(t, filepath.Join(bin, name))

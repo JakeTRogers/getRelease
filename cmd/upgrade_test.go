@@ -29,7 +29,6 @@ func exitStatus(err error) (status int, reported string) {
 // the latest one, broken fails, and asking has a prompt that is cancelled.
 func setupDryRunPackages(t *testing.T, repos ...string) {
 	t.Helper()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	useTestCommandDeps(t, &fakeReleaseClient{
 		getLatestRelease: func(_, repo string) (*github.Release, error) {
 			switch repo {

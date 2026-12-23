@@ -117,7 +117,6 @@ func TestWaitsForGitHubArePrintedOnStderr(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 			useTestCommandDeps(t, nil)
 			newGitHubClient = func(_, _ string, reportWait func(github.Wait)) (releaseClient, error) {
 				client := latestV2Client(t)

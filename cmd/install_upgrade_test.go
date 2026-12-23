@@ -64,7 +64,6 @@ func withFlag(flags map[string]string, name, value string) map[string]string {
 // packages module and the text report, wired together.
 func TestInstallEndToEnd(t *testing.T) {
 	baseDir := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 
 	var workDir string
 	useTestCommandDeps(t, &fakeReleaseClient{
@@ -111,7 +110,6 @@ func TestInstallEndToEnd(t *testing.T) {
 // musl build over the glibc one it takes elsewhere.
 func TestInstallOnMuslChoosesTheMuslBuild(t *testing.T) {
 	baseDir := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 	useTestCommandDeps(t, &fakeReleaseClient{
 		getLatestRelease: func(_, _ string) (*github.Release, error) {
 			return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{
@@ -144,7 +142,6 @@ var severalRepositories = []string{"cli/tool", "cli/broken", "cli/other@v1.0.0"}
 // but fails every request about cli/broken. It returns the Install directory.
 func setupSeveralInstalls(t *testing.T) (binDir string) {
 	t.Helper()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	release := func(repo, tag string) (*github.Release, error) {
 		if repo == "broken" {
 			return nil, errors.New("boom")
@@ -252,7 +249,6 @@ func TestInstallOfSeveralRepositoriesChecksEveryArgumentFirst(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			baseDir := t.TempDir()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 			useTestCommandDeps(t, nil)
 			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
 				t.Fatal("newGitHubClient() called, want the run stopped before reaching GitHub")
@@ -307,7 +303,6 @@ func TestInstallOnAppleSiliconUnderRosetta(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			baseDir := t.TempDir()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 			useTestCommandDeps(t, &fakeReleaseClient{
 				getLatestRelease: func(_, _ string) (*github.Release, error) {
 					return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_darwin_amd64"}, {Name: "tool_linux_arm64"}}}, nil
@@ -343,7 +338,6 @@ func TestInstallOnAppleSiliconUnderRosetta(t *testing.T) {
 // the Install directory. A Release that is out is named after its tag.
 func setupUpgradeAll(t *testing.T) (binDir string) {
 	t.Helper()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	daysAgo := func(days int) time.Time { return time.Now().Add(-time.Duration(days)*24*time.Hour - time.Hour) }
 	release := func(tag string, age int) github.Release {
 		return github.Release{TagName: tag, Name: tag, PublishedAt: daysAgo(age), Assets: []github.Asset{{
@@ -538,7 +532,6 @@ func TestFailedInstallSaysWhereTheDownloadIs(t *testing.T) {
 		// run fails to install cli/tool, and returns what it wrote to stdout.
 		run := func(t *testing.T, flags map[string]string) (out, downloadDir string) {
 			t.Helper()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 			client := latestV2Client(t)
 			latest := client.getLatestRelease
 			client.getLatestRelease = func(owner, repo string) (*github.Release, error) {
@@ -601,7 +594,6 @@ func TestFailedInstallSaysWhereTheDownloadIs(t *testing.T) {
 // TestInstallSaysWhatItInstallsBeforeItAsksForAPassword checks that the line
 // naming the Binary is written when sudo starts, not when it is done.
 func TestInstallSaysWhatItInstallsBeforeItAsksForAPassword(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	useTestCommandDeps(t, latestV2Client(t))
 	binDir := t.TempDir()
 	setTestConfig(t, t.TempDir(), binDir)
@@ -651,7 +643,6 @@ func TestInstallChoosesBinariesWithoutAPrompt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 			useTestCommandDeps(t, &fakeReleaseClient{
 				getLatestRelease: func(_, _ string) (*github.Release, error) {
 					return &github.Release{TagName: "v2.0.0", Assets: []github.Asset{{Name: "tool_linux_amd64.tar.gz"}}}, nil
@@ -696,7 +687,6 @@ func TestInstallChoosesBinariesWithoutAPrompt(t *testing.T) {
 // that the Package's upgrades keep to it: one fails, changing nothing, rather
 // than take another kind of Asset from a Release with none it matches.
 func TestAssetPatternGivenWithAssetIsKeptForUpgrades(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	var latest github.Release
 	var downloaded []string
 	useTestCommandDeps(t, &fakeReleaseClient{
@@ -757,7 +747,6 @@ func TestAssetPatternGivenWithAssetIsKeptForUpgrades(t *testing.T) {
 // the GitHub client, and the Outcome is printed as JSON.
 func TestUpgradeEndToEnd(t *testing.T) {
 	baseDir := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 
 	client := latestV2Client(t)
 	useTestCommandDeps(t, client)
@@ -840,7 +829,6 @@ func TestInstallAndUpgradeSayWhatTypingABinarysNameRuns(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			baseDir := t.TempDir()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 			useTestCommandDeps(t, latestV2Client(t))
 			binDir, otherDir := filepath.Join(baseDir, "bin"), filepath.Join(baseDir, "other")
 			setTestConfig(t, filepath.Join(baseDir, "downloads"), binDir)
@@ -887,7 +875,6 @@ func TestAssetPromptNamesItsPackage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 			client := latestV2Client(t)
 			client.getLatestRelease = func(_, _ string) (*github.Release, error) {
 				// Two equally good Assets force a prompt.
@@ -942,7 +929,6 @@ func TestInstallAndUpgradeExitStatus(t *testing.T) {
 	for _, tt := range tests {
 		setup := func(t *testing.T, client *fakeReleaseClient) {
 			t.Helper()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 			useTestCommandDeps(t, client)
 			binDir := filepath.Join(t.TempDir(), "bin")
 			setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)
@@ -1015,7 +1001,6 @@ func TestInstallAndUpgradeStopOnUnreadableHistory(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			baseDir := t.TempDir()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(baseDir, "xdg-data"))
 			useTestCommandDeps(t, nil)
 			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
 				t.Fatal("newGitHubClient() called, want the run stopped before reaching GitHub")

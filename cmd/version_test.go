@@ -113,8 +113,7 @@ func TestRootVersionFlag(t *testing.T) {
 }
 
 func TestRootWithoutArgumentsShowsHelp(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	useTestCommandDeps(t, nil)
 
 	out, err := executeRoot(t)
 	if err != nil {
@@ -128,8 +127,7 @@ func TestRootWithoutArgumentsShowsHelp(t *testing.T) {
 }
 
 func TestRootWithPartialFlagsStillErrors(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	useTestCommandDeps(t, nil)
 
 	if _, err := executeRoot(t, "--tag", "v1.0.0"); err == nil || !strings.Contains(err.Error(), "specify a repository") {
 		t.Fatalf("getRelease --tag error = %v, want repository error", err)
@@ -150,7 +148,6 @@ func TestRootRejectsPositionalArguments(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", t.TempDir())
 			useTestCommandDeps(t, nil)
 			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
 				t.Fatal("positional arguments must be rejected before creating a GitHub client")
@@ -169,9 +166,6 @@ func TestRootRejectsPositionalArguments(t *testing.T) {
 }
 
 func TestRootUnknownCommandKeepsSuggestions(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
-
 	_, err := executeRoot(t, "versio")
 	if err == nil || !strings.Contains(err.Error(), "Did you mean this?") || !strings.Contains(err.Error(), "\tversion\n") {
 		t.Fatalf("getRelease versio error = %v, want version suggestion", err)
@@ -179,7 +173,6 @@ func TestRootUnknownCommandKeepsSuggestions(t *testing.T) {
 }
 
 func TestListRejectsMultipleRepositoryArguments(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	useTestCommandDeps(t, nil)
 	newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
 		t.Fatal("extra arguments must be rejected before creating a GitHub client")
@@ -245,7 +238,6 @@ func TestRootRefusesFlagsForOneRepositoryWithSeveral(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", t.TempDir())
 			useTestCommandDeps(t, nil)
 			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
 				t.Fatal("refused flags must be refused before creating a GitHub client")
@@ -272,7 +264,6 @@ func TestRootRepositoryArgumentConflicts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("XDG_DATA_HOME", t.TempDir())
 			useTestCommandDeps(t, nil)
 			newGitHubClient = func(string, string, func(github.Wait)) (releaseClient, error) {
 				t.Fatal("conflicting arguments must be rejected before creating a GitHub client")

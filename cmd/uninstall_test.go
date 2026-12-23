@@ -20,7 +20,6 @@ import (
 // of names on disk. It returns the directory they are in.
 func setupUninstall(t *testing.T, names ...string) (binDir string) {
 	t.Helper()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	useTestCommandDeps(t, nil)
 	binDir = filepath.Join(t.TempDir(), "bin")
 	for _, name := range names {

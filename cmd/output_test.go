@@ -84,7 +84,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		{
 			name: "history list",
 			run: func(t *testing.T, out *bytes.Buffer) error {
-				t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+				useTestCommandDeps(t, nil)
 				resetHistoryListFlags(t)
 				rec := newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool", "tool", "/opt/bin/tool")
 				rec.PinLevel = history.PinMinor
@@ -124,7 +124,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		{
 			name: "history list, with an Asset pattern given",
 			run: func(t *testing.T, out *bytes.Buffer) error {
-				t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+				useTestCommandDeps(t, nil)
 				resetHistoryListFlags(t)
 				rec := newHistoryRecord("rec1", "cli", "tool", "v1.0.0", "tool-1.0.0-musl", "tool", "/opt/bin/tool")
 				rec.AssetPattern = platform.AssetPattern{Glob: "tool-*-musl", Given: true}
@@ -165,7 +165,7 @@ func TestJSONOutputUnchanged(t *testing.T) {
 		{
 			name: "history list, empty",
 			run: func(t *testing.T, out *bytes.Buffer) error {
-				t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
+				useTestCommandDeps(t, nil)
 				resetHistoryListFlags(t)
 				setCommandFlag(t, historyListCmd, "format", "json")
 				historyListCmd.SetOut(out)

@@ -14,7 +14,6 @@ import (
 // Install directory.
 func setupMissingInstallDir(t *testing.T) string {
 	t.Helper()
-	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 	useTestCommandDeps(t, latestV2Client(t))
 	binDir := filepath.Join(t.TempDir(), "local", "bin")
 	setTestConfig(t, filepath.Join(t.TempDir(), "downloads"), binDir)

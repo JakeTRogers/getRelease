@@ -81,9 +81,10 @@ func latestV2Client(t *testing.T) *fakeReleaseClient {
 
 // useTestCommandDeps swaps the seams of deps.go for the test: prompts that
 // take their default, client as the GitHub client when it is not nil, a config
-// file of the test's own with no environment over it, no sudo on PATH, an
-// empty PATH to look Binaries up on, glibc for the C library, no Rosetta 2,
-// and no stream that is a terminal. Use useTestSudo for a test that is to have
+// file of the test's own with no environment over it, a History file of the
+// test's own, no sudo on PATH, an empty PATH to look Binaries up on, glibc for
+// the C library, no Rosetta 2, and no stream that is a terminal. Neither file
+// is there yet, as on a new machine. Use useTestSudo for a test that is to have
 // a sudo, usePath for one that is to have directories on PATH, and
 // useTerminals for one that is to have terminals. A test on a system with musl
 // sets systemLibc, and one on a Mac with Rosetta 2 sets systemRosetta.
@@ -98,6 +99,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	oldLibc := systemLibc
 	oldRosetta := systemRosetta
 	oldConfig := openConfig
+	oldHistory := historyFilePath
 	oldTerminal := isTerminal
 
 	if client != nil {
@@ -127,6 +129,8 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 	openConfig = func() (*config.Store, error) {
 		return config.Open(configPath, func(string) (string, bool) { return "", false })
 	}
+	historyPath := filepath.Join(t.TempDir(), "getRelease", "history.json")
+	historyFilePath = func() (string, error) { return historyPath, nil }
 
 	t.Cleanup(func() {
 		newGitHubClient = oldClient
@@ -137,6 +141,7 @@ func useTestCommandDeps(t *testing.T, client releaseClient) {
 		systemLibc = oldLibc
 		systemRosetta = oldRosetta
 		openConfig = oldConfig
+		historyFilePath = oldHistory
 		isTerminal = oldTerminal
 	})
 }
@@ -428,7 +433,7 @@ func writeDownloadedArchive(t *testing.T, destPath string, paths ...string) int6
 func historyPathForTest(t *testing.T) string {
 	t.Helper()
 
-	path, err := config.HistoryFilePath()
+	path, err := historyFilePath()
 	if err != nil {
 		t.Fatalf("history file path: %v", err)
 	}

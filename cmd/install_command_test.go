@@ -43,7 +43,6 @@ func TestDefaultInstallCommand(t *testing.T) {
 		// setup returns the directory the command is to put the Binary in.
 		setup := func(t *testing.T) (binDir string) {
 			t.Helper()
-			t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "xdg-data"))
 			useTestCommandDeps(t, latestV2Client(t))
 			binDir = filepath.Join(t.TempDir(), "bin")
 			if err := os.Mkdir(binDir, 0o755); err != nil {
