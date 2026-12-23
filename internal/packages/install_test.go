@@ -455,7 +455,7 @@ func TestInstall(t *testing.T) {
 		{
 			name: "reinstall chooses by the Asset pattern given for the Package",
 			setup: func(f *fixture) {
-				f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0", asset: "tool-v1-static", pattern: platform.AssetPattern{Glob: "tool-*-static", Given: true}})
+				f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0", asset: "tool-v1-static", given: "tool-*-static"})
 				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_linux_amd64"}, {Name: "tool-v2-static"}}})
 			},
 			ref:          toolRef,
@@ -472,7 +472,7 @@ func TestInstall(t *testing.T) {
 		{
 			name: "Asset pattern given for a reinstall replaces the Package's",
 			setup: func(f *fixture) {
-				f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0", asset: "tool-v1-static", pattern: platform.AssetPattern{Glob: "tool-*-static", Given: true}})
+				f.installed(seed{owner: "cli", repo: "tool", tag: "v1.0.0", asset: "tool-v1-static", given: "tool-*-static"})
 				f.serve("cli/tool", github.Release{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{{Name: "tool_linux_amd64"}, {Name: "tool-v2-static"}}})
 			},
 			ref:          toolRef,

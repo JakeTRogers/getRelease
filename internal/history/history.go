@@ -211,9 +211,9 @@ type Install struct {
 	Repo  string
 	Tag   string
 	Asset AssetInfo
-	// AssetPattern is the Asset pattern of the Package from now on. It
-	// replaces the one recorded before.
-	AssetPattern platform.AssetPattern
+	// GivenPattern is the Asset pattern the user gave for this install, as a
+	// glob; empty when they gave none.
+	GivenPattern string
 	// Binaries are the Binaries this install put on disk. They replace the
 	// ones recorded before.
 	Binaries []Binary
@@ -238,14 +238,19 @@ type Recorded struct {
 
 // RecordInstall records that in was installed. A Package already in History
 // keeps its ID, InstalledAt and Pin level and takes everything else from in,
-// including the spelling of its owner and repo. github.com is stored as the
-// empty Host.
+// including the spelling of its owner and repo. Its Asset pattern is the one
+// the user gave for in, or else the given one the Package already had, or else
+// the one derived from the Asset. github.com is stored as the empty Host.
 func (h *History) RecordInstall(in Install) (Recorded, error) {
 	host, err := storedHost(in.Host)
 	if err != nil {
 		return Recorded{}, err
 	}
 	now := h.now()
+	pattern := derivedPattern(in.Asset, in.Tag)
+	if in.GivenPattern != "" {
+		pattern = platform.AssetPattern{Glob: in.GivenPattern, Given: true}
+	}
 	p := Package{
 		ID:           GenerateID(),
 		Owner:        in.Owner,
@@ -253,7 +258,7 @@ func (h *History) RecordInstall(in Install) (Recorded, error) {
 		Host:         host,
 		Tag:          in.Tag,
 		Asset:        in.Asset,
-		AssetPattern: in.AssetPattern,
+		AssetPattern: pattern,
 		Binaries:     slices.Clone(in.Binaries),
 		OS:           in.OS,
 		Arch:         in.Arch,
@@ -286,8 +291,10 @@ func derivedPattern(asset AssetInfo, tag string) platform.AssetPattern {
 	return platform.AssetPattern{Glob: platform.DeriveAssetPattern(asset.Name, tag)}
 }
 
-// upsert records Package p in pkgs. A Package already there keeps its ID,
-// InstalledAt and Pin level and takes everything else from p.
+// upsert records Package p in pkgs. It is the one place that decides what a
+// Package already there keeps: its ID, InstalledAt and Pin level, and a given
+// Asset pattern unless p has one too. The Package takes everything else from
+// p.
 func upsert(pkgs []Package, p Package) []Package {
 	p = p.clone()
 	i := index(pkgs, p.Host, p.Owner, p.Repo)
@@ -297,6 +304,9 @@ func upsert(pkgs []Package, p Package) []Package {
 	p.ID = pkgs[i].ID
 	p.InstalledAt = pkgs[i].InstalledAt
 	p.PinLevel = pkgs[i].PinLevel
+	if pkgs[i].AssetPattern.Given && !p.AssetPattern.Given {
+		p.AssetPattern = pkgs[i].AssetPattern
+	}
 	pkgs[i] = p
 	return pkgs
 }

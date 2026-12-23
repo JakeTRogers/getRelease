@@ -81,26 +81,27 @@ func TestRecordInstall(t *testing.T) {
 			name: "first install gets an ID and both timestamps",
 			install: Install{
 				Host: "github.com", Owner: "acme", Repo: "tool", Tag: "v1.0.0", OS: "linux", Arch: "amd64",
-				AssetPattern: platform.AssetPattern{Glob: "tool_*_linux_amd64.tar.gz"}, Binaries: newBinaries,
+				Asset: AssetInfo{Name: "tool_1.0.0_linux_amd64.tar.gz"}, Binaries: newBinaries,
 			},
 			want: []Package{{
 				Owner: "acme", Repo: "tool", Tag: "v1.0.0", OS: "linux", Arch: "amd64",
-				AssetPattern: platform.AssetPattern{Glob: "tool_*_linux_amd64.tar.gz"}, Binaries: newBinaries, InstalledAt: testNow, UpdatedAt: testNow,
+				Asset:        AssetInfo{Name: "tool_1.0.0_linux_amd64.tar.gz"},
+				AssetPattern: platform.AssetPattern{Glob: "tool_*_linux_amd64.tar.gz"},
+				Binaries:     newBinaries, InstalledAt: testNow, UpdatedAt: testNow,
 			}},
 		},
 		{
-			name:    "reinstall keeps ID, InstalledAt and Pin level and refreshes the rest",
+			name:    "reinstall keeps ID, InstalledAt, Pin level and given Asset pattern and refreshes the rest",
 			history: []Package{existing},
 			install: Install{
 				Owner: "Acme", Repo: "Tool", Tag: "v1.1.0", OS: "darwin", Arch: "arm64",
-				Asset:        AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new", Digest: "sha256:ab12"},
-				AssetPattern: platform.AssetPattern{Glob: "tool_darwin_arm64.tar.gz"},
-				Binaries:     newBinaries,
+				Asset:    AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new", Digest: "sha256:ab12"},
+				Binaries: newBinaries,
 			},
 			want: []Package{{
 				ID: "rec1", Owner: "Acme", Repo: "Tool", Tag: "v1.1.0", PinLevel: PinMinor,
 				Asset:        AssetInfo{Name: "tool_darwin_arm64.tar.gz", URL: "https://new", Digest: "sha256:ab12"},
-				AssetPattern: platform.AssetPattern{Glob: "tool_darwin_arm64.tar.gz"},
+				AssetPattern: platform.AssetPattern{Glob: "tool_linux_*", Given: true},
 				Binaries:     newBinaries, OS: "darwin", Arch: "arm64",
 				InstalledAt: firstInstall, UpdatedAt: testNow,
 			}},
@@ -111,7 +112,8 @@ func TestRecordInstall(t *testing.T) {
 			install: Install{Host: "GitHub.com", Owner: "acme", Repo: "tool", Tag: "v1.0.0", OS: "linux", Arch: "amd64"},
 			want: []Package{{
 				ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.0.0", PinLevel: PinMinor,
-				OS: "linux", Arch: "amd64", InstalledAt: firstInstall, UpdatedAt: testNow,
+				AssetPattern: platform.AssetPattern{Glob: "tool_linux_*", Given: true},
+				OS:           "linux", Arch: "amd64", InstalledAt: firstInstall, UpdatedAt: testNow,
 			}},
 		},
 		{
@@ -151,6 +153,76 @@ func TestRecordInstall(t *testing.T) {
 					want.ID = got[i].ID
 				}
 				assertPackage(t, got[i], want)
+			}
+		})
+	}
+}
+
+func TestRecordInstallSettlesTheAssetPattern(t *testing.T) {
+	t.Parallel()
+
+	// before is the Package that an earlier install from asset left, with
+	// pattern.
+	before := func(asset string, pattern platform.AssetPattern) []Package {
+		return []Package{{ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.0.0", Asset: AssetInfo{Name: asset}, AssetPattern: pattern}}
+	}
+	tests := []struct {
+		name    string
+		history []Package
+		// given is the glob the user gave for the install.
+		given string
+		want  platform.AssetPattern
+	}{
+		{
+			name: "first install has the one derived from its Asset",
+			want: platform.AssetPattern{Glob: "tool-*-linux-amd64"},
+		},
+		{
+			name:  "first install has the one given for it",
+			given: "TOOL-*-linux-*",
+			want:  platform.AssetPattern{Glob: "TOOL-*-linux-*", Given: true},
+		},
+		{
+			name:    "reinstall keeps the one given for the Package",
+			history: before("tool-v1.0.0-linux-amd64", platform.AssetPattern{Glob: "tool-*", Given: true}),
+			want:    platform.AssetPattern{Glob: "tool-*", Given: true},
+		},
+		{
+			name:    "one given for the reinstall replaces the one given for the Package",
+			history: before("tool-v1.0.0-linux-amd64", platform.AssetPattern{Glob: "other-*", Given: true}),
+			given:   "tool-*",
+			want:    platform.AssetPattern{Glob: "tool-*", Given: true},
+		},
+		{
+			name:    "upgrade has the one derived from its new Asset",
+			history: before("tool-v1.0.0-linux-amd64", platform.AssetPattern{}),
+			want:    platform.AssetPattern{Glob: "tool-*-linux-amd64"},
+		},
+		{
+			name:    "upgrade to another kind of Asset replaces the one derived before",
+			history: before("tool-v1.0.0-linux-x86_64-gnu", platform.AssetPattern{Glob: "tool-*-linux-x86_64-gnu"}),
+			want:    platform.AssetPattern{Glob: "tool-*-linux-amd64"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := openHistory(t, tt.history...)
+
+			recorded, err := h.RecordInstall(Install{
+				Owner: "acme", Repo: "tool", Tag: "v2.0.0",
+				Asset: AssetInfo{Name: "tool-v2.0.0-linux-amd64"}, GivenPattern: tt.given,
+			})
+			if err != nil {
+				t.Fatalf("RecordInstall: %v", err)
+			}
+			// Reading the file derives a pattern that is missing from it, so only
+			// the Package that RecordInstall returns shows that it recorded one.
+			if got := recorded.Package.AssetPattern; got != tt.want {
+				t.Errorf("recorded Asset pattern = %+v, want %+v", got, tt.want)
+			}
+			if got := saved(t, h.path)[0].AssetPattern; got != tt.want {
+				t.Errorf("Asset pattern read back = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

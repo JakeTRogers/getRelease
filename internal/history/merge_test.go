@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
 
 // openSame opens n History values from the one file at path, each on a
@@ -80,12 +82,14 @@ func TestSamePackageLastWriteWins(t *testing.T) {
 	tool := Package{ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.2.0", InstalledAt: firstInstall, UpdatedAt: firstInstall}
 	pin := func(h *History) error { return h.SetPin(tool, PinMinor) }
 	remove := func(h *History) error { return h.Remove(tool) }
-	upgrade := func(tag string) func(h *History) error {
+	install := func(in Install) func(h *History) error {
+		in.Owner, in.Repo = "acme", "tool"
 		return func(h *History) error {
-			_, err := h.RecordInstall(Install{Owner: "acme", Repo: "tool", Tag: tag})
+			_, err := h.RecordInstall(in)
 			return err
 		}
 	}
+	upgrade := func(tag string) func(h *History) error { return install(Install{Tag: tag}) }
 
 	tests := []struct {
 		name string
@@ -113,6 +117,18 @@ func TestSamePackageLastWriteWins(t *testing.T) {
 			name:  "upgrade keeps a Pin level set meanwhile",
 			first: pin, last: upgrade("v1.3.0"),
 			want: []Package{{ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.3.0", PinLevel: PinMinor, InstalledAt: firstInstall, UpdatedAt: testNow}},
+		},
+		{
+			// The Asset the upgrade installed stays, whatever the pattern
+			// says of it: the next Release obeys the pattern.
+			name:  "upgrade keeps an Asset pattern given meanwhile",
+			first: install(Install{Tag: "v1.2.0", Asset: AssetInfo{Name: "tool-v1.2.0-linux-musl"}, GivenPattern: "*-musl"}),
+			last:  install(Install{Tag: "v1.3.0", Asset: AssetInfo{Name: "tool-v1.3.0-linux-gnu"}}),
+			want: []Package{{
+				ID: "rec1", Owner: "acme", Repo: "tool", Tag: "v1.3.0",
+				Asset: AssetInfo{Name: "tool-v1.3.0-linux-gnu"}, AssetPattern: platform.AssetPattern{Glob: "*-musl", Given: true},
+				InstalledAt: firstInstall, UpdatedAt: testNow,
+			}},
 		},
 		{
 			name:  "reinstall after remove records a new Package",

@@ -191,10 +191,8 @@ type Request struct {
 	// are replaced in place, rather than a new install. It needs Package.
 	Upgrade bool
 	// AssetPattern is a glob the user gave to name the Asset. It stands in
-	// for the platform match, and the Package records it as its Asset
-	// pattern. Empty chooses by the platform and the Asset pattern of
-	// Package; a Package without a given one then records the pattern
-	// derived from the Asset chosen.
+	// for the platform match, and History is told of it. Empty chooses by the
+	// platform and the Asset pattern of Package.
 	AssetPattern string
 	// InstallAs is the Install-as name for the one Binary a new install
 	// puts on disk; empty derives each name from its Binary. It is ignored
@@ -233,8 +231,7 @@ type Result struct {
 	// on a Mac with Apple silicon, which had no other Asset to take.
 	Rosetta bool
 	// UnmatchedPattern is the glob of the Package's derived Asset pattern
-	// when it does not match Asset; empty otherwise. An Install records the
-	// pattern derived from Asset in its place.
+	// when it does not match Asset; empty otherwise.
 	UnmatchedPattern string
 	// WorkDir is the directory the Asset was downloaded into.
 	WorkDir      string
@@ -335,7 +332,7 @@ func (p Pipeline) Run(req Request) (Result, error) {
 		result.Binaries = append(result.Binaries, pl.binary)
 	}
 
-	if err := p.record(req, pattern, asset, &result); err != nil {
+	if err := p.record(req, asset, &result); err != nil {
 		return result, err
 	}
 	if !p.KeepDownloads {
@@ -443,21 +440,16 @@ func noMatchingAsset(req Request, pattern platform.AssetPattern, prefs platform.
 	return fmt.Errorf("%w for %s in release %s; available: %s", ErrNoMatchingAsset, prefs.Platform(), req.Release.TagName, available)
 }
 
-// record records the Install in History, with pattern, the Asset pattern of
-// req, when it is a given one, or else the one derived from asset. A failure
-// leaves the work directory in place, since the installed Binaries are not
-// tracked.
-func (p Pipeline) record(req Request, pattern platform.AssetPattern, asset github.Asset, result *Result) error {
-	if !pattern.Given {
-		pattern = platform.AssetPattern{Glob: platform.DeriveAssetPattern(asset.Name, req.Release.TagName)}
-	}
+// record records the Install in History. A failure leaves the work directory
+// in place, since the installed Binaries are not tracked.
+func (p Pipeline) record(req Request, asset github.Asset, result *Result) error {
 	in := history.Install{
 		Host:         req.Host,
 		Owner:        req.Owner,
 		Repo:         req.Repo,
 		Tag:          req.Release.TagName,
 		Asset:        history.AssetInfo{Name: asset.Name, URL: asset.DownloadURL, Digest: asset.Digest},
-		AssetPattern: pattern,
+		GivenPattern: req.AssetPattern,
 		Binaries:     result.Binaries,
 		OS:           req.OS,
 		Arch:         req.Arch,

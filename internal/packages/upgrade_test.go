@@ -75,7 +75,7 @@ func TestUpgrade(t *testing.T) {
 		},
 		{
 			name: "Package recorded before Asset patterns settles a tie by the kind of Asset it was installed from",
-			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-linux-static"},
+			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-linux-static", beforePatterns: true},
 			// Without the Asset pattern, the two would tie.
 			releases: []github.Release{{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{
 				{Name: "tool-v2.0.0-x86_64-linux"},
@@ -102,7 +102,7 @@ func TestUpgrade(t *testing.T) {
 		},
 		{
 			name: "derived Asset pattern gives way to an Asset that ranks above the ones it matches",
-			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-unknown-linux-musl", pattern: platform.AssetPattern{Glob: "tool-*-x86_64-unknown-linux-musl"}},
+			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-unknown-linux-musl"},
 			releases: []github.Release{{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{
 				{Name: "tool-v2.0.0-x86_64-unknown-linux-gnu"},
 				{Name: "tool-v2.0.0-x86_64-unknown-linux-musl"},
@@ -121,7 +121,7 @@ func TestUpgrade(t *testing.T) {
 		},
 		{
 			name: "Asset pattern given for the Package that matches nothing fails",
-			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-unknown-linux-musl", pattern: platform.AssetPattern{Glob: "*-musl", Given: true}},
+			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-unknown-linux-musl", given: "*-musl"},
 			releases: []github.Release{{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{
 				{Name: "tool-v2.0.0-x86_64-unknown-linux-gnu"},
 			}}},
@@ -140,7 +140,7 @@ func TestUpgrade(t *testing.T) {
 		},
 		{
 			name: "derived Asset pattern that matches nothing gives way to the ranking",
-			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-unknown-linux-gnu", pattern: platform.AssetPattern{Glob: "tool-*-x86_64-unknown-linux-gnu"}},
+			seed: seed{tag: "v1.0.0", asset: "tool-v1.0.0-x86_64-unknown-linux-gnu"},
 			releases: []github.Release{{TagName: "v2.0.0", PublishedAt: daysAgo(30), Assets: []github.Asset{
 				{Name: "tool-v2.0.0-linux-amd64"},
 			}}},
@@ -487,7 +487,7 @@ func TestUpgradeAll(t *testing.T) {
 			name: "Asset pattern given for one Package that matches nothing",
 			seeds: []seed{
 				{owner: "cli", repo: "first", tag: "v1.0.0"},
-				{owner: "cli", repo: "musl", tag: "v1.0.0", pattern: platform.AssetPattern{Glob: "*-musl", Given: true}},
+				{owner: "cli", repo: "musl", tag: "v1.0.0", given: "*-musl"},
 				{owner: "cli", repo: "last", tag: "v1.0.0"},
 			},
 			want: []want{

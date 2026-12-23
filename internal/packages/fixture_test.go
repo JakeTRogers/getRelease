@@ -258,9 +258,12 @@ type seed struct {
 	// asset names the raw Asset the Package was installed from; empty names
 	// it after its repo.
 	asset string
-	// pattern is the Asset pattern recorded for the Package; the zero value
-	// records none, as History did before Asset patterns.
-	pattern platform.AssetPattern
+	// given is the Asset pattern given for the Package; empty means the one
+	// History derives from the Asset.
+	given string
+	// beforePatterns leaves the Asset pattern out of the History file, as
+	// getRelease did before it kept them.
+	beforePatterns bool
 }
 
 // installed records s in History as installed from its raw Asset, with its
@@ -292,7 +295,7 @@ func (f *fixture) installed(s seed) history.Package {
 		Repo:         s.repo,
 		Tag:          s.tag,
 		Asset:        history.AssetInfo{Name: asset, URL: "https://example.invalid/" + s.tag + "/" + asset, Digest: s.digest},
-		AssetPattern: s.pattern,
+		GivenPattern: s.given,
 		Binaries:     []history.Binary{{Name: asset, InstalledAs: s.repo, InstallPath: path}},
 		OS:           "linux",
 		Arch:         "amd64",
@@ -304,6 +307,15 @@ func (f *fixture) installed(s seed) history.Package {
 		if err := h.SetPin(recorded.Package, s.pin); err != nil {
 			f.t.Fatalf("seed Pin level: %v", err)
 		}
+	}
+	if s.beforePatterns {
+		pkgs := h.Packages()
+		for i := range pkgs {
+			if pkgs[i].ID == recorded.Package.ID {
+				pkgs[i].AssetPattern = platform.AssetPattern{}
+			}
+		}
+		f.write(pkgs...)
 	}
 	f.reopen()
 	pkg, err := f.history.Resolve(history.Target{Host: recorded.Package.EffectiveHost(), Owner: s.owner, Repo: s.repo})

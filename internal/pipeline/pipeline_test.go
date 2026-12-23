@@ -289,14 +289,13 @@ func TestRunInstallsAsset(t *testing.T) {
 			}
 
 			wantInstall := history.Install{
-				Owner:        "cli",
-				Repo:         "tool",
-				Tag:          "v2.0.0",
-				Asset:        history.AssetInfo{Name: tt.asset, URL: asset.DownloadURL, Digest: tt.digest},
-				AssetPattern: platform.AssetPattern{Glob: tt.asset},
-				Binaries:     want,
-				OS:           "linux",
-				Arch:         "amd64",
+				Owner:    "cli",
+				Repo:     "tool",
+				Tag:      "v2.0.0",
+				Asset:    history.AssetInfo{Name: tt.asset, URL: asset.DownloadURL, Digest: tt.digest},
+				Binaries: want,
+				OS:       "linux",
+				Arch:     "amd64",
 			}
 			if len(f.history.installs) != 1 || !installEqual(f.history.installs[0], wantInstall) {
 				t.Errorf("History told %+v, want %+v recorded once", f.history.installs, wantInstall)
@@ -313,7 +312,7 @@ func TestRunInstallsAsset(t *testing.T) {
 
 func installEqual(a, b history.Install) bool {
 	return a.Host == b.Host && a.Owner == b.Owner && a.Repo == b.Repo && a.Tag == b.Tag &&
-		a.Asset == b.Asset && a.AssetPattern == b.AssetPattern && slices.Equal(a.Binaries, b.Binaries) && a.OS == b.OS && a.Arch == b.Arch
+		a.Asset == b.Asset && a.GivenPattern == b.GivenPattern && slices.Equal(a.Binaries, b.Binaries) && a.OS == b.OS && a.Arch == b.Arch
 }
 
 func TestRunDownloadCleanup(t *testing.T) {
@@ -916,73 +915,36 @@ func recordedPackage(asset string, binaries ...history.Binary) history.Package {
 	return history.Package{Owner: "cli", Repo: "tool", Tag: "v1.0.0", Asset: history.AssetInfo{Name: asset}, Binaries: binaries, OS: "linux", Arch: "amd64"}
 }
 
-func TestRunRecordsTheAssetPattern(t *testing.T) {
+// TestRunTellsHistoryTheAssetPatternGivenForTheRun checks that the Asset
+// pattern given for the run is the only one History is told of. Which one the
+// Package has from then on is History's to say.
+func TestRunTellsHistoryTheAssetPatternGivenForTheRun(t *testing.T) {
 	t.Parallel()
 
 	const asset = "tool-v2.0.0-linux-amd64"
 	tests := []struct {
 		name string
-		// pkg is the repository's Package; the zero Package stands for none.
-		pkg history.Package
-		// upgrade makes the run an Upgrade of pkg.
-		upgrade bool
-		given   string
-		want    platform.AssetPattern
+		// given is the Asset pattern given for the run; the Package has
+		// another that was given before.
+		given string
 	}{
-		{
-			name: "new install records the pattern derived from its Asset",
-			want: platform.AssetPattern{Glob: "tool-*-linux-amd64"},
-		},
-		{
-			name:  "install records the Asset pattern given for it",
-			given: "TOOL-*-linux-*",
-			want:  platform.AssetPattern{Glob: "TOOL-*-linux-*", Given: true},
-		},
-		{
-			name: "reinstall keeps the Asset pattern given for the Package",
-			pkg:  givenPattern(recordedPackage("tool-v1.0.0-linux-amd64"), "tool-*"),
-			want: platform.AssetPattern{Glob: "tool-*", Given: true},
-		},
-		{
-			name:  "Asset pattern given for the run replaces the Package's",
-			pkg:   givenPattern(recordedPackage("tool-v1.0.0-linux-amd64"), "other-*"),
-			given: "tool-*",
-			want:  platform.AssetPattern{Glob: "tool-*", Given: true},
-		},
-		{
-			name:    "Upgrade records the pattern derived from the new Asset",
-			pkg:     recordedPackage("tool-v1.0.0-linux-amd64"),
-			upgrade: true,
-			want:    platform.AssetPattern{Glob: "tool-*-linux-amd64"},
-		},
-		{
-			name:    "Upgrade whose Asset pattern matched nothing records the one derived from the Asset chosen",
-			pkg:     recordedPackage("tool-v1.0.0-linux-x86_64-gnu"),
-			upgrade: true,
-			want:    platform.AssetPattern{Glob: "tool-*-linux-amd64"},
-		},
+		{name: "one given for the run", given: "tool-*-linux-*"},
+		{name: "none given for the run"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t, map[string][]byte{asset: []byte(script)})
+			pkg := givenPattern(recordedPackage("tool-v1.0.0-linux-amd64"), "tool-*")
 			req := f.request(github.Asset{Name: asset})
-			if tt.pkg.Repo != "" {
-				pkg := tt.pkg
-				pkg.Binaries = []history.Binary{{Name: pkg.Asset.Name, InstalledAs: "tool", InstallPath: filepath.Join(f.dir, "bin", "tool")}}
-				req.Package = &pkg
-				if tt.upgrade {
-					req = f.upgradeRequest(pkg, github.Asset{Name: asset})
-				}
-			}
-			req.AssetPattern = tt.given
+			req.Package, req.AssetPattern = &pkg, tt.given
 
 			if _, err := f.pipeline.Run(req); err != nil {
 				t.Fatalf("Run() error: %v", err)
 			}
-			if len(f.history.installs) != 1 || f.history.installs[0].AssetPattern != tt.want {
-				t.Errorf("History told %+v, want the Asset pattern %+v", f.history.installs, tt.want)
+			if len(f.history.installs) != 1 || f.history.installs[0].GivenPattern != tt.given {
+				t.Errorf("History told %+v, want it once, with %q as the Asset pattern given", f.history.installs, tt.given)
 			}
 		})
 	}
