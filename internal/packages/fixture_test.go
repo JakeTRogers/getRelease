@@ -1,21 +1,15 @@
 package packages
 
 import (
-	"archive/tar"
-	"bytes"
 	"cmp"
-	"compress/gzip"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
@@ -27,111 +21,10 @@ var testNow = time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
 // firstInstall is when seeded Packages were installed.
 var firstInstall = time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)
 
-const script = "#!/bin/sh\nexit 0\n"
-
-// scriptDigest is the Digest of script, and otherDigest one that no content
-// in these tests has.
-const (
-	scriptDigest = "sha256:306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb"
-	otherDigest  = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-)
-
 func clock() time.Time { return testNow }
 
 func daysAgo(days int) time.Time {
 	return testNow.Add(-time.Duration(days) * 24 * time.Hour)
-}
-
-// fakeGitHub serves the Releases of repositories on every Host and records
-// what it was asked.
-type fakeGitHub struct {
-	// repos holds each repository's Releases, most recent first, under its
-	// lowercased owner/repo.
-	repos map[string][]github.Release
-	// failing names the repositories, as lowercased owner/repo, whose every
-	// request fails.
-	failing map[string]error
-	// content holds the bytes of each Asset by name; an Asset without any
-	// downloads as a shell script.
-	content map[string][]byte
-
-	mu sync.Mutex
-	// hosts are the Hosts a client was asked for, in order.
-	hosts []string
-	// calls are the requests made, as "latest cli/tool".
-	calls []string
-}
-
-func (g *fakeGitHub) client(host string) (Client, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.hosts = append(g.hosts, host)
-	if _, err := github.NormalizeHost(host); err != nil {
-		return nil, err
-	}
-	return fakeClient{g}, nil
-}
-
-func (g *fakeGitHub) called(call string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.calls = append(g.calls, call)
-}
-
-// releases returns the Releases of owner/repo, however it is capitalized.
-func (g *fakeGitHub) releases(call, owner, repo string) ([]github.Release, error) {
-	name := strings.ToLower(owner + "/" + repo)
-	g.called(call + " " + owner + "/" + repo)
-	if err := g.failing[name]; err != nil {
-		return nil, err
-	}
-	releases, ok := g.repos[name]
-	if !ok {
-		return nil, errors.New("repository " + name + " not found")
-	}
-	return slices.Clone(releases), nil
-}
-
-type fakeClient struct{ g *fakeGitHub }
-
-func (c fakeClient) GetLatestRelease(owner, repo string) (*github.Release, error) {
-	releases, err := c.g.releases("latest", owner, repo)
-	if err != nil {
-		return nil, err
-	}
-	for i := range releases {
-		if !releases[i].Draft && !releases[i].Prerelease {
-			return &releases[i], nil
-		}
-	}
-	return nil, errors.New("no latest release")
-}
-
-// GetReleaseByTag also finds 1.2.3 as v1.2.3, as the real client does.
-func (c fakeClient) GetReleaseByTag(owner, repo, tag string) (*github.Release, error) {
-	releases, err := c.g.releases("tag "+tag, owner, repo)
-	if err != nil {
-		return nil, err
-	}
-	for i := range releases {
-		if releases[i].TagName == tag || releases[i].TagName == "v"+tag {
-			return &releases[i], nil
-		}
-	}
-	return nil, errors.New("release " + tag + " not found")
-}
-
-func (c fakeClient) ListReleases(owner, repo string, _ int) ([]github.Release, error) {
-	return c.g.releases("list", owner, repo)
-}
-
-func (c fakeClient) DownloadAsset(asset github.Asset, destPath string) (int64, error) {
-	c.g.called("download " + asset.Name)
-	data, ok := c.g.content[asset.Name]
-	if !ok {
-		data = []byte(script)
-	}
-	return int64(len(data)), os.WriteFile(destPath, data, 0o644)
 }
 
 // fakePrompts answers every prompt the same way.
@@ -171,8 +64,10 @@ func (copyInstaller) Install(source, target string) error {
 // and the Install directory under one t.TempDir() and every clock reading
 // testNow.
 type fixture struct {
-	t           *testing.T
-	github      *fakeGitHub
+	t      *testing.T
+	github *githubtest.GitHub
+	// hosts are the Hosts that the Manager asked for a client for, in order.
+	hosts       []string
 	prompts     *fakePrompts
 	history     *history.History
 	historyPath string
@@ -194,7 +89,7 @@ func newFixture(t *testing.T) *fixture {
 	dir := t.TempDir()
 	f := &fixture{
 		t:           t,
-		github:      &fakeGitHub{repos: map[string][]github.Release{}, failing: map[string]error{}, content: map[string][]byte{}},
+		github:      &githubtest.GitHub{Releases: map[string][]github.Release{}, Content: map[string][]byte{}, Failing: map[string]error{}},
 		prompts:     &fakePrompts{},
 		historyPath: filepath.Join(dir, "history.json"),
 		binDir:      filepath.Join(dir, "bin"),
@@ -213,7 +108,10 @@ func newFixture(t *testing.T) *fixture {
 // manager returns the Manager under test.
 func (f *fixture) manager() *Manager {
 	return New(Deps{
-		Client:    f.github.client,
+		Client: func(host string) (Client, error) {
+			f.hosts = append(f.hosts, host)
+			return f.github.Client(host)
+		},
 		Prompts:   f.prompts,
 		Installer: copyInstaller{},
 		Path:      lookuptest.Path(f.path...),
@@ -225,9 +123,10 @@ func (f *fixture) manager() *Manager {
 	})
 }
 
-// serve makes host-independent owner/repo offer releases, most recent first.
-func (f *fixture) serve(ownerRepo string, releases ...github.Release) {
-	f.github.repos[strings.ToLower(ownerRepo)] = releases
+// serve puts releases, most recent first, on GitHub for the repository that
+// label names, as a Package's Label does.
+func (f *fixture) serve(label string, releases ...github.Release) {
+	f.github.Releases[label] = releases
 }
 
 // release returns a Release of repo published ageDays ago, with one raw
@@ -380,29 +279,6 @@ func (f *fixture) assertChoice(got Outcome, want platform.Choice) {
 	if e, _ := f.event(EventAsset); got.Choice == nil || *got.Choice != want || e.Choice == nil || *e.Choice != want {
 		f.t.Errorf("Outcome Choice = %+v, Asset event Choice = %+v; want %+v in both", got.Choice, e.Choice, want)
 	}
-}
-
-// tarGz returns a .tar.gz archive holding an executable script at each path.
-func tarGz(t *testing.T, paths ...string) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	for _, path := range paths {
-		if err := tw.WriteHeader(&tar.Header{Name: path, Mode: 0o755, Size: int64(len(script))}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write([]byte(script)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
 }
 
 func exists(path string) bool {

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 )
 
@@ -78,7 +79,7 @@ func TestOutcomeSaysWhatTypingABinarysNameRuns(t *testing.T) {
 			f := newFixture(t)
 			f.serve("cli/tool", release("tool", "v2.0.0", 30))
 			other := filepath.Join(t.TempDir(), "tool")
-			if err := os.WriteFile(other, []byte(script), 0o755); err != nil {
+			if err := os.WriteFile(other, []byte(githubtest.Script), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			f.path = nil

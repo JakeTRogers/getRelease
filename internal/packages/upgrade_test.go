@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/selector"
@@ -55,7 +56,7 @@ func TestUpgrade(t *testing.T) {
 				if !slices.Equal(got.Binaries, want) {
 					t.Errorf("Outcome Binaries = %+v, want %+v", got.Binaries, want)
 				}
-				if data, err := os.ReadFile(path); err != nil || string(data) != script {
+				if data, err := os.ReadFile(path); err != nil || string(data) != githubtest.Script {
 					t.Errorf("Binary on disk = %q (%v), want the new Release's", data, err)
 				}
 				pkg := f.recorded()[0]
@@ -166,8 +167,8 @@ func TestUpgrade(t *testing.T) {
 				if got.DownloadPath != "" || len(got.Binaries) != 0 {
 					t.Errorf("Outcome download %q, Binaries %+v; want the Asset chosen and nothing more", got.DownloadPath, got.Binaries)
 				}
-				if slices.Contains(f.github.calls, "download tool_linux_amd64") || exists(f.cfg.DownloadDir) {
-					t.Errorf("GitHub calls = %v, want nothing downloaded", f.github.calls)
+				if slices.Contains(f.github.Requests, "download tool_linux_amd64") || exists(f.cfg.DownloadDir) {
+					t.Errorf("GitHub calls = %v, want nothing downloaded", f.github.Requests)
 				}
 			},
 		},
@@ -231,8 +232,8 @@ func TestUpgrade(t *testing.T) {
 			wantRecorded: "nightly",
 			wantPinRange: "locked to nightly",
 			check: func(t *testing.T, f *fixture, _ Outcome) {
-				if len(f.github.calls) != 0 {
-					t.Errorf("GitHub calls = %v, want none for a locked Package", f.github.calls)
+				if len(f.github.Requests) != 0 {
+					t.Errorf("GitHub calls = %v, want none for a locked Package", f.github.Requests)
 				}
 			},
 		},
@@ -306,8 +307,8 @@ func TestUpgrade(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: "v1.0.0",
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				if !strings.Contains(got.Err.Error(), "invalid recorded install path") || slices.Contains(f.github.calls, "download tool_linux_amd64") {
-					t.Errorf("Outcome Err = %v after %v, want the recorded path refused before downloading", got.Err, f.github.calls)
+				if !strings.Contains(got.Err.Error(), "invalid recorded install path") || slices.Contains(f.github.Requests, "download tool_linux_amd64") {
+					t.Errorf("Outcome Err = %v after %v, want the recorded path refused before downloading", got.Err, f.github.Requests)
 				}
 			},
 		},
@@ -320,8 +321,8 @@ func TestUpgrade(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: "v1.0.0",
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				if !slices.Equal(f.github.hosts, []string{"acme.ghe.com"}) || got.Host != "acme.ghe.com" || got.Label() != "acme.ghe.com/cli/tool" {
-					t.Errorf("clients asked for Hosts %v, Outcome on %q; want the Package's Host acme.ghe.com", f.github.hosts, got.Host)
+				if !slices.Equal(f.hosts, []string{"acme.ghe.com"}) || got.Host != "acme.ghe.com" || got.Label() != "acme.ghe.com/cli/tool" {
+					t.Errorf("clients asked for Hosts %v, Outcome on %q; want the Package's Host acme.ghe.com", f.hosts, got.Host)
 				}
 			},
 		},
@@ -358,11 +359,11 @@ func TestUpgrade(t *testing.T) {
 
 			f := newFixture(t)
 			f.cfg.Cooldown = tt.cooldown
-			if tt.releases != nil {
-				f.serve("cli/tool", tt.releases...)
-			}
 			tt.seed.owner, tt.seed.repo = "cli", "tool"
 			pkg := f.installed(tt.seed)
+			if tt.releases != nil {
+				f.serve(pkg.Label(), tt.releases...)
+			}
 			if tt.forcePin != history.PinNone {
 				pkg.PinLevel = tt.forcePin
 			}
@@ -593,10 +594,9 @@ func TestUpgradeAll(t *testing.T) {
 
 			f := newFixture(t)
 			for _, s := range tt.seeds {
-				f.installed(s)
-				f.serve(s.owner+"/"+s.repo, release(s.repo, "v2.0.0", 30))
+				f.serve(f.installed(s).Label(), release(s.repo, "v2.0.0", 30))
 			}
-			f.github.failing["cli/failing"] = errors.New("boom")
+			f.github.Failing["cli/failing"] = errors.New("boom")
 
 			outcomes, err := f.manager().UpgradeAll(tt.opts)
 			if err != nil {
@@ -665,8 +665,8 @@ func TestUpgradeAllStopsOnACancelledPrompt(t *testing.T) {
 	if len(outcomes) != 1 || outcomes[0].Label() != "cli/first" || outcomes[0].Kind != Unchanged {
 		t.Errorf("UpgradeAll() Outcomes = %+v, want only cli/first, finished before the prompt", outcomes)
 	}
-	if want := []string{"latest cli/first", "latest cli/second"}; !slices.Equal(f.github.calls, want) {
-		t.Errorf("GitHub calls = %v, want %v: nothing after the cancelled prompt", f.github.calls, want)
+	if want := []string{"latest cli/first", "latest cli/second"}; !slices.Equal(f.github.Requests, want) {
+		t.Errorf("GitHub calls = %v, want %v: nothing after the cancelled prompt", f.github.Requests, want)
 	}
 	if !slices.Equal(f.prompts.asked, []string{"asset"}) {
 		t.Errorf("prompts = %v, want one", f.prompts.asked)

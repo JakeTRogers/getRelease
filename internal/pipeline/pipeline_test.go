@@ -1,7 +1,6 @@
 package pipeline
 
 import (
-	"archive/tar"
 	"bytes"
 	"compress/gzip"
 	"errors"
@@ -10,11 +9,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
+	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 	"github.com/JakeTRogers/getRelease/v2/internal/resolve"
@@ -22,39 +21,7 @@ import (
 
 var testNow = time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
 
-const script = "#!/bin/sh\nexit 0\n"
-
-// scriptDigest is the Digest of script, and otherDigest one that no content
-// in these tests has.
-const (
-	scriptDigest = "sha256:306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb"
-	otherDigest  = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-)
-
 var errCancelled = errors.New("cancelled")
-
-// fakeClient serves each Asset's content by name and counts downloads.
-type fakeClient struct {
-	content map[string][]byte
-	// event, when set, is told about each download as it starts.
-	event     func(string)
-	mu        sync.Mutex
-	downloads []string
-}
-
-func (f *fakeClient) DownloadAsset(asset github.Asset, destPath string) (int64, error) {
-	f.mu.Lock()
-	f.downloads = append(f.downloads, destPath)
-	f.mu.Unlock()
-	if f.event != nil {
-		f.event("download " + asset.Name)
-	}
-	data, ok := f.content[asset.Name]
-	if !ok {
-		return 0, errors.New("no content for " + asset.Name)
-	}
-	return int64(len(data)), os.WriteFile(destPath, data, 0o644)
-}
 
 // fakeInstaller copies source to target and records each target.
 type fakeInstaller struct {
@@ -131,18 +98,27 @@ func (f *fakeChooser) Binaries(found []string) ([]string, error) {
 // t.TempDir().
 type fixture struct {
 	pipeline  Pipeline
-	client    *fakeClient
+	github    *githubtest.GitHub
+	client    Client
 	installer *fakeInstaller
 	history   *fakeHistory
 	chooser   *fakeChooser
 	dir       string
 }
 
+// newFixture returns a fixture with a GitHub whose Assets have the given
+// content, by name, or that of a script.
 func newFixture(t *testing.T, content map[string][]byte) *fixture {
 	t.Helper()
 	dir := t.TempDir()
+	gh := &githubtest.GitHub{Content: content}
+	client, err := gh.Client(github.DefaultHost)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{
-		client:    &fakeClient{content: content},
+		github:    gh,
+		client:    client,
 		installer: &fakeInstaller{},
 		history:   &fakeHistory{},
 		chooser:   &fakeChooser{},
@@ -172,40 +148,12 @@ func (f *fixture) request(assets ...github.Asset) Request {
 	}
 }
 
-// tarGz returns a .tar.gz archive holding files, each with mode 0755.
-func tarGz(t *testing.T, files map[string]string) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	names := make([]string, 0, len(files))
-	for name := range files {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(files[name]))}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write([]byte(files[name])); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
 // gzipped returns the script compressed as a single-file .gz.
 func gzipped(t *testing.T) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
-	if _, err := gz.Write([]byte(script)); err != nil {
+	if _, err := gz.Write([]byte(githubtest.Script)); err != nil {
 		t.Fatal(err)
 	}
 	if err := gz.Close(); err != nil {
@@ -226,31 +174,29 @@ func TestRunInstallsAsset(t *testing.T) {
 		name  string
 		asset string
 		// digest is the Digest GitHub reports for the Asset; empty means none.
-		digest        string
-		content       func(t *testing.T) []byte
+		digest string
+		// content is that of the Asset; nil means a script.
+		content       []byte
 		wantExtracted bool
 		wantBinaries  []history.Binary
 	}{
 		{
 			name:         "raw Asset is the Binary",
 			asset:        "tool_linux_amd64",
-			digest:       scriptDigest,
-			content:      func(*testing.T) []byte { return []byte(script) },
+			digest:       githubtest.ScriptDigest,
 			wantBinaries: []history.Binary{{Name: "tool_linux_amd64", InstalledAs: "tool", InstallPath: "bin/tool"}},
 		},
 		{
-			name:  "archive is extracted and searched for Binaries",
-			asset: "tool_linux_amd64.tar.gz",
-			content: func(t *testing.T) []byte {
-				return tarGz(t, map[string]string{"tool-v2/tool": script, "tool-v2/README.md": "docs"})
-			},
+			name:          "archive is extracted and searched for Binaries",
+			asset:         "tool_linux_amd64.tar.gz",
+			content:       githubtest.TarGz("tool-v2/README.md", "tool-v2/tool"),
 			wantExtracted: true,
 			wantBinaries:  []history.Binary{{Name: "tool-v2/tool", InstalledAs: "tool", InstallPath: "bin/tool"}},
 		},
 		{
 			name:          "compressed single file is decompressed",
 			asset:         "tool-x86_64-unknown-linux-gnu.gz",
-			content:       gzipped,
+			content:       gzipped(t),
 			wantExtracted: true,
 			wantBinaries:  []history.Binary{{Name: "tool-x86_64-unknown-linux-gnu", InstalledAs: "tool", InstallPath: "bin/tool"}},
 		},
@@ -259,7 +205,7 @@ func TestRunInstallsAsset(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			f := newFixture(t, map[string][]byte{tt.asset: tt.content(t)})
+			f := newFixture(t, map[string][]byte{tt.asset: tt.content})
 			asset := github.Asset{Name: tt.asset, DownloadURL: "https://example.invalid/" + tt.asset, Digest: tt.digest}
 			got, err := f.pipeline.Run(f.request(asset))
 			if err != nil {
@@ -282,7 +228,7 @@ func TestRunInstallsAsset(t *testing.T) {
 			if got.DownloadPath != filepath.Join(got.WorkDir, tt.asset) || filepath.Dir(got.WorkDir) != f.pipeline.DownloadDir {
 				t.Errorf("Run() DownloadPath = %q in work dir %q, want the Asset in a work dir under %q", got.DownloadPath, got.WorkDir, f.pipeline.DownloadDir)
 			}
-			if data, err := os.ReadFile(want[0].InstallPath); err != nil || string(data) != script {
+			if data, err := os.ReadFile(want[0].InstallPath); err != nil || string(data) != githubtest.Script {
 				t.Errorf("installed Binary = %q (%v), want the script", data, err)
 			}
 
@@ -334,7 +280,7 @@ func TestRunDownloadCleanup(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			f := newFixture(t, map[string][]byte{"tool_linux_amd64.tar.gz": tarGz(t, map[string]string{"tool": script})})
+			f := newFixture(t, map[string][]byte{"tool_linux_amd64.tar.gz": githubtest.TarGz("tool")})
 			f.pipeline.KeepDownloads = tt.keep
 			f.pipeline.AutoExtract = tt.autoExtract
 			req := f.request(github.Asset{Name: "tool_linux_amd64.tar.gz"})
@@ -365,7 +311,7 @@ func TestRunDownloadCleanup(t *testing.T) {
 func TestRunNamesWorkDirFromClock(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t, map[string][]byte{"tool_linux_amd64": []byte(script)})
+	f := newFixture(t, nil)
 	req := f.request(github.Asset{Name: "tool_linux_amd64"})
 	req.Until = Downloaded
 
@@ -381,7 +327,7 @@ func TestRunNamesWorkDirFromClock(t *testing.T) {
 func TestRunKeepsDownloadWhenRecordingFails(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t, map[string][]byte{"tool_linux_amd64.tar.gz": tarGz(t, map[string]string{"tool": script})})
+	f := newFixture(t, map[string][]byte{"tool_linux_amd64.tar.gz": githubtest.TarGz("tool")})
 	recordErr := errors.New("disk full")
 	f.history.recordErr = recordErr
 
@@ -406,9 +352,10 @@ func TestRunChecksTheDownloadAgainstItsDigest(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		asset   github.Asset
-		content func(t *testing.T) []byte
+		name  string
+		asset github.Asset
+		// content is that of the Asset; nil means a script.
+		content []byte
 		until   Until
 		wantErr error
 		// wantInErr are what the refusal names.
@@ -418,44 +365,40 @@ func TestRunChecksTheDownloadAgainstItsDigest(t *testing.T) {
 		wantUnchecked bool
 	}{
 		{
-			name:    "matching Digest is installed",
-			asset:   github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
-			content: rawScript,
+			name:  "matching Digest is installed",
+			asset: github.Asset{Name: "tool_linux_amd64", Digest: githubtest.ScriptDigest},
 		},
 		{
 			name:          "Asset without a Digest is installed unchecked",
 			asset:         github.Asset{Name: "tool_linux_amd64"},
-			content:       rawScript,
 			wantUnchecked: true,
 		},
 		{
 			name:      "another Digest is refused",
-			asset:     github.Asset{Name: "tool_linux_amd64", Digest: otherDigest},
-			content:   rawScript,
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: githubtest.OtherDigest},
 			wantErr:   ErrDigestMismatch,
-			wantInErr: []string{"tool_linux_amd64", otherDigest, scriptDigest},
+			wantInErr: []string{"tool_linux_amd64", githubtest.OtherDigest, githubtest.ScriptDigest},
 		},
 		{
 			name:      "archive with another Digest is refused before it is extracted",
-			asset:     github.Asset{Name: "tool_linux_amd64.tar.gz", Digest: otherDigest},
-			content:   archiveWith("tool"),
+			asset:     github.Asset{Name: "tool_linux_amd64.tar.gz", Digest: githubtest.OtherDigest},
+			content:   githubtest.TarGz("tool"),
 			wantErr:   ErrDigestMismatch,
-			wantInErr: []string{"tool_linux_amd64.tar.gz", otherDigest},
+			wantInErr: []string{"tool_linux_amd64.tar.gz", githubtest.OtherDigest},
 		},
 		{
 			name:      "download only is refused too",
-			asset:     github.Asset{Name: "tool_linux_amd64", Digest: otherDigest},
-			content:   rawScript,
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: githubtest.OtherDigest},
 			until:     Downloaded,
 			wantErr:   ErrDigestMismatch,
-			wantInErr: []string{otherDigest, scriptDigest},
+			wantInErr: []string{githubtest.OtherDigest, githubtest.ScriptDigest},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			f := newFixture(t, map[string][]byte{tt.asset.Name: tt.content(t)})
+			f := newFixture(t, map[string][]byte{tt.asset.Name: tt.content})
 			f.pipeline.AutoExtract = true
 			var downloaded []Step
 			f.pipeline.Progress = func(s Step) {
@@ -605,8 +548,8 @@ func TestRunChoosesAsset(t *testing.T) {
 			if !slices.Equal(prompted, tt.wantPrompt) || len(f.chooser.assetCalls) > 1 {
 				t.Errorf("chooser asked %v, want %v once", f.chooser.assetCalls, tt.wantPrompt)
 			}
-			if len(f.client.downloads) != 0 {
-				t.Errorf("downloads = %v, want none", f.client.downloads)
+			if len(f.github.Requests) != 0 {
+				t.Errorf("downloads = %v, want none", f.github.Requests)
 			}
 		})
 	}
@@ -630,7 +573,7 @@ func TestRunRefusesAssetInsideCooldown(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			f := newFixture(t, map[string][]byte{"tool_linux_amd64": []byte(script)})
+			f := newFixture(t, nil)
 			f.pipeline.Cooldown.Days = 10
 			f.pipeline.Cooldown.TrustedOwners = tt.trusted
 			req := f.request(github.Asset{Name: "tool_linux_amd64", UpdatedAt: daysAgo(1)})
@@ -641,8 +584,8 @@ func TestRunRefusesAssetInsideCooldown(t *testing.T) {
 			if tt.wantErr != errors.Is(err, resolve.ErrAssetReuploaded) {
 				t.Fatalf("Run() error = %v, want refusal %v", err, tt.wantErr)
 			}
-			if tt.wantErr && (len(f.client.downloads) != 0 || len(f.installer.targets) != 0 || len(f.history.installs) != 0) {
-				t.Errorf("downloaded %v, installed %v, recorded %v; want nothing after the refusal", f.client.downloads, f.installer.targets, f.history.installs)
+			if tt.wantErr && (len(f.github.Requests) != 0 || len(f.installer.targets) != 0 || len(f.history.installs) != 0) {
+				t.Errorf("downloaded %v, installed %v, recorded %v; want nothing after the refusal", f.github.Requests, f.installer.targets, f.history.installs)
 			}
 		})
 	}
@@ -656,10 +599,10 @@ func TestRunRefusesAnAssetReplacedSinceItWasInstalled(t *testing.T) {
 		name string
 		// recorded is the Package History has for cli/tool, installed from
 		// tool_linux_amd64 of v2.0.0, the Release requested, when it had
-		// otherDigest; nil means none.
+		// githubtest.OtherDigest; nil means none.
 		recorded func(pkg *history.Package)
 		// asset is the one Asset of v2.0.0 that GitHub now reports, whose
-		// content has scriptDigest.
+		// content has githubtest.ScriptDigest.
 		asset   github.Asset
 		trusted bool
 		until   Until
@@ -669,64 +612,64 @@ func TestRunRefusesAnAssetReplacedSinceItWasInstalled(t *testing.T) {
 		{
 			// The fixture's Cooldown is off, as --cooldown 0 leaves it.
 			name:      "another Digest for the Asset installed is refused",
-			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, UpdatedAt: uploaded},
-			wantInErr: []string{"tool_linux_amd64", "v2.0.0", otherDigest, scriptDigest, "2026-06-30 10:00 UTC", "getRelease history remove cli/tool"},
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: githubtest.ScriptDigest, UpdatedAt: uploaded},
+			wantInErr: []string{"tool_linux_amd64", "v2.0.0", githubtest.OtherDigest, githubtest.ScriptDigest, "2026-06-30 10:00 UTC", "getRelease history remove cli/tool"},
 		},
 		{
 			name:      "the upload time falls back to when the Asset was created",
-			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, CreatedAt: uploaded},
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: githubtest.ScriptDigest, CreatedAt: uploaded},
 			wantInErr: []string{"2026-06-30 10:00 UTC"},
 		},
 		{
 			name:      "an Asset GitHub now reports no Digest for is refused",
 			asset:     github.Asset{Name: "tool_linux_amd64"},
-			wantInErr: []string{otherDigest, "GitHub now reports none", "an unknown time"},
+			wantInErr: []string{githubtest.OtherDigest, "GitHub now reports none", "an unknown time"},
 		},
 		{
 			name:      "a Trusted owner is refused too",
-			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, UpdatedAt: uploaded},
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: githubtest.ScriptDigest, UpdatedAt: uploaded},
 			trusted:   true,
-			wantInErr: []string{otherDigest},
+			wantInErr: []string{githubtest.OtherDigest},
 		},
 		{
 			name:      "a download only is refused too",
-			asset:     github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest, UpdatedAt: uploaded},
+			asset:     github.Asset{Name: "tool_linux_amd64", Digest: githubtest.ScriptDigest, UpdatedAt: uploaded},
 			until:     Downloaded,
-			wantInErr: []string{otherDigest},
+			wantInErr: []string{githubtest.OtherDigest},
 		},
 		{
 			name:     "the Digest recorded is installed",
-			recorded: func(pkg *history.Package) { pkg.Asset.Digest = scriptDigest },
-			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+			recorded: func(pkg *history.Package) { pkg.Asset.Digest = githubtest.ScriptDigest },
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: githubtest.ScriptDigest},
 		},
 		{
 			name:     "a Package recorded without a Digest compares nothing",
 			recorded: func(pkg *history.Package) { pkg.Asset.Digest = "" },
-			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: githubtest.ScriptDigest},
 		},
 		{
 			name:     "a Package at another Release compares nothing",
 			recorded: func(pkg *history.Package) { pkg.Tag = "v1.0.0" },
-			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: githubtest.ScriptDigest},
 		},
 		{
 			name:     "a Package installed from another Asset compares nothing",
 			recorded: func(pkg *history.Package) { pkg.Asset.Name = "tool-musl_linux_amd64" },
-			asset:    github.Asset{Name: "tool_linux_amd64", Digest: scriptDigest},
+			asset:    github.Asset{Name: "tool_linux_amd64", Digest: githubtest.ScriptDigest},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			f := newFixture(t, map[string][]byte{"tool_linux_amd64": []byte(script)})
+			f := newFixture(t, nil)
 			if tt.trusted {
 				f.pipeline.Cooldown.Days = 10
 				f.pipeline.Cooldown.TrustedOwners = []resolve.TrustedOwner{{Host: "github.com", Owner: "cli"}}
 			}
 			pkg := history.Package{
 				ID: "rec1", Owner: "cli", Repo: "tool", Tag: "v2.0.0",
-				Asset:    history.AssetInfo{Name: "tool_linux_amd64", Digest: otherDigest},
+				Asset:    history.AssetInfo{Name: "tool_linux_amd64", Digest: githubtest.OtherDigest},
 				Binaries: []history.Binary{{Name: "tool_linux_amd64", InstalledAs: "tool", InstallPath: filepath.Join(f.dir, "bin", "tool")}},
 				OS:       "linux", Arch: "amd64",
 			}
@@ -751,8 +694,8 @@ func TestRunRefusesAnAssetReplacedSinceItWasInstalled(t *testing.T) {
 					t.Errorf("Run() error = %q, want it to name %s", err, want)
 				}
 			}
-			if len(f.client.downloads) != 0 || len(f.installer.targets) != 0 || len(f.history.installs) != 0 {
-				t.Errorf("downloaded %v, installed %v, recorded %v; want nothing after the refusal", f.client.downloads, f.installer.targets, f.history.installs)
+			if len(f.github.Requests) != 0 || len(f.installer.targets) != 0 || len(f.history.installs) != 0 {
+				t.Errorf("downloaded %v, installed %v, recorded %v; want nothing after the refusal", f.github.Requests, f.installer.targets, f.history.installs)
 			}
 		})
 	}
@@ -797,7 +740,7 @@ func TestRunTellsHistoryTheAssetPatternGivenForTheRun(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			f := newFixture(t, map[string][]byte{asset: []byte(script)})
+			f := newFixture(t, nil)
 			pkg := givenPattern(recordedPackage("tool-v1.0.0-linux-amd64"), "tool-*")
 			req := f.request(github.Asset{Name: asset})
 			req.Package, req.AssetPattern = &pkg, tt.given
@@ -816,9 +759,10 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name         string
-		recorded     history.Package
-		assets       map[string]func(t *testing.T) []byte
+		name     string
+		recorded history.Package
+		// assets holds the content of each Asset of the new Release.
+		assets       map[string][]byte
 		wantAsset    string
 		wantHow      platform.HowChosen
 		wantBinaries []history.Binary
@@ -827,7 +771,7 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 		{
 			name:         "Asset pattern given for the Package wins over a preferred match",
 			recorded:     givenPattern(recordedPackage("tool-custom", history.Binary{Name: "tool-custom", InstalledAs: "tool", InstallPath: "/opt/tool"}), "tool-custom"),
-			assets:       map[string]func(*testing.T) []byte{"tool-custom": rawScript, "tool_linux_amd64.tar.gz": archiveWith("tool")},
+			assets:       map[string][]byte{"tool-custom": []byte(githubtest.Script), "tool_linux_amd64.tar.gz": githubtest.TarGz("tool")},
 			wantAsset:    "tool-custom",
 			wantHow:      platform.PatternMatch,
 			wantBinaries: []history.Binary{{Name: "tool-custom", InstalledAs: "tool", InstallPath: "/opt/tool"}},
@@ -835,7 +779,7 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 		{
 			name:         "versioned raw Asset refreshes the Binary name",
 			recorded:     recordedPackage("shfmt_v1.0.0_linux_amd64", history.Binary{Name: "shfmt_v1.0.0_linux_amd64", InstalledAs: "shfmt", InstallPath: "/opt/shfmt"}),
-			assets:       map[string]func(*testing.T) []byte{"shfmt_v2.0.0_linux_amd64": rawScript},
+			assets:       map[string][]byte{"shfmt_v2.0.0_linux_amd64": []byte(githubtest.Script)},
 			wantAsset:    "shfmt_v2.0.0_linux_amd64",
 			wantHow:      platform.OnlyMatch,
 			wantBinaries: []history.Binary{{Name: "shfmt_v2.0.0_linux_amd64", InstalledAs: "shfmt", InstallPath: "/opt/shfmt"}},
@@ -845,7 +789,7 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 			recorded: recordedPackage("tool_v1_linux_amd64.tar.gz",
 				history.Binary{Name: "tool-v1/tool", InstalledAs: "tool", InstallPath: "/opt/tool"},
 				history.Binary{Name: "tool-v1/toolctl", InstalledAs: "tctl", InstallPath: "/opt/tctl"}),
-			assets:    map[string]func(*testing.T) []byte{"tool_v2_linux_amd64.tar.gz": archiveWith("tool-v2/tool", "tool-v2/toolctl", "tool-v2/extra")},
+			assets:    map[string][]byte{"tool_v2_linux_amd64.tar.gz": githubtest.TarGz("tool-v2/tool", "tool-v2/toolctl", "tool-v2/extra")},
 			wantAsset: "tool_v2_linux_amd64.tar.gz",
 			wantHow:   platform.OnlyMatch,
 			wantBinaries: []history.Binary{
@@ -858,7 +802,7 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 			recorded: recordedPackage("tool_linux_amd64.tar.gz",
 				history.Binary{Name: "tool", InstalledAs: "tool", InstallPath: "/opt/tool"},
 				history.Binary{Name: "gone", InstalledAs: "gone", InstallPath: "/opt/gone"}),
-			assets:    map[string]func(*testing.T) []byte{"tool_linux_amd64.tar.gz": archiveWith("tool")},
+			assets:    map[string][]byte{"tool_linux_amd64.tar.gz": githubtest.TarGz("tool")},
 			wantAsset: "tool_linux_amd64.tar.gz",
 			wantHow:   platform.OnlyMatch,
 			wantErr:   ErrRecordedBinaryMissing,
@@ -868,14 +812,12 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			content := map[string][]byte{}
 			var assets []github.Asset
-			for name, build := range tt.assets {
-				content[name] = build(t)
+			for name := range tt.assets {
 				assets = append(assets, github.Asset{Name: name})
 			}
 			slices.SortFunc(assets, func(a, b github.Asset) int { return strings.Compare(a.Name, b.Name) })
-			f := newFixture(t, content)
+			f := newFixture(t, tt.assets)
 			// Recorded install paths are absolute; keep them inside the test's directory.
 			pkg := tt.recorded
 			pkg.Binaries = slices.Clone(pkg.Binaries)
@@ -910,7 +852,7 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 				t.Errorf("History told %+v, want Binaries %+v", f.history.installs, want)
 			}
 			for _, bin := range want {
-				if data, err := os.ReadFile(bin.InstallPath); err != nil || string(data) != script {
+				if data, err := os.ReadFile(bin.InstallPath); err != nil || string(data) != githubtest.Script {
 					t.Errorf("%s = %q (%v), want the new Binary", bin.InstallPath, data, err)
 				}
 			}
@@ -937,31 +879,17 @@ func TestRunUpgradeRefusesInvalidRecordedBinaries(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			f := newFixture(t, map[string][]byte{"tool_linux_amd64": []byte(script)})
+			f := newFixture(t, nil)
 			pkg := recordedPackage("tool_linux_amd64", history.Binary{Name: "ok", InstalledAs: "ok", InstallPath: "/opt/ok"}, tt.binary)
 
 			_, err := f.pipeline.Run(f.upgradeRequest(pkg, github.Asset{Name: "tool_linux_amd64"}))
 			if !errors.Is(err, history.ErrInvalidInstallPath) {
 				t.Fatalf("Run() error = %v, want %v", err, history.ErrInvalidInstallPath)
 			}
-			if len(f.client.downloads) != 0 || len(f.installer.targets) != 0 || len(f.history.installs) != 0 {
-				t.Errorf("downloaded %v, installed %v, recorded %v; want nothing", f.client.downloads, f.installer.targets, f.history.installs)
+			if len(f.github.Requests) != 0 || len(f.installer.targets) != 0 || len(f.history.installs) != 0 {
+				t.Errorf("downloaded %v, installed %v, recorded %v; want nothing", f.github.Requests, f.installer.targets, f.history.installs)
 			}
 		})
-	}
-}
-
-func rawScript(*testing.T) []byte { return []byte(script) }
-
-// archiveWith returns a builder for a .tar.gz holding an executable script
-// at each of paths.
-func archiveWith(paths ...string) func(t *testing.T) []byte {
-	return func(t *testing.T) []byte {
-		files := map[string]string{}
-		for _, p := range paths {
-			files[p] = script
-		}
-		return tarGz(t, files)
 	}
 }
 
@@ -1085,7 +1013,7 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			f := newFixture(t, map[string][]byte{"tool_linux_amd64.tar.gz": archiveWith(tt.archive...)(t)})
+			f := newFixture(t, map[string][]byte{"tool_linux_amd64.tar.gz": githubtest.TarGz(tt.archive...)})
 			f.chooser.binaries = tt.choose
 			req := f.request(github.Asset{Name: "tool_linux_amd64.tar.gz"})
 			req.InstallAs = tt.installAs
@@ -1103,8 +1031,8 @@ func TestRunChoosesNewBinaries(t *testing.T) {
 				if !errors.Is(err, tt.wantErr) || !strings.Contains(err.Error(), tt.wantErrText) {
 					t.Fatalf("Run() error = %v, want %v saying %q", err, tt.wantErr, tt.wantErrText)
 				}
-				if len(f.installer.targets) != 0 || (tt.wantNoFetch && len(f.client.downloads) != 0) {
-					t.Errorf("downloaded %v, installed %v; want nothing installed (downloaded: %v)", f.client.downloads, f.installer.targets, !tt.wantNoFetch)
+				if len(f.installer.targets) != 0 || (tt.wantNoFetch && len(f.github.Requests) != 0) {
+					t.Errorf("downloaded %v, installed %v; want nothing installed (downloaded: %v)", f.github.Requests, f.installer.targets, !tt.wantNoFetch)
 				}
 				return
 			}
@@ -1139,7 +1067,7 @@ func TestRunMatchesBinaryGlobsAgainstARawAsset(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			f := newFixture(t, map[string][]byte{"tool_linux_amd64": []byte(script)})
+			f := newFixture(t, nil)
 			req := f.request(github.Asset{Name: "tool_linux_amd64"})
 			req.BinaryGlobs = tt.globs
 
@@ -1187,10 +1115,11 @@ func TestRunRefusesNonExecutableRawAsset(t *testing.T) {
 func TestRunReportsStepsAsTheyHappen(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t, map[string][]byte{"tool-extended_linux_amd64.tar.gz": archiveWith("tool", "toolctl")(t)})
+	archive := githubtest.TarGz("tool", "toolctl")
+	f := newFixture(t, map[string][]byte{"tool-extended_linux_amd64.tar.gz": archive})
 	var events []string
 	record := func(e string) { events = append(events, e) }
-	f.client.event, f.installer.event, f.chooser.event = record, record, record
+	f.github.OnRequest, f.installer.event, f.chooser.event = record, record, record
 	f.chooser.asset = 1
 	f.pipeline.Progress = func(s Step) {
 		switch s.Kind {
@@ -1211,7 +1140,6 @@ func TestRunReportsStepsAsTheyHappen(t *testing.T) {
 		}
 	}
 
-	size := len(f.client.content["tool-extended_linux_amd64.tar.gz"])
 	got, err := f.pipeline.Run(f.request(github.Asset{Name: "tool_linux_amd64.tar.gz"}, github.Asset{Name: "tool-extended_linux_amd64.tar.gz"}))
 	if err != nil {
 		t.Fatalf("Run() error: %v", err)
@@ -1221,7 +1149,7 @@ func TestRunReportsStepsAsTheyHappen(t *testing.T) {
 		fmt.Sprintf("step asset tool-extended_linux_amd64.tar.gz %v", platform.Prompted),
 		"step downloading tool-extended_linux_amd64.tar.gz",
 		"download tool-extended_linux_amd64.tar.gz",
-		fmt.Sprintf("step downloaded tool-extended_linux_amd64.tar.gz %d", size),
+		fmt.Sprintf("step downloaded tool-extended_linux_amd64.tar.gz %d", len(archive)),
 		"step extracted " + extractedDirName,
 		"choose binaries",
 		"step installing tool tool",
