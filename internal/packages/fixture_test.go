@@ -2,7 +2,6 @@ package packages
 
 import (
 	"cmp"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +10,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/history/historytest"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
 	"github.com/JakeTRogers/getRelease/v2/internal/platform"
 )
@@ -223,13 +223,7 @@ func (f *fixture) installed(s seed) history.Package {
 // what History itself would not record, and reads it again.
 func (f *fixture) write(pkgs ...history.Package) {
 	f.t.Helper()
-	data, err := json.Marshal(map[string]any{"version": 1, "records": pkgs})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if err := os.WriteFile(f.historyPath, data, 0o644); err != nil {
-		f.t.Fatal(err)
-	}
+	historytest.Write(f.t, f.historyPath, pkgs...)
 	f.reopen()
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
 	"github.com/JakeTRogers/getRelease/v2/internal/github/githubtest"
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/history/historytest"
 	"github.com/JakeTRogers/getRelease/v2/internal/install"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup"
 	"github.com/JakeTRogers/getRelease/v2/internal/lookup/lookuptest"
@@ -396,26 +397,8 @@ func writeHistoryRecords(t *testing.T, records []history.Package) string {
 	t.Helper()
 
 	path := historyPathForTest(t)
-	writeHistoryFile(t, path, records)
+	historytest.Write(t, path, records...)
 	return path
-}
-
-func writeHistoryFile(t *testing.T, path string, records []history.Package) {
-	t.Helper()
-
-	if records == nil {
-		records = []history.Package{}
-	}
-	data, err := json.Marshal(map[string]any{"version": 1, "records": records})
-	if err != nil {
-		t.Fatalf("marshal history: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("create history dir: %v", err)
-	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatalf("write history: %v", err)
-	}
 }
 
 // writeUnreadableHistory puts a History file in place that cannot be read, and

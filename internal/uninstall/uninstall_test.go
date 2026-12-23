@@ -1,7 +1,6 @@
 package uninstall
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/history"
+	"github.com/JakeTRogers/getRelease/v2/internal/history/historytest"
 )
 
 // fixture is one Uninstall of acme/tool in a temporary directory: a History
@@ -52,16 +52,7 @@ func (f *fixture) write(names ...string) {
 // record writes pkgs as the History file.
 func (f *fixture) record(pkgs ...history.Package) {
 	f.t.Helper()
-	data, err := json.Marshal(map[string]any{"version": 1, "records": pkgs})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(f.historyPath), 0o755); err != nil {
-		f.t.Fatal(err)
-	}
-	if err := os.WriteFile(f.historyPath, data, 0o644); err != nil {
-		f.t.Fatal(err)
-	}
+	historytest.Write(f.t, f.historyPath, pkgs...)
 }
 
 // uninstall uninstalls acme/tool, the Package the History file holds.
