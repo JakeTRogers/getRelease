@@ -378,6 +378,15 @@ func (f *fixture) event(kind EventKind) (Event, bool) {
 	return Event{}, false
 }
 
+// assertChoice checks that want is the Asset choice both in got and in the
+// event that reported it.
+func (f *fixture) assertChoice(got Outcome, want platform.Choice) {
+	f.t.Helper()
+	if e, _ := f.event(EventAsset); got.Choice == nil || *got.Choice != want || e.Choice == nil || *e.Choice != want {
+		f.t.Errorf("Outcome Choice = %+v, Asset event Choice = %+v; want %+v in both", got.Choice, e.Choice, want)
+	}
+}
+
 // tarGz returns a .tar.gz archive holding an executable script at each path.
 func tarGz(t *testing.T, paths ...string) []byte {
 	t.Helper()

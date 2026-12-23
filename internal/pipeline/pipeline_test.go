@@ -275,8 +275,8 @@ func TestRunInstallsAsset(t *testing.T) {
 			if !slices.Equal(got.Binaries, want) {
 				t.Errorf("Run() Binaries = %+v, want %+v", got.Binaries, want)
 			}
-			if got.Asset.Name != tt.asset || got.AssetChoice != OnlyMatch {
-				t.Errorf("Run() Asset = %s (%v), want %s as the only match", got.Asset.Name, got.AssetChoice, tt.asset)
+			if got.Choice.Asset != asset || got.Choice.How != platform.OnlyMatch {
+				t.Errorf("Run() Choice = %+v, want %s as the only match", got.Choice, tt.asset)
 			}
 			if wantDir := filepath.Join(got.WorkDir, "extracted"); tt.wantExtracted != (got.ExtractDir == wantDir) {
 				t.Errorf("Run() ExtractDir = %q, want extracted %v into %q", got.ExtractDir, tt.wantExtracted, wantDir)
@@ -499,6 +499,11 @@ func TestRunChecksTheDownloadAgainstItsDigest(t *testing.T) {
 	}
 }
 
+// TestRunChoosesAsset checks what the run has to do with the Asset choice,
+// which itself is platform.ChooseAsset's: whose Asset pattern it is made by,
+// who is asked, that it is reported and returned as it was made, and that a run
+// without one ends there. A run with one is a dry run, so nothing is downloaded
+// either way.
 func TestRunChoosesAsset(t *testing.T) {
 	t.Parallel()
 
@@ -509,177 +514,52 @@ func TestRunChoosesAsset(t *testing.T) {
 		// derived Asset pattern.
 		derived string
 		// given is the Asset pattern given for the run.
-		given string
-		libc  platform.Libc
-		// appleSilicon makes the run for a Mac with Apple silicon, which has
-		// Rosetta 2 when rosetta is set.
-		appleSilicon bool
-		rosetta      bool
+		given        string
 		chooserPicks int
 		chooserErr   error
-		wantAsset    string
-		wantChoice   AssetChoice
-		// wantPattern is the Asset pattern the Asset step reports.
-		wantPattern string
-		// wantUnmatched is the derived Asset pattern that does not match the
-		// Asset chosen.
-		wantUnmatched string
-		// wantRosetta is whether the Asset runs under Rosetta 2.
-		wantRosetta bool
-		wantPrompt  []string
-		wantErr     error
-		wantErrText string
+		// want is the Asset choice, and wantErr why there is none.
+		want       platform.Choice
+		wantErr    error
+		wantPrompt []string
 	}{
 		{
-			name:       "preferred format among several matches",
-			assets:     []string{"tool_linux_amd64.zip", "tool_linux_amd64.tar.gz"},
-			wantAsset:  "tool_linux_amd64.tar.gz",
-			wantChoice: Preferred,
+			name:   "Asset that ranks best is taken without asking",
+			assets: []string{"tool_linux_amd64.zip", "tool_linux_amd64.tar.gz"},
+			want:   platform.Choice{Asset: github.Asset{Name: "tool_linux_amd64.tar.gz"}, How: platform.Preferred},
 		},
 		{
-			name:         "ambiguous Asset uses the chooser",
+			name:         "tie is the chooser's to settle",
 			assets:       []string{"tool_linux_amd64.tar.gz", "tool-extended_linux_amd64.tar.gz"},
 			chooserPicks: 1,
-			wantAsset:    "tool-extended_linux_amd64.tar.gz",
-			wantChoice:   Prompted,
+			want:         platform.Choice{Asset: github.Asset{Name: "tool-extended_linux_amd64.tar.gz"}, How: platform.Prompted},
 			wantPrompt:   []string{"tool_linux_amd64.tar.gz", "tool-extended_linux_amd64.tar.gz"},
 		},
 		{
 			name:       "cancelled choice stops the run",
 			assets:     []string{"tool_linux_amd64.tar.gz", "tool-extended_linux_amd64.tar.gz"},
 			chooserErr: errCancelled,
-			wantPrompt: []string{"tool_linux_amd64.tar.gz", "tool-extended_linux_amd64.tar.gz"},
 			wantErr:    errCancelled,
+			wantPrompt: []string{"tool_linux_amd64.tar.gz", "tool-extended_linux_amd64.tar.gz"},
 		},
 		{
-			name:        "no matching Asset names the available ones",
-			assets:      []string{"tool_darwin_arm64.zip", "checksums.txt"},
-			wantErr:     ErrNoMatchingAsset,
-			wantErrText: "no matching assets for linux/amd64 in release v2.0.0; available: tool_darwin_arm64.zip, checksums.txt",
+			name:    "Release with no matching Asset stops the run",
+			assets:  []string{"tool_darwin_arm64.zip", "checksums.txt"},
+			wantErr: platform.ErrNoMatchingAsset,
 		},
 		{
-			name:       "musl system chooses the musl build",
-			libc:       platform.Musl,
-			assets:     []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-unknown-linux-musl.tar.gz"},
-			wantAsset:  "tool-x86_64-unknown-linux-musl.tar.gz",
-			wantChoice: OnlyMatch,
+			name:    "Asset pattern of the Package settles a tie",
+			assets:  []string{"tool-v2.0.0_linux_amd64.tar.gz", "tool-extended-v2.0.0_linux_amd64.tar.gz"},
+			derived: "tool-extended-*_linux_amd64.tar.gz",
+			want: platform.Choice{
+				Asset: github.Asset{Name: "tool-extended-v2.0.0_linux_amd64.tar.gz"}, How: platform.PatternMatch, Pattern: "tool-extended-*_linux_amd64.tar.gz",
+			},
 		},
 		{
-			name:        "musl system with only glibc builds names the available ones",
-			libc:        platform.Musl,
-			assets:      []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "checksums.txt"},
-			wantErr:     ErrNoMatchingAsset,
-			wantErrText: "no matching assets for linux/amd64 (musl) in release v2.0.0; available: tool-x86_64-unknown-linux-gnu.tar.gz, checksums.txt",
-		},
-		{
-			name:          "musl system upgrades from a recorded glibc build to the musl build",
-			libc:          platform.Musl,
-			assets:        []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "tool-x86_64-unknown-linux-musl.tar.gz"},
-			derived:       "tool-x86_64-unknown-linux-gnu.tar.gz",
-			wantAsset:     "tool-x86_64-unknown-linux-musl.tar.gz",
-			wantChoice:    OnlyMatch,
-			wantUnmatched: "tool-x86_64-unknown-linux-gnu.tar.gz",
-		},
-		{
-			name:        "Upgrade settles a tie by the Asset pattern derived from the recorded Asset",
-			assets:      []string{"tool-v2.0.0_linux_amd64.tar.gz", "tool-extended-v2.0.0_linux_amd64.tar.gz"},
-			derived:     "tool-extended-*_linux_amd64.tar.gz",
-			wantAsset:   "tool-extended-v2.0.0_linux_amd64.tar.gz",
-			wantChoice:  PatternMatch,
-			wantPattern: "tool-extended-*_linux_amd64.tar.gz",
-		},
-		{
-			name:          "Upgrade takes the Asset that ranks best over the kind of the recorded one",
-			assets:        []string{"tool-v2.0.0-x86_64-unknown-linux-gnu.tar.gz", "tool-v2.0.0-x86_64-unknown-linux-musl.tar.gz"},
-			derived:       "tool-*-x86_64-unknown-linux-musl.tar.gz",
-			wantAsset:     "tool-v2.0.0-x86_64-unknown-linux-gnu.tar.gz",
-			wantChoice:    Preferred,
-			wantUnmatched: "tool-*-x86_64-unknown-linux-musl.tar.gz",
-		},
-		{
-			name:          "Upgrade whose Asset pattern matches none of the Assets that tie asks",
-			assets:        []string{"tool-v2.0.0_linux_amd64.tar.gz", "tool-extended-v2.0.0_linux_amd64.tar.gz"},
-			derived:       "tool-static-*_linux_amd64.tar.gz",
-			chooserPicks:  1,
-			wantAsset:     "tool-extended-v2.0.0_linux_amd64.tar.gz",
-			wantChoice:    Prompted,
-			wantUnmatched: "tool-static-*_linux_amd64.tar.gz",
-			wantPrompt:    []string{"tool-v2.0.0_linux_amd64.tar.gz", "tool-extended-v2.0.0_linux_amd64.tar.gz"},
-		},
-		{
-			name:          "Upgrade whose Asset pattern matches nothing chooses by the platform",
-			assets:        []string{"tool-v2.0.0-x86_64-linux.zip", "tool-v2.0.0-x86_64-linux.tar.gz"},
-			derived:       "tool-*-x86_64-unknown-linux-gnu.tar.gz",
-			wantAsset:     "tool-v2.0.0-x86_64-linux.tar.gz",
-			wantChoice:    Preferred,
-			wantUnmatched: "tool-*-x86_64-unknown-linux-gnu.tar.gz",
-		},
-		{
-			name:        "given Asset pattern stands in for the platform match",
-			assets:      []string{"tool_linux_amd64.tar.gz", "tool-custom-build"},
-			given:       "tool-custom*",
-			wantAsset:   "tool-custom-build",
-			wantChoice:  PatternMatch,
-			wantPattern: "tool-custom*",
-		},
-		{
-			name:         "given Asset pattern that matches several equally well asks",
-			assets:       []string{"tool-a_linux_amd64.tar.gz", "tool-b_linux_amd64.tar.gz", "other_linux_amd64.tar.gz"},
-			given:        "tool-*",
-			chooserPicks: 1,
-			wantAsset:    "tool-b_linux_amd64.tar.gz",
-			wantChoice:   Prompted,
-			wantPrompt:   []string{"tool-a_linux_amd64.tar.gz", "tool-b_linux_amd64.tar.gz"},
-		},
-		{
-			name:        "given Asset pattern that matches nothing names the available ones",
-			assets:      []string{"tool-x86_64-unknown-linux-gnu.tar.gz", "checksums.txt"},
-			given:       "*-musl*",
-			wantErr:     ErrNoMatchingAsset,
-			wantErrText: `no matching assets for --asset "*-musl*" in release v2.0.0; available: tool-x86_64-unknown-linux-gnu.tar.gz, checksums.txt`,
-		},
-		{
-			name:        "malformed Asset pattern refused",
-			assets:      []string{"tool_linux_amd64.tar.gz"},
-			given:       "tool[",
-			wantErr:     ErrInvalidAssetPattern,
-			wantErrText: `invalid --asset value "tool[": syntax error in pattern`,
-		},
-		{
-			name:         "Apple silicon takes an Asset built for amd64 under Rosetta 2",
-			appleSilicon: true,
-			rosetta:      true,
-			assets:       []string{"tool_darwin_amd64.tar.gz", "tool_linux_arm64.tar.gz"},
-			wantAsset:    "tool_darwin_amd64.tar.gz",
-			wantChoice:   OnlyMatch,
-			wantRosetta:  true,
-		},
-		{
-			name:         "Apple silicon without Rosetta 2 names the available ones",
-			appleSilicon: true,
-			assets:       []string{"tool_darwin_amd64.tar.gz", "checksums.txt"},
-			wantErr:      ErrNoMatchingAsset,
-			wantErrText:  "no matching assets for darwin/arm64 (without Rosetta 2) in release v2.0.0; available: tool_darwin_amd64.tar.gz, checksums.txt",
-		},
-		{
-			name:          "Apple silicon upgrades from a recorded amd64 Asset to a universal one",
-			appleSilicon:  true,
-			rosetta:       true,
-			assets:        []string{"tool_darwin_amd64.tar.gz", "tool_darwin_all.tar.gz"},
-			derived:       "tool_darwin_amd64.tar.gz",
-			wantAsset:     "tool_darwin_all.tar.gz",
-			wantChoice:    OnlyMatch,
-			wantUnmatched: "tool_darwin_amd64.tar.gz",
-		},
-		{
-			name:         "given Asset pattern of an amd64 build is no last resort on Apple silicon",
-			appleSilicon: true,
-			rosetta:      true,
-			assets:       []string{"tool_darwin_amd64.tar.gz", "tool_darwin_arm64.tar.gz"},
-			given:        "*_darwin_amd64.tar.gz",
-			wantAsset:    "tool_darwin_amd64.tar.gz",
-			wantChoice:   PatternMatch,
-			wantPattern:  "*_darwin_amd64.tar.gz",
+			name:    "Asset pattern given for the run wins over that of the Package",
+			assets:  []string{"tool-v2.0.0_linux_amd64.tar.gz", "tool-extended-v2.0.0_linux_amd64.tar.gz"},
+			derived: "tool-extended-*_linux_amd64.tar.gz",
+			given:   "tool-v*",
+			want:    platform.Choice{Asset: github.Asset{Name: "tool-v2.0.0_linux_amd64.tar.gz"}, How: platform.PatternMatch, Pattern: "tool-v*"},
 		},
 	}
 	for _, tt := range tests {
@@ -687,12 +567,11 @@ func TestRunChoosesAsset(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t, nil)
-			f.pipeline.System = platform.System{Libc: tt.libc, Rosetta: tt.rosetta}
 			f.chooser.asset, f.chooser.assetErr = tt.chooserPicks, tt.chooserErr
-			var chosen []Step
+			var reported []platform.Choice
 			f.pipeline.Progress = func(s Step) {
 				if s.Kind == StepAsset {
-					chosen = append(chosen, s)
+					reported = append(reported, *s.Choice)
 				}
 			}
 			var assets []github.Asset
@@ -703,38 +582,23 @@ func TestRunChoosesAsset(t *testing.T) {
 			if tt.derived != "" {
 				pkg := recordedPackage("")
 				pkg.AssetPattern = platform.AssetPattern{Glob: tt.derived}
-				if tt.appleSilicon {
-					pkg.OS, pkg.Arch = "darwin", "arm64"
-				}
 				req = f.upgradeRequest(pkg, assets...)
 			}
-			if tt.appleSilicon {
-				req.OS, req.Arch = "darwin", "arm64"
+			req.AssetPattern = tt.given
+			if tt.wantErr == nil {
+				req.Until = Chosen
 			}
-			req.AssetPattern, req.Until = tt.given, Chosen
 
 			got, err := f.pipeline.Run(req)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Run() error = %v, want %v", err, tt.wantErr)
 			}
-			if tt.wantErrText != "" && err.Error() != tt.wantErrText {
-				t.Errorf("Run() error = %q, want %q", err, tt.wantErrText)
-			}
-			if got.Asset.Name != tt.wantAsset || got.AssetChoice != tt.wantChoice {
-				t.Errorf("Run() Asset = %q (%v), want %q (%v)", got.Asset.Name, got.AssetChoice, tt.wantAsset, tt.wantChoice)
-			}
-			if got.Rosetta != tt.wantRosetta {
-				t.Errorf("Run() Rosetta = %v, want %v", got.Rosetta, tt.wantRosetta)
-			}
-			if tt.wantErr == nil && (len(chosen) != 1 || chosen[0].Asset.Name != tt.wantAsset || chosen[0].Rosetta != tt.wantRosetta) {
-				t.Errorf("Progress told of choosing %+v, want %s once, under Rosetta 2: %v", chosen, tt.wantAsset, tt.wantRosetta)
-			}
-			var pattern string
-			if len(chosen) > 0 {
-				pattern = chosen[0].AssetPattern
-			}
-			if pattern != tt.wantPattern || got.UnmatchedPattern != tt.wantUnmatched {
-				t.Errorf("Asset step pattern = %q, Run() UnmatchedPattern = %q; want %q and %q", pattern, got.UnmatchedPattern, tt.wantPattern, tt.wantUnmatched)
+			if tt.wantErr != nil {
+				if got.Choice != nil || len(reported) != 0 {
+					t.Errorf("Run() Choice = %+v, Progress told of %+v; want no Asset choice", got.Choice, reported)
+				}
+			} else if got.Choice == nil || *got.Choice != tt.want || !slices.Equal(reported, []platform.Choice{tt.want}) {
+				t.Errorf("Run() Choice = %+v, Progress told of %+v; want %+v from both", got.Choice, reported, tt.want)
 			}
 			var prompted []string
 			if len(f.chooser.assetCalls) > 0 {
@@ -744,7 +608,7 @@ func TestRunChoosesAsset(t *testing.T) {
 				t.Errorf("chooser asked %v, want %v once", f.chooser.assetCalls, tt.wantPrompt)
 			}
 			if len(f.client.downloads) != 0 {
-				t.Errorf("downloads = %v, want none when stopping at the chosen Asset", f.client.downloads)
+				t.Errorf("downloads = %v, want none", f.client.downloads)
 			}
 		})
 	}
@@ -958,7 +822,7 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 		recorded     history.Package
 		assets       map[string]func(t *testing.T) []byte
 		wantAsset    string
-		wantChoice   AssetChoice
+		wantHow      platform.HowChosen
 		wantBinaries []history.Binary
 		wantErr      error
 	}{
@@ -967,7 +831,7 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 			recorded:     givenPattern(recordedPackage("tool-custom", history.Binary{Name: "tool-custom", InstalledAs: "tool", InstallPath: "/opt/tool"}), "tool-custom"),
 			assets:       map[string]func(*testing.T) []byte{"tool-custom": rawScript, "tool_linux_amd64.tar.gz": archiveWith("tool")},
 			wantAsset:    "tool-custom",
-			wantChoice:   PatternMatch,
+			wantHow:      platform.PatternMatch,
 			wantBinaries: []history.Binary{{Name: "tool-custom", InstalledAs: "tool", InstallPath: "/opt/tool"}},
 		},
 		{
@@ -975,7 +839,7 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 			recorded:     recordedPackage("shfmt_v1.0.0_linux_amd64", history.Binary{Name: "shfmt_v1.0.0_linux_amd64", InstalledAs: "shfmt", InstallPath: "/opt/shfmt"}),
 			assets:       map[string]func(*testing.T) []byte{"shfmt_v2.0.0_linux_amd64": rawScript},
 			wantAsset:    "shfmt_v2.0.0_linux_amd64",
-			wantChoice:   OnlyMatch,
+			wantHow:      platform.OnlyMatch,
 			wantBinaries: []history.Binary{{Name: "shfmt_v2.0.0_linux_amd64", InstalledAs: "shfmt", InstallPath: "/opt/shfmt"}},
 		},
 		{
@@ -983,9 +847,9 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 			recorded: recordedPackage("tool_v1_linux_amd64.tar.gz",
 				history.Binary{Name: "tool-v1/tool", InstalledAs: "tool", InstallPath: "/opt/tool"},
 				history.Binary{Name: "tool-v1/toolctl", InstalledAs: "tctl", InstallPath: "/opt/tctl"}),
-			assets:     map[string]func(*testing.T) []byte{"tool_v2_linux_amd64.tar.gz": archiveWith("tool-v2/tool", "tool-v2/toolctl", "tool-v2/extra")},
-			wantAsset:  "tool_v2_linux_amd64.tar.gz",
-			wantChoice: OnlyMatch,
+			assets:    map[string]func(*testing.T) []byte{"tool_v2_linux_amd64.tar.gz": archiveWith("tool-v2/tool", "tool-v2/toolctl", "tool-v2/extra")},
+			wantAsset: "tool_v2_linux_amd64.tar.gz",
+			wantHow:   platform.OnlyMatch,
 			wantBinaries: []history.Binary{
 				{Name: "tool-v2/tool", InstalledAs: "tool", InstallPath: "/opt/tool"},
 				{Name: "tool-v2/toolctl", InstalledAs: "tctl", InstallPath: "/opt/tctl"},
@@ -996,10 +860,10 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 			recorded: recordedPackage("tool_linux_amd64.tar.gz",
 				history.Binary{Name: "tool", InstalledAs: "tool", InstallPath: "/opt/tool"},
 				history.Binary{Name: "gone", InstalledAs: "gone", InstallPath: "/opt/gone"}),
-			assets:     map[string]func(*testing.T) []byte{"tool_linux_amd64.tar.gz": archiveWith("tool")},
-			wantAsset:  "tool_linux_amd64.tar.gz",
-			wantChoice: OnlyMatch,
-			wantErr:    ErrRecordedBinaryMissing,
+			assets:    map[string]func(*testing.T) []byte{"tool_linux_amd64.tar.gz": archiveWith("tool")},
+			wantAsset: "tool_linux_amd64.tar.gz",
+			wantHow:   platform.OnlyMatch,
+			wantErr:   ErrRecordedBinaryMissing,
 		},
 	}
 	for _, tt := range tests {
@@ -1038,8 +902,8 @@ func TestRunUpgradeReplacesRecordedBinaries(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Run() error: %v", err)
 			}
-			if got.Asset.Name != tt.wantAsset || got.AssetChoice != tt.wantChoice {
-				t.Errorf("Run() Asset = %q (%v), want %q (%v)", got.Asset.Name, got.AssetChoice, tt.wantAsset, tt.wantChoice)
+			if got.Choice.Asset.Name != tt.wantAsset || got.Choice.How != tt.wantHow {
+				t.Errorf("Run() Choice = %+v, want %q (%v)", got.Choice, tt.wantAsset, tt.wantHow)
 			}
 			if !slices.Equal(got.Binaries, want) {
 				t.Errorf("Run() Binaries = %+v, want %+v", got.Binaries, want)
@@ -1333,7 +1197,7 @@ func TestRunReportsStepsAsTheyHappen(t *testing.T) {
 	f.pipeline.Progress = func(s Step) {
 		switch s.Kind {
 		case StepAsset:
-			record(fmt.Sprintf("step asset %s %v", s.Asset.Name, s.AssetChoice))
+			record(fmt.Sprintf("step asset %s %v", s.Choice.Asset.Name, s.Choice.How))
 		case StepDownloading:
 			record("step downloading " + s.Asset.Name)
 		case StepDownloaded:
@@ -1356,7 +1220,7 @@ func TestRunReportsStepsAsTheyHappen(t *testing.T) {
 	}
 	want := []string{
 		"choose asset",
-		fmt.Sprintf("step asset tool-extended_linux_amd64.tar.gz %v", Prompted),
+		fmt.Sprintf("step asset tool-extended_linux_amd64.tar.gz %v", platform.Prompted),
 		"step downloading tool-extended_linux_amd64.tar.gz",
 		"download tool-extended_linux_amd64.tar.gz",
 		fmt.Sprintf("step downloaded tool-extended_linux_amd64.tar.gz %d", size),

@@ -1,4 +1,5 @@
-// Package platform provides OS and architecture detection and asset matching.
+// Package platform detects the system getRelease runs on, makes the Asset
+// choice for a system, and works out the names Binaries are installed under.
 package platform
 
 import (

@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
@@ -422,20 +424,24 @@ func TestDerivedAssetPatternPicksWhatTheRankingPicks(t *testing.T) {
 			upgraded:  [3]string{"starship-x86_64-unknown-linux-gnu.tar.gz", "starship-aarch64-unknown-linux-musl.tar.gz", "starship-aarch64-apple-darwin.tar.gz"},
 		},
 	}
-	// assetsOf returns the Assets of r.
-	assetsOf := func(r release) []github.Asset {
-		assets := make([]github.Asset, len(r.assets))
-		for i, name := range r.assets {
-			assets[i] = github.Asset{Name: name}
+	// choose returns the Asset choice from r, or the zero Choice when no Asset
+	// matches the platform. It fails the test on a tie, which has to ask.
+	choose := func(t *testing.T, r release, prefs Prefs, pattern AssetPattern) Choice {
+		t.Helper()
+		rel := &github.Release{TagName: r.tag}
+		for _, name := range r.assets {
+			rel.Assets = append(rel.Assets, named(name))
 		}
-		return assets
-	}
-	// picked names the Asset choice picked, or says that it has none.
-	picked := func(choice Choice) string {
-		if choice.Best == nil {
-			return ""
+		choice, err := ChooseAsset(rel, prefs, pattern, func(candidates []github.Asset) (int, error) {
+			return 0, fmt.Errorf("%d Assets tie, the first %s", len(candidates), candidates[0].Name)
+		})
+		if errors.Is(err, ErrNoMatchingAsset) {
+			return Choice{}
 		}
-		return choice.Best.Name
+		if err != nil {
+			t.Fatalf("ChooseAsset() from %s error: %v", r.tag, err)
+		}
+		return *choice
 	}
 	for _, tt := range tests {
 		for i, p := range platforms {
@@ -443,23 +449,22 @@ func TestDerivedAssetPatternPicksWhatTheRankingPicks(t *testing.T) {
 				t.Parallel()
 
 				prefs := Prefs{OS: p.os, Arch: p.arch, Formats: []string{"tar.gz", "zip"}, ExcludePatterns: []string{"*.deb", "*.rpm", "*.apk", "*.msi", "*.pkg", "*.pkg.tar.zst"}}
-				installed := ChooseAsset(assetsOf(tt.old), tt.old.tag, prefs)
-				if picked(installed) != tt.installed[i] || installed.Best == nil && len(installed.Candidates) > 0 {
-					t.Fatalf("Install of %s picked %q among %v, want %q without a tie", tt.old.tag, picked(installed), installed.Candidates, tt.installed[i])
+				if installed := choose(t, tt.old, prefs, AssetPattern{}); installed.Asset.Name != tt.installed[i] {
+					t.Fatalf("Install of %s picked %q, want %q", tt.old.tag, installed.Asset.Name, tt.installed[i])
 				}
-				ranked := ChooseAsset(assetsOf(tt.new), tt.new.tag, prefs)
-				if picked(ranked) != tt.upgraded[i] || ranked.Best == nil && len(ranked.Candidates) > 0 {
-					t.Fatalf("ranking of %s picked %q among %v, want %q without a tie", tt.new.tag, picked(ranked), ranked.Candidates, tt.upgraded[i])
+				if ranked := choose(t, tt.new, prefs, AssetPattern{}); ranked.Asset.Name != tt.upgraded[i] {
+					t.Fatalf("ranking of %s picked %q, want %q", tt.new.tag, ranked.Asset.Name, tt.upgraded[i])
 				}
 				if tt.installed[i] == "" {
 					return
 				}
-				prefs.Pattern = AssetPattern{Glob: DeriveAssetPattern(tt.installed[i], tt.old.tag)}
-				if upgrade := ChooseAsset(assetsOf(tt.new), tt.new.tag, prefs); picked(upgrade) != tt.upgraded[i] {
-					t.Errorf("Upgrade by %q picked %q among %v, want %q", prefs.Pattern.Glob, picked(upgrade), upgrade.Candidates, tt.upgraded[i])
+				pattern := AssetPattern{Glob: DeriveAssetPattern(tt.installed[i], tt.old.tag)}
+				upgrade := choose(t, tt.new, prefs, pattern)
+				if upgrade.Asset.Name != tt.upgraded[i] {
+					t.Errorf("Upgrade by %q picked %q, want %q", pattern.Glob, upgrade.Asset.Name, tt.upgraded[i])
 				}
-				if switched := !MatchesGlob(tt.upgraded[i], prefs.Pattern.Glob); switched != tt.switched[i] {
-					t.Errorf("pattern %q matches %s: %v, want %v", prefs.Pattern.Glob, tt.upgraded[i], !switched, !tt.switched[i])
+				if switched := upgrade.UnmatchedPattern == pattern.Glob; switched != tt.switched[i] {
+					t.Errorf("Upgrade by %q to %q reports the unmatched pattern %q, want it reported: %v", pattern.Glob, upgrade.Asset.Name, upgrade.UnmatchedPattern, tt.switched[i])
 				}
 			})
 		}

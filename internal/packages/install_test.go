@@ -152,9 +152,7 @@ func TestInstall(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: []string{"v2.0.0"},
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				if e, _ := f.event(EventAsset); !got.Rosetta || !e.Rosetta {
-					t.Errorf("Outcome Rosetta = %v, Asset event Rosetta = %v; want both to say the Asset runs under Rosetta 2", got.Rosetta, e.Rosetta)
-				}
+				f.assertChoice(got, platform.Choice{Asset: github.Asset{Name: "tool_darwin_amd64"}, How: platform.OnlyMatch, Rosetta: true})
 				want := []history.Binary{{Name: "tool_darwin_amd64", InstalledAs: "tool", InstallPath: filepath.Join(f.binDir, "tool")}}
 				if !slices.Equal(got.Binaries, want) {
 					t.Errorf("Outcome Binaries = %+v, want %+v", got.Binaries, want)
@@ -298,9 +296,9 @@ func TestInstall(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: []string{"v2.0.0"},
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				pkg := f.recorded()[0]
-				if got.Asset.Name != "tool_linux_arm64" || pkg.OS != "linux" || pkg.Arch != "arm64" {
-					t.Errorf("Asset = %q recorded for %s/%s, want tool_linux_arm64 for linux/arm64", got.Asset.Name, pkg.OS, pkg.Arch)
+				f.assertChoice(got, platform.Choice{Asset: github.Asset{Name: "tool_linux_arm64"}, How: platform.OnlyMatch})
+				if pkg := f.recorded()[0]; pkg.OS != "linux" || pkg.Arch != "arm64" {
+					t.Errorf("recorded platform %s/%s, want the configured one, linux/arm64", pkg.OS, pkg.Arch)
 				}
 			},
 		},
@@ -362,8 +360,8 @@ func TestInstall(t *testing.T) {
 			want:    Failed,
 			wantTag: "v2.0.0",
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				if got.Err == nil || !strings.Contains(got.Err.Error(), "re-uploaded asset") || got.Asset == nil {
-					t.Errorf("Outcome Err = %v (Asset %+v), want the chosen Asset refused as re-uploaded", got.Err, got.Asset)
+				if got.Err == nil || !strings.Contains(got.Err.Error(), "re-uploaded asset") || got.Choice == nil {
+					t.Errorf("Outcome Err = %v (Choice %+v), want the chosen Asset refused as re-uploaded", got.Err, got.Choice)
 				}
 				if slices.Contains(f.github.calls, "download tool_linux_amd64") {
 					t.Errorf("GitHub calls = %v, want nothing downloaded", f.github.calls)
@@ -383,8 +381,8 @@ func TestInstall(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: []string{"v2.0.0"},
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				if !errors.Is(got.Err, pipeline.ErrAssetReplaced) || got.Asset == nil {
-					t.Errorf("Outcome Err = %v (Asset %+v), want the chosen Asset refused as replaced", got.Err, got.Asset)
+				if !errors.Is(got.Err, pipeline.ErrAssetReplaced) || got.Choice == nil {
+					t.Errorf("Outcome Err = %v (Choice %+v), want the chosen Asset refused as replaced", got.Err, got.Choice)
 				}
 				if slices.Contains(f.github.calls, "download tool_linux_amd64") {
 					t.Errorf("GitHub calls = %v, want nothing downloaded", f.github.calls)
@@ -446,9 +444,9 @@ func TestInstall(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: []string{"v2.0.0"},
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				want := platform.AssetPattern{Glob: "tool-STATIC", Given: true}
-				if got.Asset == nil || got.Asset.Name != "tool-static" || f.recorded()[0].AssetPattern != want {
-					t.Errorf("Outcome Asset = %+v, recorded Asset pattern %+v; want tool-static and %+v", got.Asset, f.recorded()[0].AssetPattern, want)
+				f.assertChoice(got, platform.Choice{Asset: github.Asset{Name: "tool-static"}, How: platform.PatternMatch, Pattern: "tool-STATIC"})
+				if p, want := f.recorded()[0].AssetPattern, (platform.AssetPattern{Glob: "tool-STATIC", Given: true}); p != want {
+					t.Errorf("recorded Asset pattern = %+v, want %+v", p, want)
 				}
 			},
 		},
@@ -463,9 +461,9 @@ func TestInstall(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: []string{"v2.0.0"},
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				want := platform.AssetPattern{Glob: "tool-*-static", Given: true}
-				if got.Asset == nil || got.Asset.Name != "tool-v2-static" || f.recorded()[0].AssetPattern != want {
-					t.Errorf("Outcome Asset = %+v, recorded Asset pattern %+v; want tool-v2-static and %+v kept", got.Asset, f.recorded()[0].AssetPattern, want)
+				f.assertChoice(got, platform.Choice{Asset: github.Asset{Name: "tool-v2-static"}, How: platform.PatternMatch, Pattern: "tool-*-static"})
+				if p, want := f.recorded()[0].AssetPattern, (platform.AssetPattern{Glob: "tool-*-static", Given: true}); p != want {
+					t.Errorf("recorded Asset pattern = %+v, want %+v kept", p, want)
 				}
 			},
 		},
@@ -481,9 +479,9 @@ func TestInstall(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: []string{"v2.0.0"},
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				want := platform.AssetPattern{Glob: "tool_linux_*", Given: true}
-				if got.Asset == nil || got.Asset.Name != "tool_linux_amd64" || f.recorded()[0].AssetPattern != want {
-					t.Errorf("Outcome Asset = %+v, recorded Asset pattern %+v; want tool_linux_amd64 and %+v", got.Asset, f.recorded()[0].AssetPattern, want)
+				f.assertChoice(got, platform.Choice{Asset: github.Asset{Name: "tool_linux_amd64"}, How: platform.PatternMatch, Pattern: "tool_linux_*"})
+				if p, want := f.recorded()[0].AssetPattern, (platform.AssetPattern{Glob: "tool_linux_*", Given: true}); p != want {
+					t.Errorf("recorded Asset pattern = %+v, want %+v", p, want)
 				}
 			},
 		},
@@ -501,9 +499,10 @@ func TestInstall(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: []string{"v2.0.0"},
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				if !slices.Equal(f.prompts.asked, []string{"asset"}) || got.Asset == nil || got.Asset.Name != "tool-extended_linux_amd64" || got.UnmatchedPattern != "" {
-					t.Errorf("asked %v, Outcome Asset = %+v with unmatched pattern %q; want the Asset picked in the prompt, and no pattern to miss it", f.prompts.asked, got.Asset, got.UnmatchedPattern)
+				if !slices.Equal(f.prompts.asked, []string{"asset"}) {
+					t.Errorf("asked %v, want one prompt, for the Asset", f.prompts.asked)
 				}
+				f.assertChoice(got, platform.Choice{Asset: github.Asset{Name: "tool-extended_linux_amd64"}, How: platform.Prompted})
 				// The Asset is named now, so there is something to derive from.
 				if p := f.recorded()[0].AssetPattern; p != (platform.AssetPattern{Glob: "tool-extended_linux_amd64"}) {
 					t.Errorf("recorded Asset pattern = %+v, want the one derived from the Asset picked", p)
@@ -999,7 +998,7 @@ func TestInstallReportsEachStepAsItHappens(t *testing.T) {
 			return tagOf(e.Release) == "v2.0.0" && e.RequestedTag == "v2.0.0" && e.Skipped == nil
 		}},
 		{EventAsset, func(e Event) bool {
-			return e.Asset.Name == archive.Name && e.Asset.Size == 2048 && e.AssetChoice == OnlyMatch
+			return e.Choice != nil && *e.Choice == platform.Choice{Asset: archive, How: platform.OnlyMatch}
 		}},
 		{EventDownloading, func(e Event) bool { return e.Asset.Name == archive.Name }},
 		{EventDownloaded, func(e Event) bool {
@@ -1046,8 +1045,8 @@ func TestInstallPutsTheLatestReleaseOnDiskAndRecordsThePackage(t *testing.T) {
 	if !slices.Equal(got.Binaries, wantBinaries) {
 		t.Errorf("Outcome Binaries = %+v, want %+v", got.Binaries, wantBinaries)
 	}
-	if got.Asset == nil || got.Asset.Name != "tool_linux_amd64" || got.DownloadSize != int64(len(script)) {
-		t.Errorf("Outcome Asset = %+v (%d bytes), want tool_linux_amd64 (%d bytes)", got.Asset, got.DownloadSize, len(script))
+	if got.Choice == nil || got.Choice.Asset != latest.Assets[0] || got.DownloadSize != int64(len(script)) {
+		t.Errorf("Outcome Choice = %+v (%d bytes), want tool_linux_amd64 (%d bytes)", got.Choice, got.DownloadSize, len(script))
 	}
 	if data, err := os.ReadFile(installPath); err != nil || string(data) != script {
 		t.Errorf("installed Binary = %q (%v), want the downloaded script", data, err)

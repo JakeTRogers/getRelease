@@ -184,9 +184,7 @@ func (m *Manager) reportRelease(o *Outcome, resolution resolve.Resolution) {
 // what a failed run left on disk.
 func (m *Manager) run(o *Outcome, req pipeline.Request) error {
 	result, err := m.pipeline.Run(req)
-	if result.AssetChoice != 0 {
-		o.Asset, o.Rosetta, o.UnmatchedPattern = &result.Asset, result.Rosetta, result.UnmatchedPattern
-	}
+	o.Choice = result.Choice
 	o.DownloadPath, o.DownloadSize = result.DownloadPath, result.DownloadSize
 	o.ExtractDir, o.DownloadRemoved = result.ExtractDir, result.DownloadRemoved
 	o.Binaries = result.Binaries

@@ -52,8 +52,8 @@ func TestUpgrade(t *testing.T) {
 			check: func(t *testing.T, f *fixture, got Outcome) {
 				path := filepath.Join(f.binDir, "tool")
 				want := []history.Binary{{Name: "tool_linux_amd64", InstalledAs: "tool", InstallPath: path}}
-				if !slices.Equal(got.Binaries, want) || got.Asset == nil || got.Asset.Name != "tool_linux_amd64" {
-					t.Errorf("Outcome Binaries = %+v from %+v, want %+v from tool_linux_amd64", got.Binaries, got.Asset, want)
+				if !slices.Equal(got.Binaries, want) {
+					t.Errorf("Outcome Binaries = %+v, want %+v", got.Binaries, want)
 				}
 				if data, err := os.ReadFile(path); err != nil || string(data) != script {
 					t.Errorf("Binary on disk = %q (%v), want the new Release's", data, err)
@@ -64,9 +64,7 @@ func TestUpgrade(t *testing.T) {
 				}
 				// The one Asset that matches the platform is taken; the Asset
 				// pattern only settles a tie.
-				if e, _ := f.event(EventAsset); e.AssetChoice != OnlyMatch || e.AssetPattern != "" {
-					t.Errorf("Asset event choice = %v by %q, want the only match", e.AssetChoice, e.AssetPattern)
-				}
+				f.assertChoice(got, platform.Choice{Asset: release("tool", "v2.0.0", 30).Assets[0], How: platform.OnlyMatch})
 				// An Asset name without the version is its own Asset pattern.
 				if got, want := pkg.AssetPattern, (platform.AssetPattern{Glob: "tool_linux_amd64"}); got != want {
 					t.Errorf("recorded Asset pattern = %+v, want %+v", got, want)
@@ -85,12 +83,10 @@ func TestUpgrade(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: "v2.0.0",
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				if got.Asset == nil || got.Asset.Name != "tool-v2.0.0-x86_64-linux-static" || got.UnmatchedPattern != "" {
-					t.Errorf("Outcome Asset = %+v with unmatched pattern %q, want the static Asset the Package was installed from", got.Asset, got.UnmatchedPattern)
-				}
-				if e, _ := f.event(EventAsset); e.AssetChoice != PatternMatch || e.AssetPattern != "tool-*-x86_64-linux-static" {
-					t.Errorf("Asset event choice = %v by %q, want the match of the pattern derived from the recorded Asset", e.AssetChoice, e.AssetPattern)
-				}
+				// The pattern is the one derived from the recorded Asset.
+				f.assertChoice(got, platform.Choice{
+					Asset: github.Asset{Name: "tool-v2.0.0-x86_64-linux-static"}, How: platform.PatternMatch, Pattern: "tool-*-x86_64-linux-static",
+				})
 				if len(f.prompts.asked) != 0 {
 					t.Errorf("asked %v, want no prompt", f.prompts.asked)
 				}
@@ -111,9 +107,10 @@ func TestUpgrade(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: "v2.0.0",
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				if got.Asset == nil || got.Asset.Name != "tool-v2.0.0-x86_64-unknown-linux-gnu" || got.UnmatchedPattern != "tool-*-x86_64-unknown-linux-musl" {
-					t.Errorf("Outcome Asset = %+v with unmatched pattern %q, want the Asset built for glibc, which the ranking prefers, and the musl pattern unmatched", got.Asset, got.UnmatchedPattern)
-				}
+				// The ranking prefers the Asset built for glibc.
+				f.assertChoice(got, platform.Choice{
+					Asset: github.Asset{Name: "tool-v2.0.0-x86_64-unknown-linux-gnu"}, How: platform.Preferred, UnmatchedPattern: "tool-*-x86_64-unknown-linux-musl",
+				})
 				if p := f.recorded()[0].AssetPattern; p != (platform.AssetPattern{Glob: "tool-*-x86_64-unknown-linux-gnu"}) {
 					t.Errorf("recorded Asset pattern = %+v, want the one derived from the new Asset", p)
 				}
@@ -148,9 +145,9 @@ func TestUpgrade(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: "v2.0.0",
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				if got.Asset == nil || got.Asset.Name != "tool-v2.0.0-linux-amd64" || got.UnmatchedPattern != "tool-*-x86_64-unknown-linux-gnu" {
-					t.Errorf("Outcome Asset = %+v with unmatched pattern %q, want the ranking's choice after the pattern matched nothing", got.Asset, got.UnmatchedPattern)
-				}
+				f.assertChoice(got, platform.Choice{
+					Asset: github.Asset{Name: "tool-v2.0.0-linux-amd64"}, How: platform.OnlyMatch, UnmatchedPattern: "tool-*-x86_64-unknown-linux-gnu",
+				})
 				if p := f.recorded()[0].AssetPattern; p != (platform.AssetPattern{Glob: "tool-*-linux-amd64"}) {
 					t.Errorf("recorded Asset pattern = %+v, want the one derived from the new Asset", p)
 				}
@@ -165,8 +162,9 @@ func TestUpgrade(t *testing.T) {
 			wantTag:      "v2.0.0",
 			wantRecorded: "v1.0.0",
 			check: func(t *testing.T, f *fixture, got Outcome) {
-				if got.Asset == nil || got.Asset.DownloadURL != "https://example.invalid/v2.0.0/tool_linux_amd64" || got.DownloadPath != "" || len(got.Binaries) != 0 {
-					t.Errorf("Outcome Asset = %+v, download %q, Binaries %+v; want the Asset chosen and nothing more", got.Asset, got.DownloadPath, got.Binaries)
+				f.assertChoice(got, platform.Choice{Asset: release("tool", "v2.0.0", 30).Assets[0], How: platform.OnlyMatch})
+				if got.DownloadPath != "" || len(got.Binaries) != 0 {
+					t.Errorf("Outcome download %q, Binaries %+v; want the Asset chosen and nothing more", got.DownloadPath, got.Binaries)
 				}
 				if slices.Contains(f.github.calls, "download tool_linux_amd64") || exists(f.cfg.DownloadDir) {
 					t.Errorf("GitHub calls = %v, want nothing downloaded", f.github.calls)
