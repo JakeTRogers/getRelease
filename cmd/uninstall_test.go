@@ -110,6 +110,20 @@ func TestUninstallTakesEveryTargetForm(t *testing.T) {
 	}
 }
 
+func TestUninstallFindsABinaryWithoutItsExe(t *testing.T) {
+	binDir := setupUninstall(t, "tool.exe")
+	writeHistoryRecords(t, []history.Package{toolWith(binDir, "tool.exe")})
+
+	out, err := execUninstall(t, binDir, []string{"tool"}, nil)
+	if err != nil {
+		t.Fatalf("uninstall error: %v\noutput: %s", err, out)
+	}
+	assertGone(t, filepath.Join(binDir, "tool.exe"))
+	if pkgs := loadHistoryRecords(t); len(pkgs) != 0 {
+		t.Errorf("History = %+v, want it empty", pkgs)
+	}
+}
+
 func TestUninstallTakesNoRecordID(t *testing.T) {
 	binDir := setupUninstall(t, "tool")
 	writeHistoryRecords(t, []history.Package{toolWith(binDir, "tool")})

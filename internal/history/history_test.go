@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -429,6 +430,63 @@ func TestResolve(t *testing.T) {
 			}
 			if got.ID != tt.wantID {
 				t.Errorf("Resolve = %s, want %s", got.ID, tt.wantID)
+			}
+		})
+	}
+}
+
+func TestResolveBinaryNameWithoutExe(t *testing.T) {
+	t.Parallel()
+	bat := Package{Owner: "sharkdp", Repo: "bat", Binaries: []Binary{{Name: "bat.exe", InstalledAs: "bat.exe"}}}
+	renamed := Package{Owner: "sharkdp", Repo: "bat", Binaries: []Binary{{Name: "bat-x64.exe", InstalledAs: "bat.exe"}}}
+	upper := Package{Owner: "acme", Repo: "tool", Binaries: []Binary{{Name: "TOOL.EXE"}}}
+	exact := Package{Owner: "ops", Repo: "cat", Binaries: []Binary{{Name: "bat"}}}
+	fork := Package{Owner: "fork", Repo: "bat", Binaries: []Binary{{Name: "bat.exe"}}}
+
+	tests := []struct {
+		name          string
+		packages      []Package
+		target        string
+		want          string
+		wantAmbiguous []string
+	}{
+		{name: "without .exe", packages: []Package{bat}, target: "bat", want: "sharkdp/bat"},
+		{name: "full name", packages: []Package{bat}, target: "bat.exe", want: "sharkdp/bat"},
+		{name: "original name without .exe", packages: []Package{renamed}, target: "bat-x64", want: "sharkdp/bat"},
+		{name: "full original name", packages: []Package{renamed}, target: "bat-x64.exe", want: "sharkdp/bat"},
+		{name: "Install-as name without .exe", packages: []Package{renamed}, target: "bat", want: "sharkdp/bat"},
+		{name: "full Install-as name", packages: []Package{renamed}, target: "bat.exe", want: "sharkdp/bat"},
+		{name: "case of .exe is ignored", packages: []Package{upper}, target: "TOOL", want: "acme/tool"},
+		{name: "case of the rest is not", packages: []Package{upper}, target: "tool"},
+		{name: "exact match wins", packages: []Package{bat, exact}, target: "bat", want: "ops/cat"},
+		{name: "full name beside an exact match", packages: []Package{exact, bat}, target: "bat.exe", want: "sharkdp/bat"},
+		{name: "several Packages", packages: []Package{bat, fork}, target: "bat", wantAmbiguous: []string{"sharkdp/bat", "fork/bat"}},
+		{name: "part of a name", packages: []Package{bat}, target: "ba"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := openHistory(t, tt.packages...).Resolve(Target{Binary: tt.target})
+
+			if tt.wantAmbiguous != nil {
+				ambiguous, ok := errors.AsType[*AmbiguousError](err)
+				if !ok || ambiguous.Kind != AmbiguousBinary || !slices.Equal(ambiguous.Targets, tt.wantAmbiguous) {
+					t.Fatalf("Resolve error = %v, want a binary name that is ambiguous between %v", err, tt.wantAmbiguous)
+				}
+				return
+			}
+			if tt.want == "" {
+				want := fmt.Sprintf("no Package in History for %q; use 'getRelease history list' to see installed Packages", tt.target)
+				if !errors.Is(err, ErrNotFound) || err.Error() != want {
+					t.Fatalf("Resolve error = %v, want %s", err, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if got.Label() != tt.want {
+				t.Errorf("Resolve = %s, want %s", got.Label(), tt.want)
 			}
 		})
 	}

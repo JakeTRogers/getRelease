@@ -3,6 +3,7 @@ package history
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/JakeTRogers/getRelease/v2/internal/github"
@@ -105,16 +106,17 @@ func (e *AmbiguousError) Error() string {
 	return fmt.Sprintf("binary %q is installed by several Packages (%s); use one of them as the target", e.Target.Binary, choices)
 }
 
-// Resolve returns the one Package the Target names. A binary name matches a
-// Binary's original or Install-as name exactly; owner, repo and Host match
-// ignoring case. It returns an error wrapping ErrNotFound when nothing
-// matches, and an *AmbiguousError when several Packages do.
+// Resolve returns the one Package the Target names, as Matches judges it. A
+// binary name that matches no Package may also leave out the .exe of a
+// Binary's original or Install-as name, on every system. Resolve returns an
+// error wrapping ErrNotFound when nothing matches, and an *AmbiguousError when
+// several Packages do.
 func (h *History) Resolve(t Target) (Package, error) {
-	var matches []Package
-	for _, p := range h.packages {
-		if t.Matches(p) {
-			matches = append(matches, p.clone())
-		}
+	matches := h.matching(t.Matches)
+	if len(matches) == 0 && t.Binary != "" {
+		matches = h.matching(func(p Package) bool {
+			return p.hasBinaryNamed(func(name string) bool { return isExeOf(name, t.Binary) })
+		})
 	}
 
 	switch len(matches) {
@@ -134,14 +136,26 @@ func (h *History) Resolve(t Target) (Package, error) {
 	return Package{}, &AmbiguousError{Target: t, Kind: kind, Candidates: matches, Targets: targets}
 }
 
+// matching returns copies of the Packages that match accepts, in History order.
+func (h *History) matching(match func(Package) bool) []Package {
+	var matches []Package
+	for _, p := range h.packages {
+		if match(p) {
+			matches = append(matches, p.clone())
+		}
+	}
+	return matches
+}
+
 // Matches reports whether t names p: a binary name names a Package with a
-// Binary of that original or Install-as name, and owner/repo names the
+// Binary of exactly that original or Install-as name, and owner/repo names the
 // Package of that repository on the Host t names, or on any Host when it
-// names none. Owner, repo and Host match ignoring case.
+// names none. Owner, repo and Host match ignoring case. Only Resolve, which
+// knows every Package, finds a Binary by its name without .exe.
 func (t Target) Matches(p Package) bool {
 	switch {
 	case t.Binary != "":
-		return p.hasBinary(t.Binary)
+		return p.hasBinaryNamed(func(name string) bool { return name == t.Binary })
 	case t.Host != "":
 		return p.is(t.Host, t.Owner, t.Repo)
 	default:
@@ -164,13 +178,16 @@ func (h *History) TargetFor(p Package) string {
 	return p.Label()
 }
 
-// hasBinary reports whether one of p's Binaries has name as its original or
-// Install-as name.
-func (p Package) hasBinary(name string) bool {
-	for _, b := range p.Binaries {
-		if b.Name == name || b.InstalledAs == name {
-			return true
-		}
-	}
-	return false
+// hasBinaryNamed reports whether accepts holds for the original or Install-as
+// name of one of p's Binaries.
+func (p Package) hasBinaryNamed(accepts func(name string) bool) bool {
+	return slices.ContainsFunc(p.Binaries, func(b Binary) bool {
+		return accepts(b.Name) || accepts(b.InstalledAs)
+	})
+}
+
+// isExeOf reports whether file is name followed by .exe, in any case.
+func isExeOf(file, name string) bool {
+	ext, ok := strings.CutPrefix(file, name)
+	return ok && strings.EqualFold(ext, ".exe")
 }
